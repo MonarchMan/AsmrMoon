@@ -1,5 +1,11 @@
 package dev.asmrmoon.ui.settings
 
+import android.Manifest
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.lifecycle.compose.LifecycleResumeEffect
+
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material.icons.Icons
@@ -26,6 +32,7 @@ internal fun SettingsScreen(shell: Shell) {
     val appearance by vm.settings.appearance.collectAsStateWithLifecycle()
     val sync by vm.settings.sync.collectAsStateWithLifecycle()
     val grid by vm.settings.grid.collectAsStateWithLifecycle()
+    val user by vm.account.username.collectAsStateWithLifecycle()
     PageList(shell, "设置", back = true) {
         item {
             Section("显示")
@@ -35,6 +42,12 @@ internal fun SettingsScreen(shell: Shell) {
             }
         }
         item {
+            Section("消息通知")
+            Group {
+                val account = user?.takeUnless { it == "已保存的账号" }
+                if (account == null) MenuRow(Icons.Rounded.NotificationsNone, "登录后设置社区提醒") { shell.account() }
+                else key(account) { AlertToggle(shell, account) }
+            }
             Section("数据与存储")
             Group {
                 SettingsToggle("同步听音时长到站点", sync, vm.settings::enableSync)
@@ -49,6 +62,29 @@ internal fun SettingsScreen(shell: Shell) {
             }
         }
     }
+}
+
+@Composable
+private fun AlertToggle(shell: Shell, user: String) {
+    val alerts = shell.vm.alerts
+    var enabled by remember { mutableStateOf(false) }
+    LifecycleResumeEffect(user) {
+        enabled = alerts.enabled(user) && alerts.allowed()
+        onPauseOrDispose { }
+    }
+    fun enable() {
+        if (shell.vm.account.username.value != user) return
+        enabled = alerts.enable(user)
+        if (!enabled) shell.ui.message("请在系统设置中允许社区消息通知")
+    }
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) enable() else shell.ui.message("未开启系统通知，仍可在应用内查看消息")
+    }
+    SettingsToggle("社区消息提醒", enabled, { requested ->
+        if (!requested) { alerts.disable(); enabled = false }
+        else if (Build.VERSION.SDK_INT >= 33 && !alerts.allowed()) permission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        else enable()
+    }, "仅当前账号。后台约每 30 分钟检查一次，系统省电策略可能延迟提醒。")
 }
 
 @Composable

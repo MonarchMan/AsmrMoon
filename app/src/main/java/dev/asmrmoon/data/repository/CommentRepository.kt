@@ -73,7 +73,26 @@ class CommentRepository(private val site: AsmrMoonApi, http: OkHttpClient,
         }.checked()
     }
 
-    suspend fun unread() = chat.unread(bearer(null)).checked().text("count", "unread_count")
+    /** 未知数量与零条消息分开处理，失败时不清空已有通知。 */
+    suspend fun unread(): Int? = chat.unread(bearer(null)).checked().unreadCount()
+
+    suspend fun inbox(cursor: String?, unreadOnly: Boolean): InboxPage {
+        val data = chat.notifications(bearer(null), cursor, if (unreadOnly) 1 else null).checked()
+        return InboxPage(data.rows("items").mapNotNull { it.toNotice() }, data.text("next_cursor")?.takeUnless { it == cursor })
+    }
+
+    /** 单条和全部已读走同一接口，只有明确选择全部时才发送 all。 */
+    suspend fun markRead(target: ReadTarget): Int? {
+        val request = JsonObject().apply {
+            when (target) {
+                ReadTarget.All -> addProperty("all", true)
+                is ReadTarget.One -> add("ids", com.google.gson.JsonArray().apply { add(target.id) })
+            }
+        }
+        val result = chat.markRead(bearer(null), request)
+        if (result.code !in 200..299) throw SiteError(result.code)
+        return result.data?.child("unread")?.unreadCount()
+    }
 }
 
 class Discussion(private val api: ChatApi, private val auth: String, val rights: PageRights, val enabled: Boolean,

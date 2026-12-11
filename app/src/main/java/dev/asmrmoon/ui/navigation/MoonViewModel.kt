@@ -9,6 +9,8 @@ import dev.asmrmoon.data.repository.CatalogRepository
 import dev.asmrmoon.data.repository.CommentRepository
 import dev.asmrmoon.model.Artwork
 import dev.asmrmoon.ui.account.AccountState
+import dev.asmrmoon.ui.community.InboxState
+import dev.asmrmoon.notifications.InboxAlerts
 import dev.asmrmoon.ui.library.LibraryState
 import dev.asmrmoon.ui.player.PlayerState
 import dev.asmrmoon.ui.settings.SettingsState
@@ -24,6 +26,8 @@ class MoonViewModel(application: android.app.Application) : AndroidViewModel(app
     internal val account = AccountState(app, viewModelScope) { player.playback.value.controller?.stop() }
     internal val catalog = CatalogRepository(app.account)
     val chat = CommentRepository(app.account.api, app.http)
+    internal val alerts = InboxAlerts(app)
+    internal val inbox = InboxState(chat, alerts)
     val artwork = MutableStateFlow<Artwork?>(null)
     private fun clearPrivate() {
         account.clearProfile()
@@ -36,6 +40,7 @@ class MoonViewModel(application: android.app.Application) : AndroidViewModel(app
             combine(account.username, account.authBusy) { who, busy -> who to busy }.filter { !it.second }
                 .map { it.first }.distinctUntilChanged().collect { who ->
                     clearPrivate()
+                    inbox.switch(who)
                     chat.clear()
                     if (previous != null && previous != who && previous != "已保存的账号") {
                         app.frames.clear()

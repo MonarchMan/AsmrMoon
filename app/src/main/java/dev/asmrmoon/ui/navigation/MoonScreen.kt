@@ -6,10 +6,10 @@ import dev.asmrmoon.ui.components.LocalArtwork
 import dev.asmrmoon.ui.theme.MoonlightTheme
 
 @Composable
-fun MoonScreen(vm: MoonViewModel, expandRequest: Boolean = false, consumed: () -> Unit = {}) {
+fun MoonScreen(vm: MoonViewModel, expandRequest: Boolean = false, inboxRequest: Boolean = false, consumed: () -> Unit = {}) {
     val appearance by vm.settings.appearance.collectAsStateWithLifecycle()
     val artwork by vm.artwork.collectAsStateWithLifecycle()
     MoonlightTheme(appearance) {
-        CompositionLocalProvider(LocalArtwork provides artwork) { AppShell(vm, expandRequest, consumed) }
+        CompositionLocalProvider(LocalArtwork provides artwork) { AppShell(vm, expandRequest, inboxRequest, consumed) }
     }
 }

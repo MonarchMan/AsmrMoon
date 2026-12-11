@@ -194,4 +194,42 @@ class FeatureTest {
         assertEquals("/api/moonchat/user_ticket", site.request().path)
         assertEquals("Bearer user", community.request().getHeader("Authorization"))
     }
+
+    @Test fun inboxUsesNotificationCountAndUnreadFilter() = runBlocking {
+        site.ok("""{"ticket":"user","expires_at":4102444800}""")
+        community.ok("""{"notifications":3,"count":12}""")
+        community.ok("""{"items":[{"id":42,"kind":"reply","actor":{"name":"A"},"read":false,
+            "page":{"title":"雨声","key":"/rain.mp3"},"comment":{"id":9,"excerpt":"晚安"}}],"next_cursor":"abc"}""")
+        community.ok("""{"items":[],"next_cursor":"abc"}""")
+        assertEquals(3, chat.unread())
+        val page = chat.inbox(null, true)
+        assertEquals("/rain.mp3", page.items.single().path)
+        assertEquals(9L, page.items.single().commentId)
+        assertEquals("晚安", page.items.single().excerpt)
+        assertNull(chat.inbox(page.cursor, false).cursor)
+        assertEquals("/api/v1/notifications/unread_count", community.request().path)
+        assertEquals("/api/v1/notifications?limit=20&unread=1", community.request().path)
+        assertEquals("/api/v1/notifications?limit=20&cursor=abc", community.request().path)
+    }
+
+    @Test fun readOperationsKeepIdsAndAllDistinct() = runBlocking {
+        site.ok("""{"ticket":"user","expires_at":4102444800}""")
+        community.ok("""{"unread":{"notifications":1}}""")
+        community.ok("""{"unread":{"notifications":0}}""")
+        assertEquals(1, chat.markRead(ReadTarget.One(com.google.gson.JsonPrimitive(42))))
+        assertEquals(0, chat.markRead(ReadTarget.All))
+        val first = community.request()
+        assertEquals("POST", first.method)
+        assertEquals("/api/v1/notifications/read", first.path)
+        assertEquals("""{"ids":[42]}""", first.body.readUtf8())
+        assertEquals("""{"all":true}""", community.request().body.readUtf8())
+    }
+
+    @Test fun noticeCannotOpenRemoteOrTraversalPaths() {
+        for (path in listOf("https://example.org", "//example.org", "/a/../b")) {
+            val row = JsonParser.parseString("""{"id":"x","page":{"key":"$path"}}""").asJsonObject
+            assertNull(requireNotNull(row.toNotice()).path)
+        }
+        assertNull(JsonParser.parseString("{}").asJsonObject.unreadCount())
+    }
 }

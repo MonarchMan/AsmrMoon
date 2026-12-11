@@ -22,7 +22,6 @@ import dev.asmrmoon.ui.components.RetryHint
 import dev.asmrmoon.ui.components.describe
 import dev.asmrmoon.ui.navigation.Shell
 import dev.asmrmoon.ui.theme.colors
-import dev.asmrmoon.util.duration
 import kotlinx.coroutines.CancellationException
 import okhttp3.HttpUrl.Companion.toHttpUrl
 
@@ -55,7 +54,7 @@ internal fun ProfileScreen(shell: Shell) {
         confirmButton = { TextButton({ confirm = false; vm.account.authenticate("", "", "") }) { Text("退出登录") } },
         dismissButton = { TextButton({ confirm = false }) { Text("取消") } })
     Column(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
-        Header("个人中心", shell::back)
+        Header("个人中心", shell::back) { dev.asmrmoon.ui.community.InboxBell(shell) }
         RefreshArea(loading && refresh > 0, { refresh++ }) {
             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(vertical = 18.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -63,28 +62,12 @@ internal fun ProfileScreen(shell: Shell) {
                     Avatar(user, account)
                     Column(Modifier.weight(1f)) {
                         Text(account?.username ?: user, style = MaterialTheme.typography.headlineSmall)
-                        stats?.let { s -> Label(listOfNotNull(s.tier?.let { "Lv.$it" },
-                            s.tier_name_zh?.ifBlank { null } ?: s.tier_name).joinToString(" · ")) }
+                        Label("个人账号")
                     }
                 }
                 if (loading && account == null) LinearProgressIndicator(Modifier.fillMaxWidth())
                 error?.let { RetryHint(it) }
-                stats?.let { s ->
-                    Surface(shape = MaterialTheme.shapes.extraLarge, color = colors.surface) {
-                        Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Label("站点听音时长")
-                            (s.actual_played_seconds ?: s.played_seconds)?.let {
-                                Text(duration(it.toLong()), style = MaterialTheme.typography.headlineSmall)
-                            }
-                            val goal = s.next_threshold
-                            val played = s.played_seconds
-                            if (goal != null && goal > 0 && played != null) {
-                                LinearProgressIndicator({ (played / goal).toFloat().coerceIn(0f, 1f) }, Modifier.fillMaxWidth())
-                                Label("距下一级还需 " + duration(kotlin.math.ceil(goal - played).toLong().coerceAtLeast(0)))
-                            }
-                        }
-                    }
-                }
+                stats?.let { LevelCard(it) }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("同步听音时长到站点", Modifier.weight(1f))
                     Switch(sync, vm.settings::enableSync)

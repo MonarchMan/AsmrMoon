@@ -39,7 +39,10 @@ interface ChatApi {
     @GET("recent_comments?limit=20")
     suspend fun recent(@Header("Authorization") auth: String, @Query("cursor") cursor: String?): ResponseBody<JsonObject>
     @GET("notifications?limit=20")
-    suspend fun notifications(@Header("Authorization") auth: String, @Query("cursor") cursor: String?): ResponseBody<JsonObject>
+    suspend fun notifications(@Header("Authorization") auth: String, @Query("cursor") cursor: String?,
+        @Query("unread") unread: Int? = null): ResponseBody<JsonObject>
+    @POST("notifications/read")
+    suspend fun markRead(@Header("Authorization") auth: String, @Body body: JsonObject): ResponseBody<JsonObject>
     @GET("notifications/unread_count")
     suspend fun unread(@Header("Authorization") auth: String): ResponseBody<JsonObject>
     @GET("blocks")

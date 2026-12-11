@@ -25,6 +25,11 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.delay
+import dev.asmrmoon.ui.community.InboxScreen
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.*
 import dev.asmrmoon.model.MediaEntry
@@ -100,15 +105,25 @@ internal class ShellState(val message: (String) -> Unit) {
     var discussion by mutableStateOf<String?>(null)
     var libraryPanel by mutableStateOf<String?>(null)
     var community by mutableStateOf(false)
+    var inbox by mutableStateOf(false)
+    var commentId by mutableStateOf<Long?>(null)
     val scrollToTop = kotlinx.coroutines.flow.MutableSharedFlow<Unit>(extraBufferCapacity = 1)
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, consumed: () -> Unit) {
+internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, inboxRequest: Boolean, consumed: () -> Unit) {
     val playback by vm.player.playback.collectAsStateWithLifecycle()
     val favorites by vm.library.favorites.collectAsStateWithLifecycle()
     val username by vm.account.username.collectAsStateWithLifecycle()
+    val authBusy by vm.account.authBusy.collectAsStateWithLifecycle()
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(lifecycle, username, authBusy) {
+        val user = username ?: return@LaunchedEffect
+        if (!authBusy && user != "已保存的账号") lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (true) { vm.inbox.refresh(user); delay(60_000) }
+        }
+    }
     val notices = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val ui = remember { ShellState { scope.launch { notices.currentSnackbarData?.dismiss(); notices.showSnackbar(it) } } }
@@ -123,6 +138,20 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, consumed: () ->
         if (playback.controller != null) restoreFull = ui.expanded
     }
     var tab by rememberSaveable { mutableIntStateOf(0) }
+    LaunchedEffect(inboxRequest, authBusy, username) {
+        if (inboxRequest && !authBusy) {
+            tab = 2
+            ui.expanded = false
+            ui.panel = null
+            ui.detail = null
+            ui.libraryPanel = null
+            ui.discussion = null
+            ui.commentId = null
+            ui.inbox = username != null
+            if (username == null) ui.message("请先登录后查看消息")
+            consumed()
+        }
+    }
     val controllers = listOf(rememberNavController(), rememberNavController(), rememberNavController())
     val nav = controllers[tab]
     var switched by remember { mutableStateOf(false) }
@@ -160,6 +189,8 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, consumed: () ->
                 vm.account.authNotice.value?.message?.let(ui.message)
             }
             ui.community = false
+            ui.inbox = false
+            ui.commentId = null
             ui.discussion = null
             if (ui.detail?.cloud == true) ui.detail = null
         }
@@ -174,6 +205,7 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, consumed: () ->
     val overlay = ui.detail?.let(Overlay::Detail)
         ?: ui.discussion?.let(Overlay::Discussion)
         ?: ui.libraryPanel?.let(Overlay::Library)
+        ?: Overlay.Inbox.takeIf { ui.inbox && username != null }
         ?: Overlay.Community.takeIf { ui.community && username != null }
     val pages = updateTransition(overlay, label = "全屏页面")
     val depth by pages.animateFloat({ tween(PageMillis, easing = LinearOutSlowInEasing) },
@@ -235,9 +267,10 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, consumed: () ->
             LayerBackHandler(overlay != null, overlayBack) {
                 when (overlay) {
                     Overlay.Community -> ui.community = false
+                    Overlay.Inbox -> ui.inbox = false
                     is Overlay.Detail -> ui.detail = null
                     is Overlay.Library -> ui.libraryPanel = null
-                    is Overlay.Discussion -> ui.discussion = null
+                    is Overlay.Discussion -> { ui.discussion = null; ui.commentId = null }
                     null -> Unit
                 }
             }
@@ -266,6 +299,7 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, consumed: () ->
 }
 
 private sealed interface Overlay {
+    data object Inbox : Overlay
     data object Community : Overlay
     data class Discussion(val path: String) : Overlay
     data class Library(val mode: String) : Overlay
@@ -278,10 +312,13 @@ private fun OverlayContent(page: Overlay, shell: Shell, username: String?) {
     val ui = shell.ui
     when (page) {
         Overlay.Community -> if (username != null) key(username) {
-            Community(vm.chat) { ui.community = false }
+            Community(vm.chat, vm.inbox, { ui.inbox = true }) { ui.community = false }
+        }
+        Overlay.Inbox -> if (username != null) key(username) {
+            InboxScreen(shell, username)
         }
         is Overlay.Discussion -> key(page.path, username) {
-            Comments(vm.chat, page.path, username != null) { ui.discussion = null }
+            Comments(vm.chat, page.path, username != null, ui.commentId) { ui.discussion = null; ui.commentId = null }
         }
         is Overlay.Library -> LibraryPanel(page.mode, shell) { ui.libraryPanel = null }
         is Overlay.Detail -> {

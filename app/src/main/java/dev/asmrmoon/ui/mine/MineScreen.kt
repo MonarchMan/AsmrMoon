@@ -15,6 +15,8 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.asmrmoon.playback.SleepTimer
 import dev.asmrmoon.ui.account.Avatar
+import dev.asmrmoon.ui.account.LevelRing
+import dev.asmrmoon.domain.levelInfo
 import dev.asmrmoon.ui.account.AccountMark
 import dev.asmrmoon.ui.components.Glyph
 import dev.asmrmoon.ui.components.Group
@@ -51,19 +53,22 @@ internal fun MineScreen(shell: Shell) {
         catch (e: Exception) { shell.ui.message("资料暂时不可用，下拉重试") }
         finally { updating = false }
     }
-    PageList(shell, "我的", actions = { Glyph(Icons.Rounded.Settings, "设置") { shell.nav.navigate("settings") { launchSingleTop = true } } },
+    PageList(shell, "我的", actions = {
+        if (user != null) dev.asmrmoon.ui.community.InboxBell(shell)
+        Glyph(Icons.Rounded.Settings, "设置") { shell.nav.navigate("settings") { launchSingleTop = true } } },
         refreshing = updating, refresh = if (user == null) null else ({ refresh++ })) {
         item {
             Row(Modifier.fillMaxWidth().clickable(enabled = !busy) { shell.account() }.padding(vertical = 16.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                if (user == null) AccountMark(Modifier.size(56.dp)) else Avatar(user, profile)
+                val level = remember(stats) { stats?.levelInfo() }
+                if (user == null) AccountMark(Modifier.size(56.dp)) else LevelRing(level?.progress) { Avatar(user, profile) }
                 Column(Modifier.weight(1f)) {
                     Text(when { busy -> "正在验证账号"; user == "已保存的账号" -> "账号待验证"
                         else -> user ?: "登录 ASMR Moon" }, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
                     val info = stats
-                    Label(listOfNotNull(info?.tier?.let { "Lv.$it" },
+                    Label(listOfNotNull(level?.let { "Lv.${it.level} ${it.name}" },
                         (info?.actual_played_seconds ?: info?.played_seconds)?.let { "已听 " + duration(it.toLong()) })
-                        .joinToString(" · ").ifEmpty { if (busy) "请稍候" else if (user == null) "游客可收听并使用本地收藏" else "查看个人资料" })
+                        .joinToString(" · ").ifEmpty { if (busy) "请稍候" else if (user == null) "游客可收听并使用本地收藏" else "查看个人资料" }, lines = 2)
                 }
                 Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null)
             }

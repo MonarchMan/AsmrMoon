@@ -36,7 +36,7 @@ private fun JsonObject.summary(): String {
 }
 
 @Composable
-fun Community(chat: CommentRepository, close: () -> Unit) {
+internal fun Community(chat: CommentRepository, inbox: InboxState, openInbox: () -> Unit, close: () -> Unit) {
     var feed by remember { mutableStateOf(Feed.MINE) }
     var rows by remember { mutableStateOf<List<String>>(emptyList()) }
     var cursor by remember { mutableStateOf<String?>(null) }
@@ -44,7 +44,7 @@ fun Community(chat: CommentRepository, close: () -> Unit) {
     var retry by remember { mutableIntStateOf(0) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
-    var unread by remember { mutableStateOf<String?>(null) }
+    val unread by inbox.count.collectAsState()
     var profile by remember(chat, retry) { mutableStateOf<Result<JsonObject>?>(null) }
     var recentDenied by remember(chat, retry) { mutableStateOf(false) }
     val feeds = remember(profile, recentDenied) { communityFeeds(profile?.getOrNull()?.takeUnless { recentDenied }) }
@@ -56,9 +56,6 @@ fun Community(chat: CommentRepository, close: () -> Unit) {
             ensureActive()
             Result.failure(e)
         }
-    }
-    LaunchedEffect(chat, retry) {
-        try { unread = chat.unread() } catch (e: Exception) { ensureActive() }
     }
     // 2、资料页复用身份请求，最近评论须等待本轮核验成功。
     val identity = if (feed == Feed.PROFILE || feed == Feed.RECENT) profile else null
@@ -112,7 +109,8 @@ fun Community(chat: CommentRepository, close: () -> Unit) {
                 feeds.chunked(2).forEach { pair ->
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         pair.forEach { f -> FilterChip(feed == f, {
-                            if (feed != f) { cursor = null; more = null; rows = emptyList(); feed = f }
+                            if (f == Feed.NOTICES) openInbox()
+                            else if (feed != f) { cursor = null; more = null; rows = emptyList(); feed = f }
                         }, { Text(f.title) }) }
                     }
                 }
@@ -136,7 +134,7 @@ fun Community(chat: CommentRepository, close: () -> Unit) {
 }
 
 @Composable
-fun Comments(chat: CommentRepository, path: String, signedIn: Boolean, close: () -> Unit) {
+fun Comments(chat: CommentRepository, path: String, signedIn: Boolean, focusId: Long?, close: () -> Unit) {
     var session by remember { mutableStateOf<Discussion?>(null) }
     var rows by remember { mutableStateOf<List<Comment>>(emptyList()) }
     var parents by remember { mutableStateOf<List<Comment>>(emptyList()) }
@@ -173,6 +171,19 @@ fun Comments(chat: CommentRepository, path: String, signedIn: Boolean, close: ()
         finally { loading = false }
     }
     val current = session
+    // 消息可指向深层回复，直接读取上下文，避免遍历整页评论。
+    var focused by remember { mutableStateOf(false) }
+    LaunchedEffect(current, focusId) {
+        if (current != null && focusId != null && !focused) {
+            focused = true
+            inspect {
+                val context = current.context(focusId)
+                (context.ancestors.orEmpty() + listOfNotNull(context.focus)).joinToString("\n\n") {
+                    "${it.author?.name.orEmpty()} · ${plain(it.html)}"
+                }.ifBlank { "原评论已不可用" }
+            }
+        }
+    }
     val writable = signedIn && current != null && current.rights.writable(current.enabled) && error == null && !loading
     if (action.isNotEmpty() && current != null) {
         Editor(current, action, target, { action = "" }, { action = ""; reload() })
