@@ -1,0 +1,80 @@
+<?xml version='1.0' encoding='utf-8'?>
+<mxfile host="app.diagrams.net" compressed="false">
+  <diagram id="03-network" name="三条网络路径与凭据边界">
+    <mxGraphModel dx="1000" dy="676" grid="1" gridSize="4" page="1" pageScale="1" pageWidth="1000" pageHeight="676" background="#F8F8FC" arrows="1" connect="1" guides="1" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="idx" value="MOONLIGHT　 /　 03" style="fontFamily=PingFang SC;fontSize=16;html=1;whiteSpace=wrap;text;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;fontColor=#5944A5;fontSize=15;fontStyle=1;spacing=0;" vertex="1" parent="1">
+          <mxGeometry x="32" y="20" width="380" height="24" as="geometry" />
+        </mxCell>
+        <mxCell id="tag" value="网络与认证　 ·　 请求方向" style="fontFamily=PingFang SC;fontSize=16;html=1;whiteSpace=wrap;text;strokeColor=none;fillColor=none;align=right;verticalAlign=middle;fontColor=#5A6075;fontSize=15;fontStyle=0;spacing=0;" vertex="1" parent="1">
+          <mxGeometry x="500" y="20" width="468" height="24" as="geometry" />
+        </mxCell>
+        <mxCell id="heading" value="三条网络路径与凭据边界" style="fontFamily=PingFang SC;fontSize=16;html=1;whiteSpace=wrap;text;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;fontColor=#191A26;fontSize=28;fontStyle=1;spacing=0;" vertex="1" parent="1">
+          <mxGeometry x="32" y="48" width="936" height="44" as="geometry" />
+        </mxCell>
+        <mxCell id="origin" value="&lt;div style=&quot;font-size:19px;font-weight:600;color:#191A26&quot;&gt;MoonApp.http　·　基础 OkHttpClient&lt;/div&gt;&lt;div style=&quot;font-size:15px;color:#5A6075;padding-top:5px&quot;&gt;无站点令牌注入。派生客户端按目标域名追加各自需要的凭据。&lt;/div&gt;" style="fontFamily=PingFang SC;fontSize=16;html=1;whiteSpace=wrap;rounded=1;arcSize=10;fillColor=#FFFFFF;strokeColor=#B6B8CA;strokeWidth=1.4;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+          <mxGeometry x="32" y="108" width="936" height="80" as="geometry" />
+        </mxCell>
+        <mxCell id="site" value="&lt;div style=&quot;font-size:19px;font-weight:600;color:#191A26&quot;&gt;站点请求&lt;/div&gt;&lt;div style=&quot;font-size:15px;color:#5A6075;padding-top:5px&quot;&gt;AccountRepository · AsmrMoonApi&lt;/div&gt;" style="fontFamily=PingFang SC;fontSize=16;html=1;whiteSpace=wrap;rounded=1;arcSize=10;fillColor=#FFFFFF;strokeColor=#B6B8CA;strokeWidth=1.4;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+          <mxGeometry x="32" y="252" width="288" height="80" as="geometry" />
+        </mxCell>
+        <mxCell id="link-origin-site" value="" edge="1" parent="1" source="origin" target="site" style="fontFamily=PingFang SC;fontSize=16;html=1;noEdgeStyle=1;rounded=1;strokeWidth=1.6;strokeColor=#5A6075;fontColor=#5A6075;fontSize=15;labelBackgroundColor=#F8F8FC;endArrow=block;endSize=7;startArrow=none;startSize=7;exitX=0.15384615384615385;exitY=1;entryX=0.5;entryY=0;exitPerimeter=0;entryPerimeter=0;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="siteauth" value="&lt;div style=&quot;font-size:19px;font-weight:600;color:#191A26&quot;&gt;站点令牌&lt;/div&gt;&lt;div style=&quot;font-size:15px;color:#5A6075;padding-top:5px&quot;&gt;Authorization 原始值&lt;/div&gt;" style="fontFamily=PingFang SC;fontSize=16;html=1;whiteSpace=wrap;rounded=1;arcSize=10;fillColor=#FFFFFF;strokeColor=#B6B8CA;strokeWidth=1.4;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+          <mxGeometry x="32" y="396" width="288" height="80" as="geometry" />
+        </mxCell>
+        <mxCell id="link-site-siteauth" value="Client-Id" edge="1" parent="1" source="site" target="siteauth" style="fontFamily=PingFang SC;fontSize=16;html=1;noEdgeStyle=1;rounded=1;strokeWidth=1.6;strokeColor=#5A6075;fontColor=#5A6075;fontSize=15;labelBackgroundColor=#F8F8FC;endArrow=block;endSize=7;startArrow=none;startSize=7;exitX=0.5;exitY=1;entryX=0.5;entryY=0;exitPerimeter=0;entryPerimeter=0;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="sitehost" value="&lt;div style=&quot;font-size:19px;font-weight:600;color:#191A26&quot;&gt;ASMR Moon&lt;/div&gt;&lt;div style=&quot;font-size:15px;color:#5A6075;padding-top:5px&quot;&gt;身份 · 目录 · 票据签发&lt;/div&gt;" style="fontFamily=PingFang SC;fontSize=16;html=1;whiteSpace=wrap;rounded=1;arcSize=10;fillColor=#F1F2F7;strokeColor=#868BA2;strokeWidth=1.4;align=center;verticalAlign=middle;spacing=0;dashed=1;dashPattern=5 4;" vertex="1" parent="1">
+          <mxGeometry x="32" y="540" width="288" height="80" as="geometry" />
+        </mxCell>
+        <mxCell id="link-siteauth-sitehost" value="HTTPS" edge="1" parent="1" source="siteauth" target="sitehost" style="fontFamily=PingFang SC;fontSize=16;html=1;noEdgeStyle=1;rounded=1;strokeWidth=1.6;strokeColor=#5A6075;fontColor=#5A6075;fontSize=15;labelBackgroundColor=#F8F8FC;endArrow=block;endSize=7;startArrow=none;startSize=7;exitX=0.5;exitY=1;entryX=0.5;entryY=0;exitPerimeter=0;entryPerimeter=0;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="chat" value="&lt;div style=&quot;font-size:19px;font-weight:600;color:#191A26&quot;&gt;社区请求&lt;/div&gt;&lt;div style=&quot;font-size:15px;color:#5A6075;padding-top:5px&quot;&gt;CommentRepository · ChatApi&lt;/div&gt;" style="fontFamily=PingFang SC;fontSize=16;html=1;whiteSpace=wrap;rounded=1;arcSize=10;fillColor=#FFFFFF;strokeColor=#B6B8CA;strokeWidth=1.4;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+          <mxGeometry x="356" y="252" width="288" height="80" as="geometry" />
+        </mxCell>
+        <mxCell id="link-origin-chat" value="" edge="1" parent="1" source="origin" target="chat" style="fontFamily=PingFang SC;fontSize=16;html=1;noEdgeStyle=1;rounded=1;strokeWidth=1.6;strokeColor=#5A6075;fontColor=#5A6075;fontSize=15;labelBackgroundColor=#F8F8FC;endArrow=block;endSize=7;startArrow=none;startSize=7;exitX=0.5;exitY=1;entryX=0.5;entryY=0;exitPerimeter=0;entryPerimeter=0;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="chatauth" value="&lt;div style=&quot;font-size:19px;font-weight:600;color:#5944A5&quot;&gt;独立的短期票据&lt;/div&gt;&lt;div style=&quot;font-size:15px;color:#5A6075;padding-top:5px&quot;&gt;页面或个人 Bearer 票据&lt;/div&gt;" style="fontFamily=PingFang SC;fontSize=16;html=1;whiteSpace=wrap;rounded=1;arcSize=10;fillColor=#ECE8FF;strokeColor=#5944A5;strokeWidth=1.4;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+          <mxGeometry x="356" y="396" width="288" height="80" as="geometry" />
+        </mxCell>
+        <mxCell id="link-chat-chatauth" value="按请求选择" edge="1" parent="1" source="chat" target="chatauth" style="fontFamily=PingFang SC;fontSize=16;html=1;noEdgeStyle=1;rounded=1;strokeWidth=1.6;strokeColor=#5A6075;fontColor=#5A6075;fontSize=15;labelBackgroundColor=#F8F8FC;endArrow=block;endSize=7;startArrow=none;startSize=7;exitX=0.5;exitY=1;entryX=0.5;entryY=0;exitPerimeter=0;entryPerimeter=0;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="chathost" value="&lt;div style=&quot;font-size:19px;font-weight:600;color:#191A26&quot;&gt;MoonChat&lt;/div&gt;&lt;div style=&quot;font-size:15px;color:#5A6075;padding-top:5px&quot;&gt;评论 · 回复 · 个人社区&lt;/div&gt;" style="fontFamily=PingFang SC;fontSize=16;html=1;whiteSpace=wrap;rounded=1;arcSize=10;fillColor=#F1F2F7;strokeColor=#868BA2;strokeWidth=1.4;align=center;verticalAlign=middle;spacing=0;dashed=1;dashPattern=5 4;" vertex="1" parent="1">
+          <mxGeometry x="356" y="540" width="288" height="80" as="geometry" />
+        </mxCell>
+        <mxCell id="link-chatauth-chathost" value="HTTPS" edge="1" parent="1" source="chatauth" target="chathost" style="fontFamily=PingFang SC;fontSize=16;html=1;noEdgeStyle=1;rounded=1;strokeWidth=1.6;strokeColor=#5A6075;fontColor=#5A6075;fontSize=15;labelBackgroundColor=#F8F8FC;endArrow=block;endSize=7;startArrow=none;startSize=7;exitX=0.5;exitY=1;entryX=0.5;entryY=0;exitPerimeter=0;entryPerimeter=0;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="bytes" value="&lt;div style=&quot;font-size:19px;font-weight:600;color:#191A26&quot;&gt;媒体请求&lt;/div&gt;&lt;div style=&quot;font-size:15px;color:#5A6075;padding-top:5px&quot;&gt;OkHttpDataSource&lt;/div&gt;" style="fontFamily=PingFang SC;fontSize=16;html=1;whiteSpace=wrap;rounded=1;arcSize=10;fillColor=#FFFFFF;strokeColor=#B6B8CA;strokeWidth=1.4;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+          <mxGeometry x="680" y="252" width="288" height="80" as="geometry" />
+        </mxCell>
+        <mxCell id="link-origin-bytes" value="" edge="1" parent="1" source="origin" target="bytes" style="fontFamily=PingFang SC;fontSize=16;html=1;noEdgeStyle=1;rounded=1;strokeWidth=1.6;strokeColor=#5A6075;fontColor=#5A6075;fontSize=15;labelBackgroundColor=#F8F8FC;endArrow=block;endSize=7;startArrow=none;startSize=7;exitX=0.8461538461538461;exitY=1;entryX=0.5;entryY=0;exitPerimeter=0;entryPerimeter=0;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="bytesauth" value="&lt;div style=&quot;font-size:19px;font-weight:600;color:#191A26&quot;&gt;临时媒体地址&lt;/div&gt;&lt;div style=&quot;font-size:15px;color:#5A6075;padding-top:5px&quot;&gt;仅使用媒体 URL 自带的签名&lt;/div&gt;" style="fontFamily=PingFang SC;fontSize=16;html=1;whiteSpace=wrap;rounded=1;arcSize=10;fillColor=#FFFFFF;strokeColor=#B6B8CA;strokeWidth=1.4;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+          <mxGeometry x="680" y="396" width="288" height="80" as="geometry" />
+        </mxCell>
+        <mxCell id="link-bytes-bytesauth" value="按需解析" edge="1" parent="1" source="bytes" target="bytesauth" style="fontFamily=PingFang SC;fontSize=16;html=1;noEdgeStyle=1;rounded=1;strokeWidth=1.6;strokeColor=#5A6075;fontColor=#5A6075;fontSize=15;labelBackgroundColor=#F8F8FC;endArrow=block;endSize=7;startArrow=none;startSize=7;exitX=0.5;exitY=1;entryX=0.5;entryY=0;exitPerimeter=0;entryPerimeter=0;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="byteshost" value="&lt;div style=&quot;font-size:19px;font-weight:600;color:#191A26&quot;&gt;媒体 CDN&lt;/div&gt;&lt;div style=&quot;font-size:15px;color:#5A6075;padding-top:5px&quot;&gt;音视频 · HLS 分段&lt;/div&gt;" style="fontFamily=PingFang SC;fontSize=16;html=1;whiteSpace=wrap;rounded=1;arcSize=10;fillColor=#F1F2F7;strokeColor=#868BA2;strokeWidth=1.4;align=center;verticalAlign=middle;spacing=0;dashed=1;dashPattern=5 4;" vertex="1" parent="1">
+          <mxGeometry x="680" y="540" width="288" height="80" as="geometry" />
+        </mxCell>
+        <mxCell id="link-bytesauth-byteshost" value="HTTPS" edge="1" parent="1" source="bytesauth" target="byteshost" style="fontFamily=PingFang SC;fontSize=16;html=1;noEdgeStyle=1;rounded=1;strokeWidth=1.6;strokeColor=#5A6075;fontColor=#5A6075;fontSize=15;labelBackgroundColor=#F8F8FC;endArrow=block;endSize=7;startArrow=none;startSize=7;exitX=0.5;exitY=1;entryX=0.5;entryY=0;exitPerimeter=0;entryPerimeter=0;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="note" value="左列签发票据和临时地址，中、右列只使用对应结果。站点令牌不发往 MoonChat、图片服务器或媒体 CDN。" style="fontFamily=PingFang SC;fontSize=16;html=1;whiteSpace=wrap;text;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;fontColor=#5A6075;fontSize=15;fontStyle=0;spacing=0;" vertex="1" parent="1">
+          <mxGeometry x="32" y="628" width="936" height="28" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

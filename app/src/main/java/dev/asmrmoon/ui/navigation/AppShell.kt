@@ -1,0 +1,300 @@
+package dev.asmrmoon.ui.navigation
+
+import android.net.Uri
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.*
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.core.updateTransition
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigation.NavHostController
+import androidx.navigation.compose.*
+import dev.asmrmoon.model.MediaEntry
+import dev.asmrmoon.model.MediaType
+import dev.asmrmoon.playback.PlaybackState
+import dev.asmrmoon.ui.account.LoginScreen
+import dev.asmrmoon.ui.account.ProfileScreen
+import dev.asmrmoon.ui.community.Comments
+import dev.asmrmoon.ui.community.Community
+import dev.asmrmoon.ui.detail.Details
+import dev.asmrmoon.ui.library.LibraryPanel
+import dev.asmrmoon.ui.library.LibraryScreen
+import dev.asmrmoon.ui.library.SiteConfirmation
+import dev.asmrmoon.ui.listen.ListenScreen
+import dev.asmrmoon.ui.mine.MineScreen
+import dev.asmrmoon.ui.player.FullPlayer
+import dev.asmrmoon.ui.player.MiniPlayer
+import dev.asmrmoon.ui.player.PlayerSheet
+import dev.asmrmoon.ui.settings.SettingsScreen
+import dev.asmrmoon.ui.theme.colors
+import dev.asmrmoon.ui.world.BrowseScreen
+import dev.asmrmoon.ui.world.Location
+import dev.asmrmoon.util.media
+import kotlinx.coroutines.launch
+
+internal enum class Panel(val title: String) {
+    Queue("播放队列"), ModePicker("播放模式"), Speed("播放倍速"), Timer("睡眠定时"), Theme("外观"),
+    More("更多操作"), Cache("缓存管理"), Help("网络帮助"), About("关于")
+}
+
+internal data class DetailSource(val entry: MediaEntry, val rows: List<MediaEntry>, val cloud: Boolean)
+internal class Shell(val vm: MoonViewModel, val nav: NavHostController, val playback: PlaybackState,
+                     val liked: Set<String>, val ui: ShellState, private val world: Boolean) {
+    fun folder(entry: MediaEntry) {
+        ui.expanded = false
+        val current = nav.currentBackStackEntry
+        if (current?.destination?.route == "folder/{path}" && current.arguments?.getString("path") == entry.path) return
+        nav.navigate("folder/" + Uri.encode(entry.path))
+    }
+    fun ancestor(path: String) {
+        val route = if (world && path == "/") "root" else "folder/" + Uri.encode(path)
+        if (!nav.popBackStack(route, false)) folder(MediaEntry(path, MediaType.FOLDER))
+    }
+    fun details(entry: MediaEntry, rows: List<MediaEntry>, cloud: Boolean = false) {
+        ui.detail = DetailSource(entry, rows, cloud)
+    }
+    fun start(entry: MediaEntry, rows: List<MediaEntry>) {
+        if (playback.controller == null) { ui.message("正在连接播放服务"); return }
+        ui.thumbnail = entry
+        vm.player.play(entry, rows)
+        ui.expanded = true
+    }
+    fun toggle() {
+        val p = playback.controller ?: return
+        if (playback.error == null && p.playWhenReady && p.playbackState != androidx.media3.common.Player.STATE_ENDED)
+            p.pause() else vm.player.jump(playback.index)
+    }
+    fun back() { nav.popBackStack() }
+    fun panel(value: Panel) { ui.panel = value }
+    fun account(site: Boolean = false) {
+        vm.account.authMessage.value = null
+        ui.expanded = false
+        val route = if (vm.account.username.value != null) "profile" else if (site) "login/site" else "login/back"
+        nav.navigate(route) { launchSingleTop = true }
+    }
+}
+
+internal class ShellState(val message: (String) -> Unit) {
+    var expanded by mutableStateOf(false)
+    var thumbnail by mutableStateOf<MediaEntry?>(null)
+    var panel by mutableStateOf<Panel?>(null)
+    var detail by mutableStateOf<DetailSource?>(null)
+    var discussion by mutableStateOf<String?>(null)
+    var libraryPanel by mutableStateOf<String?>(null)
+    var community by mutableStateOf(false)
+    val scrollToTop = kotlinx.coroutines.flow.MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, consumed: () -> Unit) {
+    val playback by vm.player.playback.collectAsStateWithLifecycle()
+    val favorites by vm.library.favorites.collectAsStateWithLifecycle()
+    val username by vm.account.username.collectAsStateWithLifecycle()
+    val notices = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+    val ui = remember { ShellState { scope.launch { notices.currentSnackbarData?.dismiss(); notices.showSnackbar(it) } } }
+    var restoreFull by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(playback.controller, expandRequest) {
+        if (playback.controller != null) {
+            if (playback.path != null && (expandRequest || restoreFull)) ui.expanded = true
+            if (expandRequest) consumed()
+        }
+    }
+    LaunchedEffect(ui.expanded, playback.controller) {
+        if (playback.controller != null) restoreFull = ui.expanded
+    }
+    var tab by rememberSaveable { mutableIntStateOf(0) }
+    val controllers = listOf(rememberNavController(), rememberNavController(), rememberNavController())
+    val nav = controllers[tab]
+    var switched by remember { mutableStateOf(false) }
+    val pageAlpha = remember(tab) { Animatable(if (switched) .55f else 1f) }
+    LaunchedEffect(tab) {
+        if (switched) pageAlpha.animateTo(1f, tween(160))
+    }
+    val entry by nav.currentBackStackEntryAsState()
+    val root = entry?.destination?.route == "root"
+    val focus = LocalFocusManager.current
+    val holder = rememberSaveableStateHolder()
+    val liked = remember(favorites) { favorites.mapTo(hashSetOf()) { it.path } }
+    val shell = remember(vm, nav, playback, liked, ui) { Shell(vm, nav, playback, liked, ui, world = tab == 1) }
+    val latest by rememberUpdatedState(shell)
+    val latestFavorites by rememberUpdatedState(favorites)
+    fun switch(index: Int) {
+        focus.clearFocus()
+        if (tab != index) {
+            switched = true
+            tab = index
+        } else if (!root) nav.popBackStack("root", false) else ui.scrollToTop.tryEmit(Unit)
+    }
+    val error by vm.library.site.notice.collectAsStateWithLifecycle()
+    LaunchedEffect(error) { error?.let { ui.message(it); vm.library.site.notice.value = null } }
+    LaunchedEffect(playback.error) { playback.error?.let(ui.message) }
+    var signedIn by remember { mutableStateOf(username != null) }
+    LaunchedEffect(username) {
+        if (username == null) {
+            if (signedIn) {
+                ui.expanded = false
+                ui.panel = null
+                ui.libraryPanel = null
+                controllers.forEach { it.popBackStack("root", false) }
+                tab = 2
+                vm.account.authMessage.value?.let(ui.message)
+            }
+            ui.community = false
+            ui.discussion = null
+            if (ui.detail?.cloud == true) ui.detail = null
+        }
+        signedIn = username != null
+    }
+    val current = playback.path?.let { path -> ui.thumbnail?.takeIf { it.path == path } ?: media(path) }
+    val full = ui.expanded && current != null
+    val playerMotion = updateTransition(full, label = "播放层")
+    val playerOpen = playerMotion.animateFloat({
+        if (targetState) tween(320, easing = LinearOutSlowInEasing) else tween(260, easing = FastOutLinearInEasing)
+    }, label = "播放器展开") { if (it) 1f else 0f }
+    val overlay = ui.detail?.let(Overlay::Detail)
+        ?: ui.discussion?.let(Overlay::Discussion)
+        ?: ui.libraryPanel?.let(Overlay::Library)
+        ?: Overlay.Community.takeIf { ui.community && username != null }
+    val pages = updateTransition(overlay, label = "全屏页面")
+    val depth by pages.animateFloat({ tween(PageMillis, easing = LinearOutSlowInEasing) },
+        label = "全屏景深") { if (it == null) 0f else 1f }
+    BackHandler(tab != 0 && root) { switch(0) }
+    val playerBack = remember { mutableFloatStateOf(0f) }
+    val overlayBack = remember { Animatable(0f) }
+    val playerGesture = remember { Animatable(0f) }
+    val openness = remember(playerOpen) { derivedStateOf { playerOpen.value * (1f - playerGesture.value) } }
+    Box(Modifier.fillMaxSize().background(colors.background).safeDrawingPadding().clipToBounds()) {
+        CompositionLocalProvider(LocalContentColor provides colors.onBackground) {
+            Box(Modifier.fillMaxSize().pageDepth(hideWhenCovered = true) { depth * (1f - overlayBack.value) }
+                .then(if (overlay != null) Modifier.clearAndSetSemantics { } else Modifier)) {
+                Column(Modifier.fillMaxSize().pageDepth(hideWhenCovered = true) { openness.value * (1f - playerBack.floatValue) }
+                    .imePadding().then(if (full) Modifier.clearAndSetSemantics { } else Modifier)) {
+                    Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+                        holder.SaveableStateProvider(tab) {
+                            NavHost(nav, "root", Modifier.widthIn(max = 760.dp).fillMaxSize().clipToBounds()
+                                .graphicsLayer { alpha = pageAlpha.value },
+                                enterTransition = { slideInHorizontally(tween(PageMillis, easing = LinearOutSlowInEasing)) { it } },
+                                exitTransition = { ExitTransition.None },
+                                popEnterTransition = { EnterTransition.None },
+                                popExitTransition = { slideOutHorizontally(tween(PageMillis, easing = LinearOutSlowInEasing)) { it } },
+                                predictivePopEnterTransition = { EnterTransition.None },
+                                predictivePopExitTransition = { slideOutHorizontally(tween(PageMillis, easing = LinearEasing)) { it } }
+                            ) {
+                                moonPage(nav, "root") {
+                                    when (tab) {
+                                        0 -> ListenScreen(latest, latestFavorites) { switch(1) }
+                                        1 -> BrowseScreen(latest, Location())
+                                        else -> MineScreen(latest)
+                                    }
+                                }
+                                moonPage(nav, "folder/{path}") { e ->
+                                    BrowseScreen(latest, Location(e.arguments?.getString("path") ?: "/"))
+                                }
+                                moonPage(nav, "search") { BrowseScreen(latest, Location(), search = true) }
+                                moonPage(nav, "settings") { SettingsScreen(latest) }
+                                moonPage(nav, "profile") { ProfileScreen(latest) }
+                                moonPage(nav, "login/{target}") { e ->
+                                    LoginScreen(latest, e.arguments?.getString("target") == "site")
+                                }
+                                moonPage(nav, "library/{type}") { e ->
+                                    LibraryScreen(latest, e.arguments?.getString("type").orEmpty(), latestFavorites)
+                                }
+                            }
+                        }
+                    }
+                    if (current != null) MiniPlayer(shell, current)
+                    if (!WindowInsets.isImeVisible) MoonNavigation(tab, ::switch)
+                }
+                playerMotion.AnimatedVisibility(visible = { it }, enter = EnterTransition.None, exit = ExitTransition.None) {
+                    if (current != null) FullPlayer(shell, current, openness, playerBack)
+                }
+                LayerBackHandler(full, playerGesture) { ui.expanded = false }
+                SnackbarHost(notices, Modifier.align(Alignment.BottomCenter).padding(bottom = if (full) 12.dp else 68.dp))
+                ui.panel?.let { PlayerSheet(shell, it, current) }
+            }
+            LayerBackHandler(overlay != null, overlayBack) {
+                when (overlay) {
+                    Overlay.Community -> ui.community = false
+                    is Overlay.Detail -> ui.detail = null
+                    is Overlay.Library -> ui.libraryPanel = null
+                    is Overlay.Discussion -> ui.discussion = null
+                    null -> Unit
+                }
+            }
+            pages.AnimatedContent(transitionSpec = {
+                val enter = if (targetState == null) EnterTransition.None else
+                    slideInHorizontally(tween(PageMillis, easing = LinearOutSlowInEasing)) { it }
+                (enter togetherWith ExitTransition.None).using(null)
+            }) { page ->
+                if (page != null) {
+                    val distance by transition.animateFloat({ tween(PageMillis, easing = LinearOutSlowInEasing) },
+                        label = "全屏边界") { if (it == EnterExitState.Visible) 0f else 1f }
+                    val exiting = transition.targetState == EnterExitState.PostExit
+                    Box(Modifier.fillMaxSize().graphicsLayer {
+                        val back = overlayBack.value
+                        translationX = size.width * (back + (1f - back) * if (exiting) distance else 0f)
+                    }.pageSurface { maxOf(distance, overlayBack.value) }.imePadding()
+                        .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } }) {
+                        OverlayContent(page, shell, username)
+                    }
+                }
+            }
+            val action by vm.library.site.action.collectAsStateWithLifecycle()
+            action?.let { SiteConfirmation(it, vm.library.site, username) }
+        }
+    }
+}
+
+private sealed interface Overlay {
+    data object Community : Overlay
+    data class Discussion(val path: String) : Overlay
+    data class Library(val mode: String) : Overlay
+    data class Detail(val source: DetailSource) : Overlay
+}
+
+@Composable
+private fun OverlayContent(page: Overlay, shell: Shell, username: String?) {
+    val vm = shell.vm
+    val ui = shell.ui
+    when (page) {
+        Overlay.Community -> if (username != null) Community(vm.chat) { ui.community = false }
+        is Overlay.Discussion -> key(page.path, username) {
+            Comments(vm.chat, page.path, username != null) { ui.discussion = null }
+        }
+        is Overlay.Library -> LibraryPanel(page.mode, shell) { ui.libraryPanel = null }
+        is Overlay.Detail -> {
+            val (item, rows, cloud) = page.source
+            val site by vm.library.site.list.collectAsStateWithLifecycle()
+            fun close() { ui.detail = null }
+            Details(item, vm, ::close, { close(); shell.folder(it) }, {
+                close()
+                shell.start(item, rows)
+            }, { close(); if (username == null) shell.account() else vm.library.site.inspect(item, cloud) },
+                { close(); ui.discussion = item.path },
+                if (cloud && vm.library.site.author == null && !site.loading) ({ step ->
+                    close(); vm.library.site.move(item, step)
+                }) else null, rows.firstOrNull() != item,
+                rows.lastOrNull() != item && !(site.cursor != null && rows.getOrNull(rows.lastIndex - 1) == item))
+        }
+    }
+}

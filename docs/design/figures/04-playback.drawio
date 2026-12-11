@@ -1,0 +1,78 @@
+<?xml version='1.0' encoding='utf-8'?>
+<mxfile host="app.diagrams.net" compressed="false">
+  <diagram id="04-playback" name="播放命令、媒体流与服务生命周期">
+    <mxGraphModel dx="1000" dy="748" grid="1" gridSize="4" page="1" pageScale="1" pageWidth="1000" pageHeight="748" background="#F8F8FC" arrows="1" connect="1" guides="1" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="idx" value="MOONLIGHT　 /　 04" style="fontFamily=PingFang SC;fontSize=16;html=1;whiteSpace=wrap;text;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;fontColor=#5944A5;fontSize=15;fontStyle=1;spacing=0;" vertex="1" parent="1">
+          <mxGeometry x="32" y="20" width="380" height="24" as="geometry" />
+        </mxCell>
+        <mxCell id="tag" value="播放子系统　 ·　 运行时关系" style="fontFamily=PingFang SC;fontSize=16;html=1;whiteSpace=wrap;text;strokeColor=none;fillColor=none;align=right;verticalAlign=middle;fontColor=#5A6075;fontSize=15;fontStyle=0;spacing=0;" vertex="1" parent="1">
+          <mxGeometry x="500" y="20" width="468" height="24" as="geometry" />
+        </mxCell>
+        <mxCell id="heading" value="播放命令、媒体流与服务生命周期" style="fontFamily=PingFang SC;fontSize=16;html=1;whiteSpace=wrap;text;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;fontColor=#191A26;fontSize=28;fontStyle=1;spacing=0;" vertex="1" parent="1">
+          <mxGeometry x="32" y="48" width="936" height="44" as="geometry" />
+        </mxCell>
+        <mxCell id="ui" value="&lt;div style=&quot;font-size:19px;font-weight:600;color:#191A26&quot;&gt;应用内控制&lt;/div&gt;&lt;div style=&quot;font-size:15px;color:#5A6075;padding-top:5px&quot;&gt;迷你条 · 完整页 · 视频&lt;/div&gt;" style="fontFamily=PingFang SC;fontSize=16;html=1;whiteSpace=wrap;rounded=1;arcSize=10;fillColor=#FFFFFF;strokeColor=#B6B8CA;strokeWidth=1.4;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+          <mxGeometry x="32" y="112" width="280" height="80" as="geometry" />
+        </mxCell>
+        <mxCell id="ctl" value="&lt;div style=&quot;font-size:19px;font-weight:600;color:#191A26&quot;&gt;PlaybackController&lt;/div&gt;&lt;div style=&quot;font-size:15px;color:#5A6075;padding-top:5px&quot;&gt;MediaController&lt;/div&gt;" style="fontFamily=PingFang SC;fontSize=16;html=1;whiteSpace=wrap;rounded=1;arcSize=10;fillColor=#FFFFFF;strokeColor=#B6B8CA;strokeWidth=1.4;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+          <mxGeometry x="360" y="112" width="280" height="80" as="geometry" />
+        </mxCell>
+        <mxCell id="sys" value="&lt;div style=&quot;font-size:19px;font-weight:600;color:#191A26&quot;&gt;系统媒体控制&lt;/div&gt;&lt;div style=&quot;font-size:15px;color:#5A6075;padding-top:5px&quot;&gt;通知 · 锁屏 · 耳机&lt;/div&gt;" style="fontFamily=PingFang SC;fontSize=16;html=1;whiteSpace=wrap;rounded=1;arcSize=10;fillColor=#F1F2F7;strokeColor=#868BA2;strokeWidth=1.4;align=center;verticalAlign=middle;spacing=0;dashed=1;dashPattern=5 4;" vertex="1" parent="1">
+          <mxGeometry x="688" y="112" width="280" height="80" as="geometry" />
+        </mxCell>
+        <mxCell id="session" value="&lt;div style=&quot;font-size:19px;font-weight:600;color:#5944A5&quot;&gt;MediaSession&lt;/div&gt;&lt;div style=&quot;font-size:15px;color:#5A6075;padding-top:5px&quot;&gt;命令分派 · 状态回传&lt;/div&gt;" style="fontFamily=PingFang SC;fontSize=16;html=1;whiteSpace=wrap;rounded=1;arcSize=10;fillColor=#ECE8FF;strokeColor=#5944A5;strokeWidth=1.4;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+          <mxGeometry x="360" y="260" width="280" height="80" as="geometry" />
+        </mxCell>
+        <mxCell id="engine" value="&lt;div style=&quot;font-size:19px;font-weight:600;color:#5944A5&quot;&gt;ExoPlayer&lt;/div&gt;&lt;div style=&quot;font-size:15px;color:#5A6075;padding-top:5px&quot;&gt;时间线 · 解码 · 音频焦点&lt;/div&gt;" style="fontFamily=PingFang SC;fontSize=16;html=1;whiteSpace=wrap;rounded=1;arcSize=10;fillColor=#ECE8FF;strokeColor=#5944A5;strokeWidth=1.4;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+          <mxGeometry x="360" y="416" width="280" height="80" as="geometry" />
+        </mxCell>
+        <mxCell id="policy" value="&lt;div style=&quot;font-size:19px;font-weight:600;color:#191A26&quot;&gt;PlaybackService&lt;/div&gt;&lt;div style=&quot;font-size:15px;color:#5A6075;padding-top:5px&quot;&gt;定时 · 选项 · 播放事件&lt;/div&gt;" style="fontFamily=PingFang SC;fontSize=16;html=1;whiteSpace=wrap;rounded=1;arcSize=10;fillColor=#FFFFFF;strokeColor=#B6B8CA;strokeWidth=1.4;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+          <mxGeometry x="32" y="416" width="280" height="80" as="geometry" />
+        </mxCell>
+        <mxCell id="resolve" value="&lt;div style=&quot;font-size:19px;font-weight:600;color:#191A26&quot;&gt;媒体数据源&lt;/div&gt;&lt;div style=&quot;font-size:15px;color:#5A6075;padding-top:5px&quot;&gt;MediaUrlResolver · 临时地址&lt;/div&gt;" style="fontFamily=PingFang SC;fontSize=16;html=1;whiteSpace=wrap;rounded=1;arcSize=10;fillColor=#FFFFFF;strokeColor=#B6B8CA;strokeWidth=1.4;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+          <mxGeometry x="688" y="416" width="280" height="80" as="geometry" />
+        </mxCell>
+        <mxCell id="storage" value="&lt;div style=&quot;font-size:19px;font-weight:600;color:#191A26&quot;&gt;状态与统计&lt;/div&gt;&lt;div style=&quot;font-size:15px;color:#5A6075;padding-top:5px&quot;&gt;PlaybackMemory · ListeningTracker&lt;/div&gt;" style="fontFamily=PingFang SC;fontSize=16;html=1;whiteSpace=wrap;rounded=1;arcSize=10;fillColor=#FFFFFF;strokeColor=#B6B8CA;strokeWidth=1.4;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+          <mxGeometry x="32" y="588" width="392" height="80" as="geometry" />
+        </mxCell>
+        <mxCell id="cdn" value="&lt;div style=&quot;font-size:19px;font-weight:600;color:#191A26&quot;&gt;媒体 CDN&lt;/div&gt;&lt;div style=&quot;font-size:15px;color:#5A6075;padding-top:5px&quot;&gt;音视频与 HLS 分段&lt;/div&gt;" style="fontFamily=PingFang SC;fontSize=16;html=1;whiteSpace=wrap;rounded=1;arcSize=10;fillColor=#F1F2F7;strokeColor=#868BA2;strokeWidth=1.4;align=center;verticalAlign=middle;spacing=0;dashed=1;dashPattern=5 4;" vertex="1" parent="1">
+          <mxGeometry x="688" y="588" width="280" height="80" as="geometry" />
+        </mxCell>
+        <mxCell id="link-ui-ctl" value="" edge="1" parent="1" source="ui" target="ctl" style="fontFamily=PingFang SC;fontSize=16;html=1;noEdgeStyle=1;rounded=1;strokeWidth=1.6;strokeColor=#5A6075;fontColor=#5A6075;fontSize=15;labelBackgroundColor=#F8F8FC;endArrow=block;endSize=7;startArrow=block;startSize=7;exitX=1;exitY=0.5;entryX=0;entryY=0.5;exitPerimeter=0;entryPerimeter=0;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="link-ctl-session" value="控制与状态" edge="1" parent="1" source="ctl" target="session" style="fontFamily=PingFang SC;fontSize=16;html=1;noEdgeStyle=1;rounded=1;strokeWidth=1.6;strokeColor=#5A6075;fontColor=#5A6075;fontSize=15;labelBackgroundColor=#F8F8FC;endArrow=block;endSize=7;startArrow=block;startSize=7;exitX=0.5;exitY=1;entryX=0.5;entryY=0;exitPerimeter=0;entryPerimeter=0;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="link-sys-session" value="" edge="1" parent="1" source="sys" target="session" style="fontFamily=PingFang SC;fontSize=16;html=1;noEdgeStyle=1;rounded=1;strokeWidth=1.6;strokeColor=#5A6075;fontColor=#5A6075;fontSize=15;labelBackgroundColor=#F8F8FC;endArrow=block;endSize=7;startArrow=block;startSize=7;exitX=0.5;exitY=1;entryX=1;entryY=0.5;exitPerimeter=0;entryPerimeter=0;">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="828" y="300" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="link-session-engine" value="Player 接口" edge="1" parent="1" source="session" target="engine" style="fontFamily=PingFang SC;fontSize=16;html=1;noEdgeStyle=1;rounded=1;strokeWidth=1.6;strokeColor=#5A6075;fontColor=#5A6075;fontSize=15;labelBackgroundColor=#F8F8FC;endArrow=block;endSize=7;startArrow=block;startSize=7;exitX=0.5;exitY=1;entryX=0.5;entryY=0;exitPerimeter=0;entryPerimeter=0;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="link-policy-engine" value="" edge="1" parent="1" source="policy" target="engine" style="fontFamily=PingFang SC;fontSize=16;html=1;noEdgeStyle=1;rounded=1;strokeWidth=1.6;strokeColor=#5A6075;fontColor=#5A6075;fontSize=15;labelBackgroundColor=#F8F8FC;endArrow=block;endSize=7;startArrow=block;startSize=7;exitX=1;exitY=0.5;entryX=0;entryY=0.5;exitPerimeter=0;entryPerimeter=0;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="link-engine-resolve" value="" edge="1" parent="1" source="engine" target="resolve" style="fontFamily=PingFang SC;fontSize=16;html=1;noEdgeStyle=1;rounded=1;strokeWidth=1.6;strokeColor=#5A6075;fontColor=#5A6075;fontSize=15;labelBackgroundColor=#F8F8FC;endArrow=block;endSize=7;startArrow=none;startSize=7;exitX=1;exitY=0.5;entryX=0;entryY=0.5;exitPerimeter=0;entryPerimeter=0;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="link-resolve-cdn" value="读取字节" edge="1" parent="1" source="resolve" target="cdn" style="fontFamily=PingFang SC;fontSize=16;html=1;noEdgeStyle=1;rounded=1;strokeWidth=1.6;strokeColor=#5A6075;fontColor=#5A6075;fontSize=15;labelBackgroundColor=#F8F8FC;endArrow=block;endSize=7;startArrow=none;startSize=7;exitX=0.5;exitY=1;entryX=0.5;entryY=0;exitPerimeter=0;entryPerimeter=0;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="link-policy-storage" value="采样、保存、上报" edge="1" parent="1" source="policy" target="storage" style="fontFamily=PingFang SC;fontSize=16;html=1;noEdgeStyle=1;rounded=1;strokeWidth=1.6;strokeColor=#5A6075;fontColor=#5A6075;fontSize=15;labelBackgroundColor=#F8F8FC;endArrow=block;endSize=7;startArrow=none;startSize=7;exitX=0.5;exitY=1;entryX=0.35714285714285715;entryY=0;exitPerimeter=0;entryPerimeter=0;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="note" value="PlaybackService 持有 MediaSession 与 ExoPlayer。页面只切换画面输出。临时 URL 不写进队列。" style="fontFamily=PingFang SC;fontSize=16;html=1;whiteSpace=wrap;text;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;fontColor=#5A6075;fontSize=15;fontStyle=0;spacing=0;" vertex="1" parent="1">
+          <mxGeometry x="32" y="700" width="936" height="28" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

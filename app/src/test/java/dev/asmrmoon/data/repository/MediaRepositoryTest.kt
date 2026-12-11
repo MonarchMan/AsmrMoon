@@ -1,0 +1,70 @@
+package dev.asmrmoon.data.repository
+
+import com.google.gson.JsonParser
+import dev.asmrmoon.data.remote.NetworkClient
+import dev.asmrmoon.data.remote.SiteError
+import dev.asmrmoon.model.MediaEntry
+import dev.asmrmoon.model.MediaType
+import dev.asmrmoon.util.childPath
+import dev.asmrmoon.util.classify
+import kotlinx.coroutines.runBlocking
+import okhttp3.OkHttpClient
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import org.junit.After
+import org.junit.Assert.*
+import org.junit.Test
+
+class MediaRepositoryTest {
+    private val server = MockWebServer()
+    private val repository = MediaRepository(NetworkClient.site(OkHttpClient(), server.url("/").toString()))
+    private fun reply(data: String) {
+        server.enqueue(MockResponse().setBody("""{"code":200,"data":$data}"""))
+    }
+
+    @After fun shutdown() = server.shutdown()
+
+    @Test fun directoryHidesDocumentsButCountsServerRows() = runBlocking {
+        reply("""{"total":41,"content":[{"name":"README.md"},{"name":"中文音声","is_dir":true,"modified":"2026-12-10T00:00:00Z"}]}""")
+        val page = repository.browse("/", "", 1)
+        assertEquals(listOf(MediaEntry("/中文音声", MediaType.FOLDER, modified = "2026-12-10T00:00:00Z")), page.entries)
+        assertTrue(page.hasMore)
+        val request = server.takeRequest()
+        assertEquals("POST", request.method)
+        assertEquals("/api/fs/list", request.path)
+        assertNull(request.getHeader("Authorization"))
+        assertEquals("/", JsonParser.parseString(request.body.readUtf8()).asJsonObject["path"].asString)
+    }
+
+    @Test fun searchPreservesSpacesAndUsesParent() = runBlocking {
+        reply("""{"total":1,"content":[{"name":" 试听 🪡.mp4.M3U8","parent":"/中文音声/作者/"}]}""")
+        val result = repository.browse("/其他", "  试听 ", 1)
+        assertEquals(MediaEntry("/中文音声/作者/ 试听 🪡.mp4.M3U8", MediaType.HLS), result.entries.single())
+        assertFalse(result.hasMore)
+        val request = server.takeRequest()
+        assertEquals("/api/fs/search", request.path)
+        val json = JsonParser.parseString(request.body.readUtf8()).asJsonObject
+        assertEquals("试听", json["keywords"].asString)
+        assertEquals("/", json["parent"].asString)
+    }
+
+    @Test fun businessErrorIsNotAnEmptyDirectory() {
+        server.enqueue(MockResponse().setBody("""{"code":403,"message":"denied","data":null}"""))
+        val error = assertThrows(SiteError::class.java) { runBlocking { repository.browse("/", "", 1) } }
+        assertEquals(403, error.status)
+    }
+
+    @Test fun emptyDirectoryIsValid() = runBlocking {
+        reply("""{"total":0,"content":null}""")
+        assertTrue(repository.browse("/", "", 1).entries.isEmpty())
+    }
+
+    @Test fun identifiesPlayableTypesAndNormalizesOnlySeparators() {
+        assertEquals("/a.mp3", childPath("/", "a.mp3"))
+        assertEquals("/目录/ a #1.FLAC", childPath("目录/", " a #1.FLAC"))
+        assertEquals(MediaType.AUDIO, classify("a.FLAC", false))
+        assertEquals(MediaType.VIDEO, classify("a.mp4", false))
+        assertEquals(MediaType.FOLDER, classify("a.mp4", true))
+        assertNull(classify("a.mp4.jpg", false))
+    }
+}

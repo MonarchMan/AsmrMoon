@@ -1,0 +1,79 @@
+package dev.asmrmoon.ui.world
+
+import android.app.Application
+import androidx.compose.runtime.*
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import dev.asmrmoon.MoonApp
+import dev.asmrmoon.data.cache.DirectorySnapshot
+import dev.asmrmoon.data.cache.Timed
+import dev.asmrmoon.data.cache.directoryLifetime
+import dev.asmrmoon.ui.components.describe
+import kotlinx.coroutines.*
+
+// Each navigation entry owns its requests and pages, including while another tab is visible.
+class BrowseViewModel(application: Application) : AndroidViewModel(application) {
+    private val app = application as MoonApp
+    var state by mutableStateOf(BrowseUiState())
+        private set
+    private var job: Job? = null
+    private var owner: String? = null
+    private var epoch = -1L
+    fun open(location: Location, username: String?, refresh: Boolean = false) {
+        val same = owner == username && state.location == location && epoch == app.resourcesCache.generation
+        val ttl = directoryLifetime(location.path, location.query)
+        if (!refresh && same && (state.loading || System.currentTimeMillis() - state.saved in 0 until ttl)) return
+        job?.cancel()
+        owner = username
+        epoch = app.resourcesCache.generation
+        if (!same) state = BrowseUiState(location)
+        job = viewModelScope.launch {
+            if (!refresh && state.page == 0) {
+                val cached = try { app.resourcesCache.read(username, location.path, location.query) }
+                    catch (e: Exception) { ensureActive(); null }
+                if (cached != null) {
+                    val page = cached.value
+                    state = BrowseUiState(location, page.entries, page.page, page.hasMore, saved = cached.saved)
+                    if (cached.fresh(ttl)) return@launch
+                }
+            }
+            request(first = true)
+        }
+    }
+    fun clear() {
+        job?.cancel()
+        job = null
+        state = BrowseUiState()
+    }
+    fun load() {
+        if (state.loading || !state.hasMore || state.page == 0) return
+        job = viewModelScope.launch { request(first = false) }
+    }
+    private suspend fun request(first: Boolean) {
+        val before = state
+        val loc = before.location
+        val user = owner
+        val generation = epoch
+        state = before.copy(loading = true, refreshing = first, error = null)
+        try {
+            val result = app.media.browse(loc.path, loc.query, if (first) 1 else before.page + 1)
+            currentCoroutineContext().ensureActive()
+            if (user != app.account.username.value) {
+                state = BrowseUiState(loc)
+                return
+            }
+            val rows = if (first) result.entries else before.entries + result.entries
+            val next = BrowseUiState(loc, rows.distinctBy { it.path }, if (first) 1 else before.page + 1,
+                result.hasMore, saved = if (first) System.currentTimeMillis() else before.saved)
+            state = next
+            try {
+                app.resourcesCache.write(user, loc.path, loc.query,
+                    Timed(DirectorySnapshot(next.entries, next.page, next.hasMore), next.saved), generation)
+            } catch (e: Exception) { currentCoroutineContext().ensureActive() }
+            if (user == "已保存的账号") app.account.restore()
+        } catch (e: Exception) {
+            currentCoroutineContext().ensureActive()
+            state = before.copy(loading = false, refreshing = false, error = describe(e))
+        }
+    }
+}

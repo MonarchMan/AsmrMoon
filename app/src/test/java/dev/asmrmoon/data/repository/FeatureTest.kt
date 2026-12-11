@@ -1,0 +1,177 @@
+package dev.asmrmoon.data.repository
+
+import com.google.gson.JsonParser
+import dev.asmrmoon.data.remote.NetworkClient
+import dev.asmrmoon.data.remote.SiteError
+import dev.asmrmoon.data.remote.checked
+import dev.asmrmoon.data.remote.dto.FileRequest
+import dev.asmrmoon.domain.authorOf
+import dev.asmrmoon.model.Comment
+import dev.asmrmoon.model.MediaEntry
+import dev.asmrmoon.model.MediaType
+import dev.asmrmoon.model.Permissions
+import dev.asmrmoon.playback.ListeningTracker
+import dev.asmrmoon.playback.PlaybackClock
+import dev.asmrmoon.util.clock
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.runBlocking
+import okhttp3.OkHttpClient
+import okhttp3.mockwebserver.*
+import org.junit.After
+import org.junit.Assert.*
+import org.junit.Test
+
+class FeatureTest {
+    private val site = MockWebServer()
+    private val community = MockWebServer()
+    private val http = OkHttpClient()
+    private val api = NetworkClient.site(http, site.url("/").toString())
+    private val chat = CommentRepository(api, http, community.url("/api/v1/").toString())
+    private fun MockWebServer.ok(data: String) = enqueue(MockResponse().setBody("""{"code":200,"data":$data}"""))
+    private fun MockWebServer.request() = requireNotNull(takeRequest(3, TimeUnit.SECONDS))
+    @After fun stop() { site.shutdown(); community.shutdown() }
+
+    @Test fun measuresElapsedPlaybackWithoutPausesSeeksOrDoubleSpeedInflation() {
+        val clock = PlaybackClock()
+        clock.update(0, 120000, true)
+        clock.update(1000, 122000, false)
+        clock.update(10000, 260000, true)
+        clock.update(11000, 260500, false)
+        assertEquals(1.5, clock.drain(), 0.001)
+        assertEquals(0.0, clock.drain(), 0.001)
+    }
+
+    @Test fun startHeartbeatPauseReplayAndEndInOrder() {
+        site.ok("""{"session_id":"abc"}""")
+        repeat(5) { site.ok("null") }
+        val t = ListeningTracker(api) { "listener" }
+        fun tick(time: Long, pos: Long, playing: Boolean) = t.tick(time, "/a.mp3", pos, 60000, playing, "mock")
+        tick(0, 0, false)
+        tick(1000, 5000, true)
+        tick(31000, 35000, true)
+        tick(32000, 36000, false)
+        tick(84000, 36000, true)
+        tick(85000, 37000, true)
+        t.replay()
+        tick(86000, 0, true)
+        tick(86500, 500, true)
+        t.close()
+        val events = List(6) { site.request() }
+        assertEquals(listOf("start","heartbeat","heartbeat","heartbeat","replay","end"), events.map { it.path!!.substringAfterLast('/') })
+        val bodies = events.map { JsonParser.parseString(it.body.readUtf8()).asJsonObject }
+        assertEquals("audio", bodies.first()["file_type"].asString)
+        assertEquals(32.5, bodies.sumOf { it["played_delta"]?.asDouble ?: 0.0 }, 0.001)
+        assertEquals(0.5, bodies.last()["final_time"].asDouble, 0.001)
+    }
+
+    @Test fun guestOrMissingSignatureNeverStartsSession() {
+        val t = ListeningTracker(api) { null }
+        t.tick(0, "/test.mp3", 0, 10000, true, "mock")
+        t.close()
+        val signed = ListeningTracker(api) { "test" }
+        signed.tick(0, "/test.mp3", 0, 10000, true, null)
+        signed.close()
+        assertEquals(0, site.requestCount)
+    }
+
+    @Test fun authorLookupUsesCategoryAndAuthor() {
+        assertEquals("/分类/作者", authorOf(MediaEntry("/分类/作者/专辑/作品.mp3", MediaType.AUDIO))?.path)
+        assertNull(authorOf(MediaEntry("/分类/作品.mp3", MediaType.AUDIO)))
+    }
+
+    @Test fun labelsAndMetadata() = runBlocking {
+        site.ok("""{"content":[{"id":2,"name":"自然"}]}""")
+        site.ok("""[{"path":"/rain.mp3","type":3}]""")
+        site.ok("""{"header":"介绍","readme":"说明","size":4096}""")
+        val id = api.labels().checked().content!!.single().id
+        val path = api.tagged(id).checked().single().path!!
+        assertEquals("说明", api.get(FileRequest(path)).checked().readme)
+        site.request()
+        assertEquals("/api/label_file_binding/get_file_by_label?label_id=2", site.request().path)
+    }
+
+    @Test fun reorderUsesServerNeighborsAndAuthorFiltering() = runBlocking {
+        val library = SiteFavoriteRepository(api)
+        site.ok("""{"content":[],"has_more":false}""")
+        library.page(0, "A B")
+        assertEquals("A B", site.request().requestUrl!!.queryParameter("author"))
+        site.ok("null")
+        val rows = listOf("/a", "/b", "/c").map { MediaEntry(it, MediaType.FOLDER) }
+        assertEquals("/a", library.move(rows, 0, 1)[1].path)
+        val body = JsonParser.parseString(site.request().body.readUtf8()).asJsonObject
+        assertEquals("/b", body["prev_path"].asString)
+        assertEquals("/c", body["next_path"].asString)
+    }
+
+    private fun prepare(enabled: Boolean, can: Boolean = true) {
+        site.ok("""{"ticket":"page"}""")
+        site.ok("""{"comment_provider":"moonchat","comment_enabled":"$enabled"}""")
+        community.ok("""{"can_comment":$can,"closed":false}""")
+    }
+
+    @Test fun disabledCommentsStillReadButCannotWrite() {
+        prepare(false)
+        community.ok("""{"items":[{"id":2,"html":"ok"}],"next_cursor":"abc"}""")
+        val d = runBlocking { chat.discussion("/test") }
+        assertEquals("abc", runBlocking { d.list(null, null, false) }.next_cursor)
+        assertThrows(SiteError::class.java) { runBlocking { d.change("发表", null, "example") } }
+        assertEquals(2, community.requestCount)
+        assertEquals("Bearer page", community.request().getHeader("Authorization"))
+        assertEquals("/api/moonchat/ticket", site.request().path)
+        assertNull(site.request().getHeader("Authorization"))
+    }
+
+    @Test fun pagePermissionOverridesEnabledSite() {
+        prepare(true, false)
+        val d = runBlocking { chat.discussion("/test") }
+        assertThrows(SiteError::class.java) { runBlocking { d.change("发表", null, "example") } }
+        assertEquals(1, community.requestCount)
+    }
+
+    @Test fun topLevelAndReplySortUseDifferentNames() = runBlocking {
+        prepare(false)
+        repeat(2) { community.ok("""{"items":[]}""") }
+        val room = chat.discussion("/test")
+        room.list(null, null, true)
+        room.list(12, null, true)
+        community.request()
+        assertEquals("top", community.request().requestUrl!!.queryParameter("sort"))
+        assertEquals("hot", community.request().requestUrl!!.queryParameter("sort"))
+    }
+
+    @Test fun mockCommentOperationsUseCorrectRoutes() = runBlocking {
+        prepare(true)
+        repeat(5) { community.ok("null") }
+        val d = chat.discussion("/test")
+        val c = Comment(22, null, null, 0, null, Permissions(true), 0, 0, 0)
+        d.change("发表", null, "hello")
+        d.change("回复", c, "reply")
+        d.change("赞", c, "")
+        d.change("举报", c, "test")
+        d.change("删除", c, "")
+        community.request()
+        val requests = List(5) { community.request() }
+        assertEquals(listOf("POST","POST","PUT","POST","DELETE"), requests.map { it.method })
+        assertEquals(22L, JsonParser.parseString(requests[1].body.readUtf8()).asJsonObject["parent_id"].asLong)
+        assertEquals("/api/v1/comments/22/vote", requests[2].path)
+    }
+
+    @Test fun validTicketIsReusedUntilAccountChange() = runBlocking {
+        repeat(2) { site.ok("""{"ticket":"user","expires_at":4102444800}""") }
+        repeat(3) { community.ok("""{"items":[]}""") }
+        chat.feed(Feed.MINE, null)
+        chat.feed(Feed.RECENT, null)
+        assertEquals(1, site.requestCount)
+        chat.clear()
+        chat.feed(Feed.NOTICES, null)
+        assertEquals(2, site.requestCount)
+    }
+
+    @Test fun communityUsesIndependentUserTicket() = runBlocking {
+        site.ok("""{"ticket":"user"}""")
+        community.ok("""{"items":[]}""")
+        chat.feed(Feed.MINE, null)
+        assertEquals("/api/moonchat/user_ticket", site.request().path)
+        assertEquals("Bearer user", community.request().getHeader("Authorization"))
+    }
+}

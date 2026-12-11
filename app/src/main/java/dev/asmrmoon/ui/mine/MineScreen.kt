@@ -1,0 +1,85 @@
+package dev.asmrmoon.ui.mine
+
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.*
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.asmrmoon.playback.SleepTimer
+import dev.asmrmoon.ui.account.Avatar
+import dev.asmrmoon.ui.components.Glyph
+import dev.asmrmoon.ui.components.Group
+import dev.asmrmoon.ui.components.Label
+import dev.asmrmoon.ui.components.MenuRow
+import dev.asmrmoon.ui.components.PageList
+import dev.asmrmoon.ui.components.Section
+import dev.asmrmoon.ui.player.icon
+import dev.asmrmoon.ui.navigation.Panel
+import dev.asmrmoon.ui.navigation.Shell
+import dev.asmrmoon.ui.player.speedLabel
+import dev.asmrmoon.ui.player.timerLabel
+import dev.asmrmoon.util.duration
+import kotlinx.coroutines.CancellationException
+
+@Composable
+internal fun MineScreen(shell: Shell) {
+    val vm = shell.vm
+    val user by vm.account.username.collectAsStateWithLifecycle()
+    val busy by vm.account.authBusy.collectAsStateWithLifecycle()
+    val recent by vm.library.recent.collectAsStateWithLifecycle()
+    val options by vm.player.options.collectAsStateWithLifecycle()
+    val timer by vm.player.timer.collectAsStateWithLifecycle()
+    var stats by remember(user) { mutableStateOf(vm.account.cachedListening()) }
+    var profile by remember(user) { mutableStateOf(vm.account.cachedProfile()) }
+    var refresh by remember(user) { mutableIntStateOf(0) }
+    var updating by remember { mutableStateOf(false) }
+    LaunchedEffect(user, refresh) {
+        updating = user != null && refresh > 0
+        if (user != null) try {
+            profile = vm.account.profile(refresh > 0)
+            stats = vm.account.listening(refresh > 0)
+        } catch (e: CancellationException) { throw e }
+        catch (e: Exception) { shell.ui.message("资料暂时不可用，下拉重试") }
+        finally { updating = false }
+    }
+    PageList(shell, "我的", actions = { Glyph(Icons.Rounded.Settings, "设置") { shell.nav.navigate("settings") { launchSingleTop = true } } },
+        refreshing = updating, refresh = if (user == null) null else ({ refresh++ })) {
+        item {
+            Row(Modifier.fillMaxWidth().clickable(enabled = !busy) { shell.account() }.padding(vertical = 16.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                Avatar(user, profile)
+                Column(Modifier.weight(1f)) {
+                    Text(when { busy -> "正在验证账号"; user == "已保存的账号" -> "账号待验证"
+                        else -> user ?: "登录 ASMR Moon" }, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+                    val info = stats
+                    Label(listOfNotNull(info?.tier?.let { "Lv.$it" },
+                        (info?.actual_played_seconds ?: info?.played_seconds)?.let { "已听 " + duration(it.toLong()) })
+                        .joinToString(" · ").ifEmpty { if (user == null) "游客也可以收听和收藏" else "查看个人资料" })
+                }
+                Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null)
+            }
+            Group {
+                MenuRow(Icons.Rounded.FavoriteBorder, "本地收藏", shell.liked.size.toString()) { shell.nav.navigate("library/local") }
+                MenuRow(Icons.Rounded.CloudQueue, "站点收藏") {
+                    if (user == null) shell.account(true) else shell.nav.navigate("library/site")
+                }
+                MenuRow(Icons.Rounded.History, "播放历史", recent.size.toString()) { shell.nav.navigate("library/history") }
+                if (user != null) MenuRow(Icons.Rounded.Groups, "我的社区", "评论与通知") { shell.ui.community = true }
+            }
+            Section("收听偏好")
+            Group {
+                MenuRow(Icons.Rounded.Bedtime, "睡眠定时", if (timer == SleepTimer.Off) "未开启" else timerLabel(timer)) { shell.panel(Panel.Timer) }
+                MenuRow(Icons.Rounded.Speed, "播放倍速", speedLabel(options.speed)) { shell.panel(Panel.Speed) }
+                MenuRow(options.mode.icon, "播放模式", options.mode.title) { shell.panel(Panel.ModePicker) }
+            }
+        }
+    }
+}

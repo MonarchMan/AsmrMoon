@@ -1,0 +1,9 @@
+<resources>
+    <string name="app_name" translatable="false">AsmrMoon</string>
+    <color name="launcher_background">#262344</color>
+    <style name="Theme.AsmrMoon" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:windowBackground">#10121B</item>
+        <item name="android:colorAccent">#C2B5FF</item>
+    </style>
+</resources>

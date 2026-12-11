@@ -1,0 +1,8 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="68" android:viewportHeight="68">
+    <!-- 月牙和星芒居中放在安全区，外轮廓由桌面统一裁切。 -->
+    <group android:translateX="10" android:translateY="10">
+        <path android:fillColor="#D3C7FF" android:pathData="M24,9a15,15 0,1 0,15,17A13,13 0,0 1,24,9Z"/>
+        <path android:fillColor="#86E4D1" android:pathData="M32,10L33.6,15.4L39,17L33.6,18.6L32,24L30.4,18.6L25,17L30.4,15.4Z"/>
+    </group>
+</vector>

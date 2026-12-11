@@ -1,0 +1,47 @@
+package dev.asmrmoon.data.remote
+
+import com.google.gson.JsonObject
+import dev.asmrmoon.data.remote.dto.CommentPage
+import dev.asmrmoon.data.remote.dto.PageRights
+import dev.asmrmoon.data.remote.dto.PostComment
+import dev.asmrmoon.data.remote.dto.Report
+import dev.asmrmoon.data.remote.dto.ThreadContext
+import dev.asmrmoon.data.remote.dto.Vote
+import retrofit2.http.*
+
+interface ChatApi {
+    @GET("page")
+    suspend fun page(@Header("Authorization") auth: String): ResponseBody<PageRights>
+    @GET("comments?limit=20")
+    suspend fun comments(@Header("Authorization") auth: String, @Query("sort") sort: String,
+        @Query("cursor") cursor: String?): ResponseBody<CommentPage>
+    @GET("comments/{id}/replies?limit=10&depth=1&sort=hot")
+    suspend fun replies(@Header("Authorization") auth: String, @Path("id") id: Long,
+        @Query("cursor") cursor: String?): ResponseBody<CommentPage>
+    @GET("comments/{id}/context")
+    suspend fun context(@Header("Authorization") auth: String, @Path("id") id: Long): ResponseBody<ThreadContext>
+    @GET("users/{uuid}/card")
+    suspend fun card(@Header("Authorization") auth: String, @Path("uuid") uuid: String): ResponseBody<JsonObject>
+    @GET("emoticons")
+    suspend fun emoji(): ResponseBody<JsonObject>
+    @POST("comments")
+    suspend fun publish(@Header("Authorization") auth: String, @Body body: PostComment): ResponseBody<Any>
+    @PUT("comments/{id}/vote")
+    suspend fun vote(@Header("Authorization") auth: String, @Path("id") id: Long, @Body vote: Vote): ResponseBody<Any>
+    @DELETE("comments/{id}")
+    suspend fun delete(@Header("Authorization") auth: String, @Path("id") id: Long): ResponseBody<Any>
+    @POST("comments/{id}/report")
+    suspend fun report(@Header("Authorization") auth: String, @Path("id") id: Long, @Body report: Report): ResponseBody<Any>
+    @GET("me")
+    suspend fun me(@Header("Authorization") auth: String): ResponseBody<JsonObject>
+    @GET("me/comments?limit=20")
+    suspend fun mine(@Header("Authorization") auth: String, @Query("cursor") cursor: String?): ResponseBody<JsonObject>
+    @GET("recent_comments?limit=20")
+    suspend fun recent(@Header("Authorization") auth: String, @Query("cursor") cursor: String?): ResponseBody<JsonObject>
+    @GET("notifications?limit=20")
+    suspend fun notifications(@Header("Authorization") auth: String, @Query("cursor") cursor: String?): ResponseBody<JsonObject>
+    @GET("notifications/unread_count")
+    suspend fun unread(@Header("Authorization") auth: String): ResponseBody<JsonObject>
+    @GET("blocks")
+    suspend fun blocks(@Header("Authorization") auth: String): ResponseBody<JsonObject>
+}

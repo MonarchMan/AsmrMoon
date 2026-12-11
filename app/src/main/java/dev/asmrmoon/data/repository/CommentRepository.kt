@@ -1,0 +1,114 @@
+package dev.asmrmoon.data.repository
+
+import com.google.gson.JsonObject
+import dev.asmrmoon.data.cache.MINUTE
+import dev.asmrmoon.data.cache.MemoryCache
+import dev.asmrmoon.data.cache.Timed
+import dev.asmrmoon.data.remote.AsmrMoonApi
+import dev.asmrmoon.data.remote.ChatApi
+import dev.asmrmoon.data.remote.NetworkClient
+import dev.asmrmoon.data.remote.SiteError
+import dev.asmrmoon.data.remote.checked
+import dev.asmrmoon.data.remote.dto.CommentPage
+import dev.asmrmoon.data.remote.dto.FileRequest
+import dev.asmrmoon.data.remote.dto.PageRights
+import dev.asmrmoon.data.remote.dto.PostComment
+import dev.asmrmoon.data.remote.dto.Report
+import dev.asmrmoon.data.remote.dto.Ticket
+import dev.asmrmoon.data.remote.dto.Vote
+import dev.asmrmoon.model.Comment
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import okhttp3.OkHttpClient
+
+enum class Feed(val title: String) {
+    MINE("我的评论"), RECENT("最近评论"), NOTICES("消息通知"), BLOCKS("屏蔽列表"), PROFILE("社区资料"), EMAIL("邮件提醒")
+}
+
+class CommentRepository(private val site: AsmrMoonApi, http: OkHttpClient,
+    base: String = "https://moonchat.asmrmoon.com/api/v1/") {
+    // Never use the authenticated site interceptor for the community host.
+    private val chat = NetworkClient.community(http, base)
+
+    private val lock = Mutex()
+    private var cached: Pair<String?, Ticket>? = null
+    private val threads = MemoryCache<String, Discussion>(12)
+    suspend fun clear() = lock.withLock { cached = null; threads.clear() }
+
+    private suspend fun bearer(path: String?): String = lock.withLock {
+        val saved = cached?.takeIf { it.first == path && it.second.expires_at > System.currentTimeMillis() / 1000 + 60 }
+        val ticket = saved?.second ?: (if (path == null) site.userTicket() else site.pageTicket(FileRequest(path))).checked()
+        val value = ticket.ticket?.takeIf { it.isNotBlank() } ?: throw SiteError(401)
+        cached = path to ticket
+        "Bearer $value"
+    }
+
+    suspend fun discussion(path: String, force: Boolean = false): Discussion {
+        if (!force) threads.get(path)?.takeIf { it.fresh(2 * MINUTE) && it.value.valid() }?.let { return it.value }
+        val auth = bearer(path)
+        val rights = chat.page(auth).checked()
+        val settings = site.settings().checked()
+        val expiry = lock.withLock { cached?.takeIf { it.first == path }?.second?.expires_at ?: 0L }
+        return Discussion(chat, auth, rights, settings.commentsEnabled(), expiry) { threads.clear() }
+            .also { threads.put(path, Timed(it)) }
+    }
+
+    suspend fun feed(kind: Feed, cursor: String?): JsonObject {
+        if (kind == Feed.EMAIL) return site.emailPrefs().checked()
+        val auth = bearer(null)
+        return when (kind) {
+            Feed.MINE -> chat.mine(auth, cursor)
+            Feed.RECENT -> chat.recent(auth, cursor)
+            Feed.NOTICES -> chat.notifications(auth, cursor)
+            Feed.BLOCKS -> chat.blocks(auth)
+            Feed.PROFILE -> chat.me(auth)
+            Feed.EMAIL -> error("Site preference")
+        }.checked()
+    }
+
+    suspend fun unread() = chat.unread(bearer(null)).checked().text("count", "unread_count")
+}
+
+class Discussion(private val api: ChatApi, private val auth: String, val rights: PageRights, val enabled: Boolean,
+    private val expires: Long = Long.MAX_VALUE, private val invalidate: () -> Unit = {}) {
+    private val pages = MemoryCache<Triple<Long?, String?, Boolean>, CommentPage>(12)
+    fun valid() = expires > System.currentTimeMillis() / 1000 + 60
+    suspend fun list(parent: Long?, cursor: String?, hot: Boolean): CommentPage {
+        val key = Triple(parent, cursor, hot)
+        pages.get(key)?.takeIf { it.fresh(2 * MINUTE) && valid() }?.let { return it.value }
+        val result = if (parent != null) api.replies(auth, parent, cursor).checked()
+        else api.comments(auth, if (hot) "top" else "newest", cursor).checked()
+        pages.put(key, Timed(result))
+        return result
+    }
+    suspend fun context(id: Long) = api.context(auth, id).checked()
+    suspend fun card(uuid: String) = api.card(auth, uuid).checked()
+    suspend fun emoji() = api.emoji().checked()
+    suspend fun change(action: String, item: Comment?, text: String) {
+        if (!rights.writable(enabled)) throw SiteError(403)
+        val response = when (action) {
+            "发表", "回复" -> api.publish(auth, PostComment(text.trim(), item?.id))
+            "举报" -> api.report(auth, requireNotNull(item).id, Report(text.trim()))
+            "删除" -> {
+                if (item?.can?.delete != true) throw SiteError(403)
+                api.delete(auth, item.id)
+            }
+            "赞", "踩" -> {
+                val v = if (action == "赞") 1 else -1
+                val row = requireNotNull(item)
+                api.vote(auth, row.id, Vote(if (row.my_vote == v) 0 else v))
+            }
+            else -> error("Unknown action")
+        }
+        if (response.code !in 200..299) throw SiteError(response.code)
+        pages.clear()
+        invalidate()
+    }
+}
+
+fun JsonObject.text(vararg fields: String): String? = fields.firstNotNullOfOrNull { key ->
+    get(key)?.takeIf { it.isJsonPrimitive }?.asString?.takeIf { it.isNotBlank() }
+}
+fun JsonObject.rows(vararg fields: String): List<JsonObject> = fields.firstNotNullOfOrNull { key ->
+    get(key)?.takeIf { it.isJsonArray }?.asJsonArray?.mapNotNull { if (it.isJsonObject) it.asJsonObject else null }
+}.orEmpty()

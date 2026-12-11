@@ -1,0 +1,67 @@
+package dev.asmrmoon.domain
+
+import dev.asmrmoon.model.MediaEntry
+import dev.asmrmoon.model.MediaType
+import dev.asmrmoon.model.title
+import dev.asmrmoon.playback.queuePaths
+import dev.asmrmoon.ui.listen.authorCapacity
+import dev.asmrmoon.ui.player.speedLabel
+import dev.asmrmoon.util.clock
+import dev.asmrmoon.util.media
+import dev.asmrmoon.util.modifiedDate
+import org.junit.Assert.*
+import org.junit.Test
+
+class MoonlightTest {
+    @Test fun authorRowOnlyFitsWholeAvatars() {
+        assertEquals(1, authorCapacity(64))
+        assertEquals(3, authorCapacity(285))
+        assertEquals(4, authorCapacity(286))
+        assertEquals(5, authorCapacity(360))
+    }
+
+    private val folder = MediaEntry("/中文音声/青屿", MediaType.FOLDER)
+    private val audio = MediaEntry("/中文音声/青屿/风声.第一章.mp3", MediaType.AUDIO)
+    private val video = MediaEntry("/中文音声/青屿/风声.mp4", MediaType.VIDEO)
+    private val stream = MediaEntry("/中文音声/青屿/雨.m3u8", MediaType.HLS)
+    private val rows = listOf(audio, folder, stream, video)
+
+    @Test fun filtersExcludeFoldersAndKeepQueueOrder() {
+        assertEquals(rows, filterEntries(rows, 0))
+        for (filter in 1..2) assertTrue(filterEntries(listOf(folder), filter).isEmpty())
+        assertEquals(listOf(audio), filterEntries(rows, 1))
+        assertEquals(listOf(stream, video), filterEntries(rows, 2))
+        assertEquals(listOf(stream.path, video.path), queuePaths(filterEntries(rows, 2)))
+    }
+
+    @Test fun datesSkipMissingOrInvalidValues() {
+        assertNull(modifiedDate(null))
+        assertNull(modifiedDate("0001-01-01T00:00:00Z"))
+        assertNull(modifiedDate("invalid"))
+        assertEquals("2026-12-09", modifiedDate("2026-12-09"))
+        val instant = java.time.Instant.parse("2026-12-10T23:00:00Z")
+        assertEquals(instant.atZone(java.time.ZoneId.systemDefault()).toLocalDate().toString(), modifiedDate(instant.toString()))
+    }
+
+    @Test fun artistUsesCategoryAndAuthorOnly() {
+        assertEquals(folder, authorOf(audio))
+        assertEquals(folder, authorOf(MediaEntry("/中文音声/青屿/系列/雨.flac", MediaType.AUDIO)))
+        assertNull(authorOf(MediaEntry("/中文音声/雨.flac", MediaType.AUDIO)))
+        assertNull(authorOf(MediaEntry("/中文音声", MediaType.FOLDER)))
+    }
+
+    @Test fun titlesKeepDotsAndDoNotChangeIds() {
+        assertEquals("风声.第一章", audio.title)
+        assertEquals("Studio.A", MediaEntry("/中文音声/Studio.A", MediaType.FOLDER).title)
+        assertEquals(audio, media(audio.path))
+        assertNull(media("/文档/readme.md"))
+    }
+
+    @Test fun longDurationAndSpeedAreReadable() {
+        assertEquals("0:00", clock(-1))
+        assertEquals("59:59", clock(3599999))
+        assertEquals("1:01:01", clock(3661000))
+        assertEquals("1×", speedLabel(1f))
+        assertEquals("0.75×", speedLabel(.75f))
+    }
+}
