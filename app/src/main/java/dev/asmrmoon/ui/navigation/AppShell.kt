@@ -85,7 +85,7 @@ internal class Shell(val vm: MoonViewModel, val nav: NavHostController, val play
     fun back() { nav.popBackStack() }
     fun panel(value: Panel) { ui.panel = value }
     fun account(site: Boolean = false) {
-        vm.account.authMessage.value = null
+        vm.account.authNotice.value = null
         ui.expanded = false
         val route = if (vm.account.username.value != null) "profile" else if (site) "login/site" else "login/back"
         nav.navigate(route) { launchSingleTop = true }
@@ -157,7 +157,7 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, consumed: () ->
                 ui.libraryPanel = null
                 controllers.forEach { it.popBackStack("root", false) }
                 tab = 2
-                vm.account.authMessage.value?.let(ui.message)
+                vm.account.authNotice.value?.message?.let(ui.message)
             }
             ui.community = false
             ui.discussion = null

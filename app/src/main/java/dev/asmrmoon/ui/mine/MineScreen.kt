@@ -15,6 +15,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.asmrmoon.playback.SleepTimer
 import dev.asmrmoon.ui.account.Avatar
+import dev.asmrmoon.ui.account.AccountMark
 import dev.asmrmoon.ui.components.Glyph
 import dev.asmrmoon.ui.components.Group
 import dev.asmrmoon.ui.components.Label
@@ -55,14 +56,14 @@ internal fun MineScreen(shell: Shell) {
         item {
             Row(Modifier.fillMaxWidth().clickable(enabled = !busy) { shell.account() }.padding(vertical = 16.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                Avatar(user, profile)
+                if (user == null) AccountMark(Modifier.size(56.dp)) else Avatar(user, profile)
                 Column(Modifier.weight(1f)) {
                     Text(when { busy -> "正在验证账号"; user == "已保存的账号" -> "账号待验证"
                         else -> user ?: "登录 ASMR Moon" }, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
                     val info = stats
                     Label(listOfNotNull(info?.tier?.let { "Lv.$it" },
                         (info?.actual_played_seconds ?: info?.played_seconds)?.let { "已听 " + duration(it.toLong()) })
-                        .joinToString(" · ").ifEmpty { if (user == null) "游客也可以收听和收藏" else "查看个人资料" })
+                        .joinToString(" · ").ifEmpty { if (busy) "请稍候" else if (user == null) "游客可收听并使用本地收藏" else "查看个人资料" })
                 }
                 Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null)
             }

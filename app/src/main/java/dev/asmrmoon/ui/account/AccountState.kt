@@ -11,10 +11,33 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 import retrofit2.HttpException
 
+/** 按失败原因决定提示与输入焦点，不将站点原始响应直接展示给用户。 */
+internal data class AuthNotice(val message: String, val needsCode: Boolean = false)
+
+internal fun loginNotice(error: Exception): AuthNotice {
+    val code = when (error) {
+        is SiteError -> error.status
+        is HttpException -> error.code()
+        else -> null
+    }
+    return when {
+        code == 402 -> AuthNotice("请填写验证器中的最新动态码", needsCode = true)
+        code == 429 -> AuthNotice("登录尝试过于频繁，请稍后再试")
+        code == 403 -> AuthNotice("登录被拒绝，请检查账号权限或已登录的设备数量")
+        error is SiteError && error.detail.orEmpty().contains("LoginReq.Username") ->
+            AuthNotice("用户名格式不正确，请填写站点用户名")
+        code == 401 || (error is SiteError && error.detail.equals("username or password is incorrect", true)) ->
+            AuthNotice("用户名或密码不正确，请检查后重试")
+        code == 400 -> AuthNotice("请检查用户名、密码和两步验证设置")
+        code != null -> AuthNotice("站点暂时无法完成登录，请稍后重试（$code）")
+        else -> AuthNotice("无法连接 ASMR Moon，请检查网络后重试")
+    }
+}
+
 internal class AccountState(private val app: MoonApp, private val scope: CoroutineScope, private val onLogout: () -> Unit) {
     val username = app.account.username
     val authBusy = MutableStateFlow(true)
-    val authMessage = MutableStateFlow<String?>(null)
+    val authNotice = MutableStateFlow<AuthNotice?>(null)
 
     private val accounts = MemoryCache<String, Account>(1)
     private val stats = MemoryCache<String, Listening>(1)
@@ -48,35 +71,14 @@ internal class AccountState(private val app: MoonApp, private val scope: Corouti
         if (authBusy.value) return
         val logout = username.value != null
         authBusy.value = true
-        authMessage.value = null
+        authNotice.value = null
         scope.launch {
             try {
                 if (logout) app.account.logout() else app.account.login(name, password, otp)
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
-                val code = when (e) {
-                    is SiteError -> e.status
-                    is HttpException -> e.code()
-                    else -> null
-                }
-                authMessage.value = when {
-                    logout -> "已清除本机登录，未能确认服务器会话已注销"
-                    code == 402 -> "请输入两步验证码后重试"
-                    code == 429 -> "尝试次数过多，请稍后再试"
-                    e is SiteError && !e.detail.isNullOrBlank() -> {
-                        val reason = when {
-                            e.detail.equals("username or password is incorrect", true) ->
-                                "用户名或密码不正确，请使用站点用户名和密码"
-                            e.detail.contains("LoginReq.Username") -> "用户名格式不符合站点要求"
-                            else -> e.detail.lineSequence().first().take(140)
-                        }
-                        "$reason（$code）"
-                    }
-                    code == 403 -> "登录被拒绝，请检查账号权限或设备数量"
-                    e is HttpException -> "登录请求失败（HTTP $code）"
-                    code != null -> "登录失败，请检查账号、密码及验证码（$code）"
-                    else -> "无法完成登录，请检查网络后重试"
-                }
+                authNotice.value = if (logout) AuthNotice("已清除本机登录，未能确认服务器会话已注销")
+                    else loginNotice(e)
             } finally {
                 authBusy.value = false
             }
