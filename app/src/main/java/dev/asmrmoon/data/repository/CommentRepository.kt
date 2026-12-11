@@ -25,6 +25,13 @@ enum class Feed(val title: String) {
     MINE("我的评论"), RECENT("最近评论"), NOTICES("消息通知"), BLOCKS("屏蔽列表"), PROFILE("社区资料"), EMAIL("邮件提醒")
 }
 
+/** 社区资料中只有明确的布尔值 true 才能开放管理员分区。 */
+internal fun communityFeeds(profile: JsonObject?): List<Feed> {
+    val user = profile?.get("user")?.takeIf { it.isJsonObject }?.asJsonObject
+    val flag = user?.get("is_admin")?.takeIf { it.isJsonPrimitive }?.asJsonPrimitive
+    return if (flag?.isBoolean == true && flag.asBoolean) Feed.entries else Feed.entries - Feed.RECENT
+}
+
 class CommentRepository(private val site: AsmrMoonApi, http: OkHttpClient,
     base: String = "https://moonchat.asmrmoon.com/api/v1/") {
     // Never use the authenticated site interceptor for the community host.

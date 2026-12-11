@@ -49,6 +49,16 @@ adb devices
 
 安装步骤需要已授权的 Android 设备。调试包位于 `app/build/outputs/apk/debug/app-debug.apk`。单元测试使用 MockWebServer 模拟站点响应，不依赖线上资源。
 
+### Release 构建
+
+```sh
+./gradlew :app:assembleRelease :app:lintRelease
+```
+
+Release 启用 R8 代码优化、混淆和资源缩减，Debug 保留调试能力。新增由 Gson 反射读写的响应或缓存模型时，检查 [保留规则](app/proguard-rules.pro)，并用压缩后的 APK 验证接口解析和旧缓存读取。
+
+默认产物为 `app/build/outputs/apk/release/app-release-unsigned.apk`。安装前需签名，覆盖安装需使用与已安装版本相同的签名。每次发布请单独保存该版本的 `app/build/outputs/mapping/release/mapping.txt`，用于还原混淆后的崩溃堆栈。
+
 ## 代码入口
 
 源码位于 `app/src/main/java/dev/asmrmoon`。

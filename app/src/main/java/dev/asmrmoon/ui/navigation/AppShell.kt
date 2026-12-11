@@ -277,7 +277,9 @@ private fun OverlayContent(page: Overlay, shell: Shell, username: String?) {
     val vm = shell.vm
     val ui = shell.ui
     when (page) {
-        Overlay.Community -> if (username != null) Community(vm.chat) { ui.community = false }
+        Overlay.Community -> if (username != null) key(username) {
+            Community(vm.chat) { ui.community = false }
+        }
         is Overlay.Discussion -> key(page.path, username) {
             Comments(vm.chat, page.path, username != null) { ui.discussion = null }
         }

@@ -13,6 +13,8 @@ import com.google.gson.JsonObject
 import dev.asmrmoon.data.repository.CommentRepository
 import dev.asmrmoon.data.repository.Discussion
 import dev.asmrmoon.data.repository.Feed
+import dev.asmrmoon.data.repository.communityFeeds
+import dev.asmrmoon.data.remote.SiteError
 import dev.asmrmoon.data.repository.rows
 import dev.asmrmoon.data.repository.text
 import dev.asmrmoon.model.Comment
@@ -43,16 +45,40 @@ fun Community(chat: CommentRepository, close: () -> Unit) {
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var unread by remember { mutableStateOf<String?>(null) }
+    var profile by remember(chat, retry) { mutableStateOf<Result<JsonObject>?>(null) }
+    var recentDenied by remember(chat, retry) { mutableStateOf(false) }
+    val feeds = remember(profile, recentDenied) { communityFeeds(profile?.getOrNull()?.takeUnless { recentDenied }) }
+    // 1、独立读取社区身份，普通分区不等待资料请求。下拉刷新时重新核验权限。
+    LaunchedEffect(chat, retry) {
+        profile = try {
+            Result.success(chat.feed(Feed.PROFILE, null))
+        } catch (e: Exception) {
+            ensureActive()
+            Result.failure(e)
+        }
+    }
     LaunchedEffect(chat, retry) {
         try { unread = chat.unread() } catch (e: Exception) { ensureActive() }
     }
-    LaunchedEffect(feed, cursor, retry) {
+    // 2、资料页复用身份请求，最近评论须等待本轮核验成功。
+    val identity = if (feed == Feed.PROFILE || feed == Feed.RECENT) profile else null
+    LaunchedEffect(feed, cursor, retry, identity) {
         busy = true
+        if (feed == Feed.RECENT && feed !in feeds) {
+            rows = emptyList()
+            more = null
+            if (identity != null) {
+                cursor = null
+                feed = Feed.MINE
+            }
+            return@LaunchedEffect
+        }
+        if (feed == Feed.PROFILE && identity == null) return@LaunchedEffect
         if (error != null) chat.clear()
         error = null
 
         try {
-            val result = chat.feed(feed, cursor)
+            val result = if (feed == Feed.PROFILE) checkNotNull(identity).getOrThrow() else chat.feed(feed, cursor)
             val next = when (feed) {
                 Feed.PROFILE -> listOf(result.summary())
                 Feed.EMAIL -> {
@@ -67,13 +93,23 @@ fun Community(chat: CommentRepository, close: () -> Unit) {
             more = result.text("next_cursor")?.takeIf { it != cursor }
         } catch (e: Exception) {
             ensureActive()
-            error = if (e is retrofit2.HttpException && e.code() == 403)
+            val forbidden = (e is retrofit2.HttpException && e.code() == 403) || (e is SiteError && e.status == 403)
+            // 3、服务端已撤销权限时，立即隐藏入口并清除管理员列表。
+            if (feed == Feed.RECENT && forbidden) {
+                recentDenied = true
+                rows = emptyList()
+                more = null
+                cursor = null
+                feed = Feed.MINE
+                return@LaunchedEffect
+            }
+            error = if (forbidden)
                 "站点暂不允许查看「${feed.title}」（HTTP 403）" else describe(e)
         } finally { busy = false }
     }
     FullPage(close, "我的社区" + (unread?.let { " · $it 未读" } ?: "")) {
             Column {
-                Feed.entries.chunked(2).forEach { pair ->
+                feeds.chunked(2).forEach { pair ->
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         pair.forEach { f -> FilterChip(feed == f, {
                             if (feed != f) { cursor = null; more = null; rows = emptyList(); feed = f }

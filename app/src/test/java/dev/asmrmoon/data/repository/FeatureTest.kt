@@ -156,6 +156,26 @@ class FeatureTest {
         assertEquals("/api/v1/comments/22/vote", requests[2].path)
     }
 
+    @Test fun recentCommentsRequireExplicitCommunityAdmin() {
+        val ordinary = Feed.entries - Feed.RECENT
+        assertEquals(ordinary, communityFeeds(null))
+        for (json in listOf("{}", """{"user":null}""", """{"user":{"is_admin":false}}""",
+            """{"user":{"is_admin":"true"}}""", """{"user":{"is_admin":1}}""",
+            """{"user":{"is_admin":null}}""", """{"is_admin":true}""")) {
+            assertEquals(json, ordinary, communityFeeds(JsonParser.parseString(json).asJsonObject))
+        }
+    }
+
+    @Test fun communityProfileControlsRecentAccessAcrossAccounts() = runBlocking {
+        repeat(2) { site.ok("""{"ticket":"user","expires_at":4102444800}""") }
+        community.ok("""{"user":{"is_admin":true}}""")
+        community.ok("""{"user":{"is_admin":false}}""")
+        assertEquals(Feed.entries, communityFeeds(chat.feed(Feed.PROFILE, null)))
+        assertEquals("/api/v1/me", community.request().path)
+        chat.clear()
+        assertEquals(Feed.entries - Feed.RECENT, communityFeeds(chat.feed(Feed.PROFILE, null)))
+    }
+
     @Test fun validTicketIsReusedUntilAccountChange() = runBlocking {
         repeat(2) { site.ok("""{"ticket":"user","expires_at":4102444800}""") }
         repeat(3) { community.ok("""{"items":[]}""") }
