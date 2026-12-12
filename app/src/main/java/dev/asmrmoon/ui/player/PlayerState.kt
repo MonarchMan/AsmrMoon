@@ -17,6 +17,9 @@ internal class PlayerState(private val app: MoonApp, private val scope: Coroutin
 
     val timer = app.memory.timer.asStateFlow()
     fun setTimer(value: SleepTimer) { app.memory.timer.value = value }
+    fun audioOnly(path: String) = app.memory.audioOnly(path)
+    fun setAudioOnly(path: String, enabled: Boolean) = app.memory.setAudioOnly(path, enabled)
+    fun append(entry: MediaEntry) = connection.append(entry)
     fun jump(index: Int) = connection.jump(index)
 
     fun play(entry: MediaEntry, rows: List<MediaEntry>) = connection.start(entry, rows)

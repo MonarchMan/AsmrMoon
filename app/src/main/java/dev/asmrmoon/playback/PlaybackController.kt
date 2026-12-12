@@ -32,18 +32,21 @@ class PlaybackController(private val app: MoonApp) : Player.Listener {
         }, ContextCompat.getMainExecutor(app))
     }
 
-    override fun onEvents(player: Player, events: Player.Events) = update(player)
+    override fun onEvents(player: Player, events: Player.Events) = update(player, events.contains(Player.EVENT_TIMELINE_CHANGED))
 
-    private fun update(player: Player) {
+    private fun update(player: Player, rebuildQueue: Boolean = true) {
         mutable.value = PlaybackState(
             controller = player,
             path = player.currentMediaItem?.mediaId,
-            queue = List(player.mediaItemCount) { player.getMediaItemAt(it).mediaId },
+            queue = if (rebuildQueue) List(player.mediaItemCount) { player.getMediaItemAt(it).mediaId } else mutable.value.queue,
             index = player.currentMediaItemIndex,
             previous = player.previousMediaItemIndex,
             next = player.nextMediaItemIndex,
             wantsPlay = player.playWhenReady && player.playbackState != Player.STATE_ENDED && player.playerError == null,
             seekable = player.isCurrentMediaItemSeekable,
+            aspect = player.videoSize.let { if (it.height > 0 && it.width > 0)
+                it.width * it.pixelWidthHeightRatio / it.height else 16f / 9 },
+            audioAvailable = player.currentTracks.isTypeSupported(C.TRACK_TYPE_AUDIO),
             videoReady = player.currentTracks.isTypeSelected(C.TRACK_TYPE_VIDEO) && player.playbackState != Player.STATE_IDLE,
             playing = player.isPlaying,
             loading = player.playbackState == Player.STATE_BUFFERING,
@@ -56,12 +59,23 @@ class PlaybackController(private val app: MoonApp) : Player.Listener {
         val paths = queuePaths(rows)
         val index = paths.indexOf(entry.path)
         if (index < 0) return
+        // 相同队列沿用缓冲、随机顺序与本曲进度，重新点播暂停项只恢复播放。
+        if (paths == state.value.queue) { jump(index); return }
         val position = if (player.currentMediaItem?.mediaId == entry.path && player.playbackState != Player.STATE_ENDED) {
             player.currentPosition
         } else app.memory.position(entry.path)
         player.setMediaItems(paths.map(::queueItem), index, position)
         player.prepare()
         player.play()
+    }
+
+    /** 追加逻辑路径，空队列只建立时间线，已有会话保留播放状态与当前位置。 */
+    fun append(entry: MediaEntry): Boolean {
+        val player = state.value.controller ?: return false
+        if ((0 until player.mediaItemCount).any { player.getMediaItemAt(it).mediaId == entry.path }) return false
+        if (player.mediaItemCount == 0) player.pause()
+        player.addMediaItem(queueItem(entry.path))
+        return true
     }
 
     fun jump(index: Int) {

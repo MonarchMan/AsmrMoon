@@ -2,13 +2,18 @@ package dev.asmrmoon.playback
 
 import android.app.PendingIntent
 import android.content.Intent
-import androidx.core.net.toUri
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.HttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
 import android.os.SystemClock
 import androidx.media3.common.*
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.mediacodec.MediaCodecDecoderException
+import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
+import java.util.concurrent.ConcurrentHashMap
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
@@ -16,7 +21,6 @@ import dev.asmrmoon.MainActivity
 import dev.asmrmoon.MoonApp
 import dev.asmrmoon.data.remote.SiteError
 import dev.asmrmoon.model.Mode
-import java.io.IOException
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.collectLatest
 
@@ -38,35 +42,57 @@ class PlaybackService : MediaSessionService(), Player.Listener {
         if (player.playbackState == Player.STATE_ENDED || player.playbackState == Player.STATE_IDLE) tracker.finish()
     }
 
+    // 渲染线程记录有候选的解码器，主线程仅在实际解码失败后调整本次服务的优先级。
+    private val alternatives = ConcurrentHashMap.newKeySet<Pair<String, String>>()
+    private val failedDecoder = ConcurrentHashMap<String, String>()
+    private var coverJob: Job? = null
+    private var pendingCover: String? = null
+
+    /** 只更新当前项的媒体元数据，换曲时丢弃迟到的封面。 */
+    private fun updateCover() {
+        val current = player.currentMediaItem
+        if (current?.mediaId == pendingCover && coverJob?.isActive == true) return
+        coverJob?.cancel()
+        if (current == null || current.mediaMetadata.artworkData != null) return
+        val entry = dev.asmrmoon.util.media(current.mediaId) ?: return
+        if (entry.kind !in setOf(dev.asmrmoon.model.MediaType.VIDEO, dev.asmrmoon.model.MediaType.HLS)) return
+        pendingCover = entry.path
+        coverJob = scope.launch {
+            val bytes = notificationCover(app, entry)
+            val latest = player.currentMediaItem?.takeIf { it.mediaId == entry.path } ?: return@launch
+            val metadata = latest.mediaMetadata.buildUpon()
+                .setArtworkData(bytes, MediaMetadata.PICTURE_TYPE_FRONT_COVER).build()
+            player.replaceMediaItem(player.currentMediaItemIndex, latest.buildUpon().setMediaMetadata(metadata).build())
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
-        // Media3 opens sources on its loader thread. Leave HLS segment and key URLs untouched.
-        val data = ResolvingDataSource.Factory(OkHttpDataSource.Factory(app.http)) { spec ->
-            if (spec.uri.scheme != "moon") return@Factory spec
-            val path = spec.uri.path ?: throw IOException("Missing path")
-            val raw = try {
-                runBlocking { app.resolver.resolve(path) }
-            } catch (e: InterruptedException) {
-                throw java.io.InterruptedIOException()
-            } catch (e: IOException) {
-                throw e
-            } catch (e: Exception) {
-                throw IOException("Cannot resolve media", e)
-            }
-            spec.withUri(raw.toUri())
+        val http = OkHttpDataSource.Factory(app.http)
+        val data = DataSource.Factory { PlaybackDataSource(http.createDataSource(), app.resolver) { app.account.username.value } }
+        val renderers = DefaultRenderersFactory(this).setEnableDecoderFallback(true).setMediaCodecSelector { mime, secure, tunneling ->
+            val codecs = MediaCodecSelector.DEFAULT.getDecoderInfos(mime, secure, tunneling)
+            if (codecs.size > 1) codecs.forEach { alternatives.add(mime to it.name) }
+            val lastChoice = failedDecoder[mime]
+            if (lastChoice == null) codecs else codecs.sortedBy { it.name == lastChoice }
         }
-        player = ExoPlayer.Builder(this)
+        player = ExoPlayer.Builder(this, renderers)
+            .setLoadControl(DefaultLoadControl.Builder().setBackBuffer(30_000, true).build())
             .setMediaSourceFactory(DefaultMediaSourceFactory(data))
             .setAudioAttributes(AudioAttributes.DEFAULT, true)
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_LOCAL)
             .build()
+        setMediaNotificationProvider(androidx.media3.session.DefaultMediaNotificationProvider.Builder(this).build().apply {
+            setSmallIcon(dev.asmrmoon.R.drawable.ic_moon)
+        })
         memory.restore(player)
         player.addListener(this)
         val openApp = PendingIntent.getActivity(
             this, 0, Intent(this, MainActivity::class.java).setAction(MainActivity.SHOW_PLAYER), PendingIntent.FLAG_IMMUTABLE,
         )
         session = MediaSession.Builder(this, player).setSessionActivity(openApp).build()
+        updateCover()
         scope.launch {
             app.preferences.options.collect {
                 player.repeatMode = when (it.mode) {
@@ -84,6 +110,7 @@ class PlaybackService : MediaSessionService(), Player.Listener {
                 if (player.isPlaying) { memory.save(player); sample() }
             }
         }
+        scope.launch { memory.videoPreferenceChanges.collect { applyVideoPreference() } }
         scope.launch {
             memory.timer.collectLatest { timer ->
                 player.pauseAtEndOfMediaItems = timer == SleepTimer.EndOfTrack
@@ -99,9 +126,46 @@ class PlaybackService : MediaSessionService(), Player.Listener {
         }
     }
 
+    /** 有可播放音轨时暂停视频解码。恢复画面、换曲或切换到纯视频资源时重新选择轨道。 */
+    private fun applyVideoPreference() {
+        val path = player.currentMediaItem?.mediaId ?: return
+        val disabled = memory.audioOnly(path) && player.currentTracks.isTypeSupported(C.TRACK_TYPE_AUDIO)
+        val parameters = player.trackSelectionParameters
+        if (disabled != (C.TRACK_TYPE_VIDEO in parameters.disabledTrackTypes)) {
+            player.trackSelectionParameters = parameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, disabled).build()
+        }
+    }
+
     override fun onPlayerError(error: PlaybackException) {
-        val cause = generateSequence<Throwable>(error) { it.cause }.filterIsInstance<SiteError>().firstOrNull()
-        memory.error = if (cause?.status == 403 || cause?.status == 401) "当前账号无权访问，请检查登录状态或会员权限" else null
+        // 1、部分硬解在初始化成功后才报错。每种 MIME 在本会话最多自动恢复一次。
+        val decoder = generateSequence<Throwable>(error) { it.cause }.filterIsInstance<MediaCodecDecoderException>()
+            .firstOrNull()?.codecInfo
+        if (decoder != null && (decoder.mimeType to decoder.name) in alternatives &&
+            failedDecoder.putIfAbsent(decoder.mimeType, decoder.name) == null) {
+            val item = player.currentMediaItem?.mediaId
+            scope.launch {
+                yield()
+                if (player.currentMediaItem?.mediaId == item && player.playerError === error) player.prepare()
+            }
+            return
+        }
+        // 2、穷尽候选后提供可操作的错误提示。
+        val causes = generateSequence<Throwable>(error) { it.cause }
+        val siteStatus = causes.filterIsInstance<SiteError>().firstOrNull()?.status
+        val mediaStatus = causes.filterIsInstance<HttpDataSource.InvalidResponseCodeException>().firstOrNull()?.responseCode
+        memory.error = when {
+            siteStatus == 403 || siteStatus == 401 -> "当前账号无权访问，请检查登录状态或会员权限"
+            mediaStatus == 403 || mediaStatus == 401 -> "媒体地址已被拒绝，可重新获取后播放"
+            mediaStatus == 404 || mediaStatus == 410 -> "媒体文件暂不可用，可切换作品"
+            mediaStatus != null && mediaStatus in 500..599 -> "媒体服务暂时不可用，可从当前位置重试"
+            else -> when (error.errorCode) {
+                PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+                PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT -> "网络连接中断，可从当前位置重试"
+                PlaybackException.ERROR_CODE_DECODING_FAILED,
+                PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED -> "设备无法解码当前媒体，可切换作品"
+                else -> null
+            }
+        }
     }
 
     override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
@@ -124,9 +188,11 @@ class PlaybackService : MediaSessionService(), Player.Listener {
     }
 
     override fun onEvents(player: Player, events: Player.Events) {
+        if (events.containsAny(Player.EVENT_TRACKS_CHANGED, Player.EVENT_MEDIA_ITEM_TRANSITION)) applyVideoPreference()
         if (events.containsAny(Player.EVENT_TIMELINE_CHANGED, Player.EVENT_POSITION_DISCONTINUITY,
                 Player.EVENT_IS_PLAYING_CHANGED, Player.EVENT_PLAY_WHEN_READY_CHANGED,
                 Player.EVENT_PLAYBACK_STATE_CHANGED, Player.EVENT_MEDIA_ITEM_TRANSITION)) {
+            updateCover()
             sample()
             if (player.isPlaying) player.currentMediaItem?.mediaId?.let(app.history::record)
             memory.save(player, events.contains(Player.EVENT_TIMELINE_CHANGED))

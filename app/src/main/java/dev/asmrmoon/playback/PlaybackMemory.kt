@@ -28,6 +28,13 @@ class PlaybackMemory(context: Context) {
         prefs.edit { putBoolean("sync", enabled) }
         sync.value = enabled
     }
+    /** 记住每个视频的画面选择，使用逻辑路径以兼容签名地址刷新。 */
+    internal val videoPreferenceChanges = MutableStateFlow(0L)
+    fun audioOnly(path: String) = prefs.getBoolean("audioOnly:$path", false)
+    fun setAudioOnly(path: String, enabled: Boolean) {
+        prefs.edit { if (enabled) putBoolean("audioOnly:$path", true) else remove("audioOnly:$path") }
+        videoPreferenceChanges.value++
+    }
     var error: String? = null
     val timer = MutableStateFlow<SleepTimer>(SleepTimer.Off)
     fun position(path: String) = prefs.getLong("position:$path", 0L)
@@ -46,7 +53,8 @@ class PlaybackMemory(context: Context) {
                 if (queueChanged) {
                     val paths = JSONArray()
                     for (i in 0 until player.mediaItemCount) paths.put(player.getMediaItemAt(i).mediaId)
-                    putString("paths", paths.toString())
+                    val json = paths.toString()
+                    if (prefs.getString("paths", null) != json) putString("paths", json)
                 }
             }
         }
