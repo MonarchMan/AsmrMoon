@@ -85,4 +85,35 @@ class ResourcePolicyTest {
         assertNull(firstHlsResource(base, "#EXTM3U\nhttp://video.example/a.ts"))
         assertNull(firstHlsResource(base, "not a playlist"))
     }
+
+    /** 超长清单只取前缀，不能误用被截断的地址。主清单选首条线路，媒体清单选第三个完整分片。 */
+    @Test fun playlistPrefixOnlyAcceptsCompleteMediaLines() {
+        val base = "https://video.example/one/index.m3u8".toHttpUrl()
+        val head = "#EXTM3U\r\n#EXT-X-INDEPENDENT-SEGMENTS\r\n"
+        val long = head + (1..12000).joinToString("") { "#EXTINF:4,\r\npart $it.ts\r\n" }
+        assertTrue(long.length > 128 * 1024)
+        assertEquals("https://video.example/one/part%203.ts",
+            firstHlsResource(base, long.take(8192), partial = true).toString())
+        assertNull(firstHlsResource(base, head + "incomplete", partial = true))
+        assertEquals(base.resolve("a.ts"), firstHlsResource(base, head + "a.ts\nb.ts\nc.t", partial = true))
+        val master = "#EXTM3U\n" + (1..3).joinToString("") { "#EXT-X-STREAM-INF:BANDWIDTH=$it\n$it.m3u8\n" }
+        assertEquals(base.resolve("1.m3u8"), firstHlsResource(base, master, partial = true))
+        for (tag in listOf("KEY", "MAP", "SESSION-KEY", "BYTERANGE")) {
+            assertNull(firstHlsResource(base, head + "#EXT-X-$tag:value\na.ts\n", partial = true))
+        }
+    }
+
+    /** 仅 TS 预览可以提前结束读取，MP4 和缺包数据不能被误判。 */
+    @Test fun transportStreamRequiresConsecutivePackets() {
+        val bytes = ByteArray(3 * 188)
+        assertFalse(isTransportStream(bytes))
+        for (i in 0..2) bytes[188 * i] = 0x47
+        assertTrue(isTransportStream(bytes))
+        assertFalse(isTransportStream(bytes.copyOf(400)))
+        bytes[188] = 0
+        assertFalse(isTransportStream(bytes))
+        assertEquals(256_000L, previewLength(256_000L))
+        assertEquals(1_048_576L, previewLength(4_000_000L))
+        assertEquals(1_048_576L, previewLength(-1))
+    }
 }

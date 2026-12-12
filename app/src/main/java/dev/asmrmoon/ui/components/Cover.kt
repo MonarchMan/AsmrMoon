@@ -1,6 +1,7 @@
 package dev.asmrmoon.ui.components
 
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -12,7 +13,6 @@ import dev.asmrmoon.MoonApp
 import dev.asmrmoon.data.cache.DAY
 import dev.asmrmoon.data.cache.MINUTE
 import dev.asmrmoon.data.cache.Timed
-import dev.asmrmoon.data.remote.checked
 import dev.asmrmoon.domain.artworkUrls
 import dev.asmrmoon.model.Artwork
 import dev.asmrmoon.model.MediaEntry
@@ -22,33 +22,42 @@ import kotlinx.coroutines.delay
 
 val LocalArtwork = compositionLocalOf<Artwork?> { null }
 
+/** 先查本机帧，再给站点缩略图优先展示的机会。候选地址切换不会打断已排队的取帧。 */
 @Composable
 fun Cover(item: MediaEntry, modifier: Modifier) {
-    if (item.kind == MediaType.AUDIO) return
+    if (item.kind == MediaType.AUDIO || item.unavailable) return
     val config = LocalArtwork.current
     val app = LocalContext.current.applicationContext as MoonApp
+    // 受限条目不预取播放地址，密码目录不生成可跨会话使用的本地帧。
+    if (item.restriction != null || app.account.access.protected(item.path)) return
     if (item.kind == MediaType.VIDEO || item.kind == MediaType.HLS) {
         val user by app.account.username.collectAsStateWithLifecycle()
-        key(item.path, user) {
+        key(item.path, user, item.thumbnail) {
             var checked by remember { mutableStateOf(false) }
             var cached by remember { mutableStateOf<File?>(null) }
             LaunchedEffect(Unit) {
                 cached = app.frames.cached(item, user)
                 checked = true
             }
-            if (cached != null) AsyncImage(cached, null, modifier, contentScale = ContentScale.Crop)
-            else if (checked) RemoteCover(item, modifier, app, config) {
-                LaunchedEffect(config) {
-                    delay(if (config == null) 450 else 160)
+            if (cached != null) AsyncImage(cached, null, modifier,
+                alignment = Alignment.Center, contentScale = ContentScale.Crop)
+            else if (checked) {
+                var loaded by remember { mutableStateOf(false) }
+                RemoteCover(item, modifier, app, config) { loaded = it }
+                // 仅按文件名推测的 WebP 常常不存在。短暂停留后并行取帧，滚过或图片先到即取消。
+                if (!loaded) LaunchedEffect(Unit) {
+                    delay(if (item.thumbnail.isNullOrBlank()) 90L else 450L)
                     cached = app.frames.load(item, user)
                 }
             }
         }
-    } else RemoteCover(item, modifier, app, config) {}
+    } else RemoteCover(item, modifier, app, config)
 }
 
+/** 按顺序显示该资源自己的图片。仅缓存明确的 404，网络错误仍允许下一次加载。 */
 @Composable
-private fun RemoteCover(item: MediaEntry, modifier: Modifier, app: MoonApp, config: Artwork?, fallback: @Composable () -> Unit) {
+private fun RemoteCover(item: MediaEntry, modifier: Modifier, app: MoonApp, config: Artwork?,
+                        onLoaded: (Boolean) -> Unit = {}) {
     val missing = app.resourcesCache.missingImages
     val urls = remember(config, item) {
         artworkUrls(config, item).filterNot { missing.get(it)?.fresh(30 * MINUTE) == true }
@@ -56,14 +65,8 @@ private fun RemoteCover(item: MediaEntry, modifier: Modifier, app: MoonApp, conf
     key(item.path, urls) {
         var index by remember { mutableIntStateOf(0) }
         val url = urls.getOrNull(index)
-        var loaded by remember(url) { mutableStateOf(false) }
-        var slow by remember(url) { mutableStateOf(false) }
+        LaunchedEffect(url) { if (url == null) onLoaded(false) }
         if (url != null) {
-            if (item.kind != MediaType.FOLDER && !loaded) LaunchedEffect(url) {
-                // A speculative WebP lookup must not block frame extraction indefinitely.
-                delay(1000)
-                slow = true
-            }
             val request = remember(url) {
                 val bucket = System.currentTimeMillis() / (7 * DAY)
                 ImageRequest.Builder(app).data(url).apply {
@@ -71,8 +74,8 @@ private fun RemoteCover(item: MediaEntry, modifier: Modifier, app: MoonApp, conf
                     else diskCacheKey("art:$bucket:$url")
                 }.build()
             }
-            AsyncImage(request, null, modifier, contentScale = ContentScale.Crop,
-                onSuccess = { loaded = true },
+            AsyncImage(request, null, modifier, alignment = Alignment.Center, contentScale = ContentScale.Crop,
+                onSuccess = { onLoaded(true) },
                 onError = { error ->
                     if ((error.result.throwable as? coil.network.HttpException)?.response?.code == 404) {
                         missing.put(url, Timed(Unit))
@@ -80,6 +83,5 @@ private fun RemoteCover(item: MediaEntry, modifier: Modifier, app: MoonApp, conf
                     if (url == urls.getOrNull(index)) index++
                 })
         }
-        if (url == null || (slow && !loaded)) fallback()
     }
 }

@@ -1,6 +1,8 @@
 package dev.asmrmoon
 
 import android.app.Application
+import coil.ImageLoader
+import coil.ImageLoaderFactory
 import dev.asmrmoon.data.cache.ResourceCache
 import dev.asmrmoon.data.cache.VideoFrameCache
 import dev.asmrmoon.data.local.SecureSessionStore
@@ -12,10 +14,18 @@ import dev.asmrmoon.data.repository.HistoryRepository
 import dev.asmrmoon.data.repository.MediaRepository
 import dev.asmrmoon.playback.MediaUrlResolver
 import dev.asmrmoon.playback.PlaybackMemory
+import okhttp3.Dispatcher
 
-class MoonApp : Application() {
+class MoonApp : Application(), ImageLoaderFactory {
     internal val downloadNotices = kotlinx.coroutines.flow.MutableSharedFlow<String>(extraBufferCapacity = 4)
     val http by lazy { NetworkClient.publicClient() }
+    /** 图片复用公开连接池，独立排队。首屏头像并发加载不占用站点接口的调度名额，也不携带账号头。 */
+    override fun newImageLoader(): ImageLoader = ImageLoader.Builder(this)
+        .okHttpClient {
+            http.newBuilder().dispatcher(Dispatcher().apply { maxRequestsPerHost = 8 })
+                .followSslRedirects(false).build()
+        }.build()
+
     // The playback client must never inherit site credentials.
     val account by lazy { AccountRepository(http, SecureSessionStore(this)) }
     internal val resourcesCache by lazy { ResourceCache(this) }

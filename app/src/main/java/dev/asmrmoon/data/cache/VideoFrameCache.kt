@@ -27,27 +27,32 @@ import okio.ByteString.Companion.encodeUtf8
 
 private const val BLOCK = 128 * 1024
 private const val LIMIT = 8 * BLOCK
+private const val PLAYLIST_PREFIX = 8192L
 
-// Read only ordinary, unencrypted media. Never pass site headers to a playlist or segment.
-internal fun firstHlsResource(base: HttpUrl, playlist: String): HttpUrl? {
-    val lines = playlist.lineSequence().map { it.trim() }.toList()
+/** 仅选择完整且未加密的普通分片。范围响应可能在地址中间截断，最后一行不能直接拼入 URL。 */
+internal fun firstHlsResource(base: HttpUrl, playlist: String, partial: Boolean = false): HttpUrl? {
+    val complete = if (partial) playlist.substringBeforeLast('\n', "") else playlist
+    val lines = complete.lineSequence().map { it.trim() }.toList()
     if (lines.firstOrNull() != "#EXTM3U" || lines.any {
         it.startsWith("#EXT-X-KEY") || it.startsWith("#EXT-X-MAP") ||
             it.startsWith("#EXT-X-BYTERANGE") || it.startsWith("#EXT-X-SESSION-KEY")
     }) return null
     val links = lines.filter { it.isNotEmpty() && !it.startsWith("#") }
-    // Avoid opening slates. For a master playlist select one rendition, never mix variants.
-    val uri = if (links.size > 3 && lines.none { it.startsWith("#EXT-X-STREAM-INF") }) links[2]
+    // 优先避开片头，主清单只选择一条码率线路。
+    val uri = if (links.size >= 3 && lines.none { it.startsWith("#EXT-X-STREAM-INF") }) links[2]
         else links.firstOrNull() ?: return null
     return base.resolve(uri)?.takeIf { it.isHttps && it.username.isEmpty() && it.password.isEmpty() }
 }
 
+/** 按账号与路径缓存视频缩略帧。网络准备和原生解码分别限流，避免列表阻塞播放。 */
 internal class VideoFrameCache(context: Context, private val api: AsmrMoonApi, http: OkHttpClient) {
     private val directory = File(context.cacheDir, "video-frames")
+    // CDN 可能先于连接池关闭空闲连接。允许 OkHttp 重新连接，沿用取帧字节和超时上限。
     private val client = http.newBuilder().callTimeout(6, TimeUnit.SECONDS)
-        .followSslRedirects(false).retryOnConnectionFailure(false).build()
+        .followSslRedirects(false).retryOnConnectionFailure(true).build()
     private val lock = Mutex()
-    private val slots = Semaphore(2)
+    private val slots = Semaphore(4)
+    private val decoders = Semaphore(2)
     private val paths = Array(64) { Mutex() }
     private val debug = context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0
     private fun trace(message: String) {
@@ -55,7 +60,26 @@ internal class VideoFrameCache(context: Context, private val api: AsmrMoonApi, h
     }
     private val misses = MemoryCache<String, Unit>(128)
     @Volatile private var generation = 0
-    fun bytes() = directory.listFiles()?.sumOf { it.length() } ?: 0L
+    /** 在同一把写锁下统计并淘汰过期帧，保留最新的 256 张，合计最多 24 MiB。 */
+    private fun trimFrames(): Long {
+        val now = System.currentTimeMillis()
+        var bytes = 0L
+        var count = 0
+        val newest = directory.listFiles().orEmpty().map { it to it.lastModified() }.sortedByDescending { it.second }
+        for ((file, modified) in newest) {
+            val length = file.length()
+            if (file.extension != "jpg" || now - modified !in 0 until 7 * DAY ||
+                count >= 256 || bytes + length > 24L * 1024 * 1024) {
+                if (!file.delete()) bytes += length
+            } else {
+                count++
+                bytes += length
+            }
+        }
+        return bytes
+    }
+
+    suspend fun bytes() = withContext(Dispatchers.IO) { lock.withLock { trimFrames() } }
     suspend fun clear() = withContext(Dispatchers.IO) {
         lock.withLock {
             generation++
@@ -73,12 +97,13 @@ internal class VideoFrameCache(context: Context, private val api: AsmrMoonApi, h
             ?.also { trace("disk hit") }
     }
 
+    /** 相同条目串行复查磁盘缓存，清理前启动的旧请求不得回写。 */
     suspend fun load(item: MediaEntry, owner: String?): File? = withContext(Dispatchers.IO) {
         val epoch = generation
         val file = frameFile(item, owner)
         val name = file.name
         val start = android.os.SystemClock.elapsedRealtime()
-        // Equal paths share a lock. Only file commits and cache clear need the global lock.
+        // 同路径复用一次取帧，只有提交文件与清理缓存需要全局写锁。
         paths[name.hashCode() and paths.lastIndex].withLock {
             if (cached(item, owner) != null) return@withLock file
             if (misses.get(name)?.fresh(10 * MINUTE) == true) return@withLock null
@@ -88,11 +113,14 @@ internal class VideoFrameCache(context: Context, private val api: AsmrMoonApi, h
                 var stage = "api"
                 try {
                     val info = api.get(FileRequest(item.path)).checked()
-                    val raw = info.rawUrl?.toHttpUrlOrNull()?.takeIf { it.isHttps } ?: throw IOException()
+                    if (info.locked != null) throw IOException()
+                    val raw = info.rawUrl?.toHttpUrlOrNull()?.takeIf {
+                        it.isHttps && it.username.isEmpty() && it.password.isEmpty()
+                    } ?: throw IOException()
                     ensureActive()
                     val resolved = android.os.SystemClock.elapsedRealtime()
                     stage = "media"
-                    val bitmap = extract(raw, item.kind == MediaType.HLS, coroutineContext.job)
+                    val bitmap = extract(raw, item.kind == MediaType.HLS)
                     try {
                         lock.withLock commit@{
                             ensureActive()
@@ -101,7 +129,7 @@ internal class VideoFrameCache(context: Context, private val api: AsmrMoonApi, h
                             val temp = File(directory, "pending")
                             temp.outputStream().use { if (!bitmap.compress(Bitmap.CompressFormat.JPEG, 82, it)) throw IOException() }
                             if (!temp.renameTo(file)) throw IOException()
-                            directory.listFiles()?.sortedByDescending { it.lastModified() }?.drop(256)?.forEach { it.delete() }
+                            trimFrames()
                             trace("queue=${ready-start}ms api=${resolved-ready}ms frame=${android.os.SystemClock.elapsedRealtime()-resolved}ms")
                             file
                         }
@@ -116,27 +144,59 @@ internal class VideoFrameCache(context: Context, private val api: AsmrMoonApi, h
         }
     }
 
-    private fun extract(url: HttpUrl, hls: Boolean, job: Job): Bitmap {
+    /** 1、仅取清单开头定位分片，大型清单不必整份下载。服务端忽略 Range 时也限制读取量。 */
+    private fun hlsSegment(url: HttpUrl, job: Job): HttpUrl {
         var source = url
-        if (hls) {
-            for (level in 0..1) {
-                job.ensureActive()
-                val request = Request.Builder().url(source).build()
-                val master = client.newCall(request).execute().use { response ->
-                    if (!response.isSuccessful) throw IOException()
-                    val body = response.body
-                    if (body.source().request(BLOCK.toLong() + 1)) throw IOException()
-                    val text = body.string()
-                    source = firstHlsResource(response.request.url, text) ?: throw IOException()
-                    text.contains("#EXT-X-STREAM-INF")
+        repeat(2) {
+            job.ensureActive()
+            val request = Request.Builder().url(source).header("Range", "bytes=0-${PLAYLIST_PREFIX - 1}").build()
+            val master = client.newCall(request).execute().use { response ->
+                val range = response.header("Content-Range")
+                if (response.code != 200 && !(response.code == 206 && range?.startsWith("bytes 0-") == true)) {
+                    throw IOException()
                 }
-                if (!master) break
-                if (level == 1) throw IOException()
+                val input = response.body.source()
+                input.request(PLAYLIST_PREFIX)
+                val count = minOf(input.buffer.size, PLAYLIST_PREFIX)
+                val total = if (response.code == 206) range?.substringAfterLast('/')?.toLongOrNull()
+                    else response.body.contentLength().takeIf { it >= 0 }
+                val partial = total?.let { it > count } ?: (count == PLAYLIST_PREFIX || response.code == 206)
+                val text = input.readUtf8(count)
+                source = firstHlsResource(response.request.url, text, partial) ?: throw IOException()
+                text.contains("#EXT-X-STREAM-INF")
             }
+            if (!master) return source
         }
-        trace("manifest ready hls=$hls")
+        throw IOException()
+    }
+
+    /** 2、先准备媒体首块，再占用解码名额。最多两个解码器，其他请求可并行等待网络。 */
+    private suspend fun extract(url: HttpUrl, hls: Boolean): Bitmap {
+        val job = currentCoroutineContext().job
+        val source = if (hls) hlsSegment(url, job) else url
+        val data = RangeSource(client, source, job, hls)
+        try {
+            val preview = data.prepare()
+            return decoders.withPermit {
+                job.ensureActive()
+                // 2.a、关键帧较大或片头全黑时，沿用同一份首块和剩余读取预算继续探测。
+                if (preview != null) {
+                    try {
+                        return@withPermit decode(preview, true)
+                    } catch (e: Exception) {
+                        job.ensureActive()
+                        if (e !is IOException && e !is RuntimeException) throw e
+                        trace("retry with extended TS prefix")
+                    }
+                }
+                decode(data, hls)
+            }
+        } finally { data.close() }
+    }
+
+    /** 3、按预览尺寸解码，跳过黑帧，完整画面交给各视口居中裁切。 */
+    private fun decode(data: MediaDataSource, hls: Boolean): Bitmap {
         val retriever = MediaMetadataRetriever()
-        val data = RangeSource(client, source, job, if (hls) 2 * BLOCK else BLOCK)
         try {
             retriever.setDataSource(data)
             val w = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: throw IOException()
@@ -161,18 +221,17 @@ internal class VideoFrameCache(context: Context, private val api: AsmrMoonApi, h
                 frame.recycle()
             }
             throw IOException()
-        } finally {
-            retriever.release()
-            data.close()
-        }
+        } finally { retriever.release() }
     }
 }
 
-// Android's retriever may seek to the MP4 index at EOF. Cap total reads even if the server ignores Range.
+/** MPEG-TS 可从分片头解出关键帧，避免解码器到分片尾部探测时长。普通 MP4 保留按需跳读索引。 */
 private class RangeSource(private val client: OkHttpClient, private val url: HttpUrl,
-                          private val job: Job, private val blockSize: Int) : MediaDataSource() {
+                          private val job: Job, private val hls: Boolean) : MediaDataSource() {
+    private val blockSize = if (hls) 2 * BLOCK else BLOCK
     private val blocks = mutableMapOf<Long, ByteArray>()
     private var length = -1L
+    private var transportStream = false
     private val started = System.nanoTime()
     private var requests = 0
     private fun block(start: Long) = blocks.getOrPut(start) {
@@ -190,7 +249,26 @@ private class RangeSource(private val client: OkHttpClient, private val url: Htt
             }
             val input = body.source()
             input.request(blockSize.toLong())
-            input.readByteArray(minOf(input.buffer.size, blockSize.toLong()))
+            val bytes = input.readByteArray(minOf(input.buffer.size, blockSize.toLong()))
+            if (start == 0L) transportStream = hls && isTransportStream(bytes)
+            // TS 回退仍只看预算内的连续数据，防止取时长时跳到尾块，挤占关键帧所需的读取次数。
+            if (transportStream) length = previewLength(length)
+            bytes
+        }
+    }
+
+    /** 预读首块。TS 前缀可独立解码，预览解码器释放时不能清掉回退所需的原始块。 */
+    fun prepare(): MediaDataSource? {
+        val bytes = block(0)
+        if (!transportStream || length == bytes.size.toLong()) return null
+        return object : MediaDataSource() {
+            override fun getSize() = bytes.size.toLong()
+            override fun readAt(position: Long, buffer: ByteArray, offset: Int, size: Int): Int {
+                if (size == 0) return 0
+                if (position < 0 || position >= bytes.size) return -1
+                return this@RangeSource.readAt(position, buffer, offset, size)
+            }
+            override fun close() = Unit
         }
     }
     @Synchronized override fun getSize(): Long {
@@ -209,3 +287,10 @@ private class RangeSource(private val client: OkHttpClient, private val url: Htt
     }
     override fun close() = blocks.clear()
 }
+
+/** 连续三个 188 字节包的同步字节均匹配时，才能按传输流处理前缀。 */
+internal fun isTransportStream(bytes: ByteArray) = bytes.size >= 3 * 188 &&
+    (0..2).all { bytes[it * 188] == 0x47.toByte() }
+
+/** 分片总长未知时同样限制探测范围，不能让解码器读到预算以外。 */
+internal fun previewLength(length: Long) = if (length < 0) LIMIT.toLong() else minOf(length, LIMIT.toLong())
