@@ -14,6 +14,7 @@ import dev.asmrmoon.playback.MediaUrlResolver
 import dev.asmrmoon.playback.PlaybackMemory
 
 class MoonApp : Application() {
+    internal val downloadNotices = kotlinx.coroutines.flow.MutableSharedFlow<String>(extraBufferCapacity = 4)
     val http by lazy { NetworkClient.publicClient() }
     // The playback client must never inherit site credentials.
     val account by lazy { AccountRepository(http, SecureSessionStore(this)) }
