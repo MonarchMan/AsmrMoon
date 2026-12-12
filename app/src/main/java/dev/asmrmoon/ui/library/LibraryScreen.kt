@@ -60,7 +60,7 @@ internal fun LibraryScreen(shell: Shell, type: String, favorites: List<MediaEntr
     val list = rememberLazyListState()
     val window = androidx.compose.ui.platform.LocalWindowInfo.current.containerSize
     val width = with(LocalDensity.current) { window.width.toDp().value.toInt() }.coerceAtMost(760) - 32
-    val columns = if (ordering) 1 else columnsFor(shell, rows, width)
+    val columns = if (ordering) 1 else columnsFor(shell, width)
     val drag = remember(ordering, rows) { FavoriteDrag() }
     FollowDrag(drag, list)
     if (!authors) RememberGridAnchor(list, columns, if (type == "history") 0 else 1, rows.size)

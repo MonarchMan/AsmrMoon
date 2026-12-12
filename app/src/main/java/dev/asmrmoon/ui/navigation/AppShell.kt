@@ -328,7 +328,6 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, inboxRequest: B
                                     moonPage(nav, "folder/{path}") { e ->
                                         BrowseScreen(latest, Location(e.arguments?.getString("path") ?: "/"))
                                     }
-                                    moonPage(nav, "search") { BrowseScreen(latest, Location(), search = true) }
                                     moonPage(nav, "settings") { SettingsScreen(latest) }
                                     moonPage(nav, "profile") { ProfileScreen(latest) }
                                     moonPage(nav, "security") { dev.asmrmoon.ui.account.SecurityScreen(latest) }

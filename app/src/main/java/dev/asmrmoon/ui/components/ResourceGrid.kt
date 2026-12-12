@@ -4,9 +4,6 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.*
-import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -22,17 +19,17 @@ import dev.asmrmoon.model.title
 import dev.asmrmoon.ui.navigation.Shell
 import dev.asmrmoon.ui.theme.colors
 
-internal fun gridColumns(availableDp: Int, video: Boolean) =
-    if (video) (availableDp / 155).coerceIn(2, 5) else (availableDp / 80).coerceIn(3, 8)
+/** 只按扣除页面边距后的宽度分列。切换筛选或翻页追加视频时，已有格子保持原宽。 */
+internal fun gridColumns(availableDp: Int) = (availableDp / 80).coerceIn(3, 8)
 
+/** 浏览、搜索和资料库共用一个网格偏好，根目录和排序模式由调用方保留列表。 */
 @Composable
-internal fun columnsFor(shell: Shell, rows: List<MediaEntry>, width: Int): Int {
+internal fun columnsFor(shell: Shell, width: Int): Int {
     val grid by shell.vm.settings.grid.collectAsStateWithLifecycle()
-    if (!grid) return 1
-    return gridColumns(width, rows.any { it.kind == MediaType.VIDEO || it.kind == MediaType.HLS })
+    return if (grid) gridColumns(width) else 1
 }
 
-// Preserve the first visible resource when settings change the number of items per row.
+/** 切换布局时保留当前可见资源，页头不计入资源行号。 */
 @Composable
 internal fun RememberGridAnchor(list: LazyListState, columns: Int, headerCount: Int, count: Int) {
     var previous by rememberSaveable { mutableIntStateOf(0) }
@@ -46,12 +43,13 @@ internal fun RememberGridAnchor(list: LazyListState, columns: Int, headerCount: 
     }
 }
 
+/** 作品使用统一的正方形视口，视频由封面组件等比居中裁切。作者只保留长按菜单。 */
 internal fun LazyListScope.resources(
-    rows: List<MediaEntry>, shell: Shell, columns: Int, cloud: Boolean = false,
+    rows: List<MediaEntry>, shell: Shell, columns: Int, cloud: Boolean = false, showAuthor: Boolean = true,
     subtitle: (MediaEntry) -> String? = { null },
 ) {
     if (columns == 1) {
-        items(rows, key = { it.path }) { row -> TrackRow(row, shell, rows, subtitle(row), cloud) }
+        items(rows, key = { it.path }) { row -> TrackRow(row, shell, rows, subtitle(row), cloud, showAuthor) }
         return
     }
     items((rows.size + columns - 1) / columns, key = { rows[it * columns].path }) { line ->
@@ -59,25 +57,26 @@ internal fun LazyListScope.resources(
             repeat(columns) { column ->
                 val entry = rows.getOrNull(line * columns + column)
                 if (entry == null) Spacer(Modifier.weight(1f)) else {
+                    val anchor = remember(entry.path) { Any() }
                     val folder = entry.kind == MediaType.FOLDER
                     val author = folder && authorOf(entry)?.path == entry.path
-                    val video = entry.kind == MediaType.VIDEO || entry.kind == MediaType.HLS
-                    val open = { if (folder) shell.folder(entry) else shell.start(entry, rows) }
+                    val open = resourceOpen(entry, shell, rows, cloud)
                     Column(Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).clickable(onClick = open),
                         horizontalAlignment = Alignment.CenterHorizontally) {
-                        val art = if (author) Modifier.widthIn(max = 68.dp).fillMaxWidth().aspectRatio(1f)
-                            else Modifier.fillMaxWidth().aspectRatio(if (video) 16f / 9 else 1f)
-                        MoonArt(entry, art.combinedClickable(onClick = open, onLongClickLabel = "详情与收藏",
-                            onLongClick = { shell.details(entry, rows, cloud) }), author)
-                        Row(Modifier.fillMaxWidth().padding(top = 5.dp), verticalAlignment = Alignment.CenterVertically) {
-                            NameText(entry.title, Modifier.weight(1f), fontSize = 13.sp, lineHeight = 18.sp,
-                                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                                color = if (entry.path == shell.playback.path) colors.primary else colors.onSurface)
-                            if (!author && columns <= 3) {
-                                Glyph(Icons.Rounded.MoreVert, "详情与收藏") { shell.details(entry, rows, cloud) }
+                        val art = if (author) Modifier.widthIn(max = 68.dp) else Modifier
+                        Box(art.fillMaxWidth().aspectRatio(1f)) {
+                            MoonArt(entry, Modifier.matchParentSize().combinedClickable(onClick = open, onLongClickLabel = "更多操作",
+                                onLongClick = { shell.ui.actions = anchor }), author)
+                            Box(Modifier.align(Alignment.TopEnd)) {
+                                ResourceMenu(shell, entry, rows, cloud, anchor = anchor,
+                                    placement = if (author) MenuPlacement.LONG_PRESS else MenuPlacement.CORNER)
                             }
                         }
+                        NameText(entry.title, Modifier.fillMaxWidth().padding(top = 5.dp), fontSize = 13.sp, lineHeight = 18.sp,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                            color = if (entry.path == shell.playback.path) colors.primary else colors.onSurface)
                         subtitle(entry)?.takeIf { it.isNotBlank() }?.let { Label(it) }
+                        ResourceMeta(entry, shell)
                     }
                 }
             }

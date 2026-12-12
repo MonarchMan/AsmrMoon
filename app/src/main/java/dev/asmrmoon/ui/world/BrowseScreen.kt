@@ -1,176 +1,228 @@
 package dev.asmrmoon.ui.world
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.dismiss
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import dev.asmrmoon.domain.DirectoryOrder
 import dev.asmrmoon.domain.authorOf
 import dev.asmrmoon.domain.filterEntries
+import dev.asmrmoon.model.SearchKind
 import dev.asmrmoon.model.MediaEntry
 import dev.asmrmoon.model.MediaType
-import dev.asmrmoon.ui.author.AuthorHeader
 import dev.asmrmoon.ui.components.Glyph
+import dev.asmrmoon.ui.components.ResourceMenu
 import dev.asmrmoon.ui.components.Header
-import dev.asmrmoon.ui.components.Label
-import dev.asmrmoon.ui.components.RememberGridAnchor
-import dev.asmrmoon.ui.components.RetryHint
-import dev.asmrmoon.ui.components.Section
-import dev.asmrmoon.ui.components.columnsFor
-import dev.asmrmoon.ui.components.resources
 import dev.asmrmoon.ui.navigation.Shell
 import dev.asmrmoon.ui.search.SearchField
 import dev.asmrmoon.ui.theme.colors
 import kotlinx.coroutines.*
 
-@OptIn(ExperimentalMaterial3Api::class)
+/** 一个目录页持有独立的浏览列表与搜索结果，收起搜索即可恢复浏览位置。 */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-internal fun BrowseScreen(shell: Shell, location: Location, search: Boolean = false, model: BrowseViewModel = viewModel()) {
+internal fun BrowseScreen(shell: Shell, location: Location, directory: BrowseViewModel = viewModel(),
+    results: BrowseViewModel = viewModel(key = "inline-search")) {
     val user by shell.vm.account.username.collectAsStateWithLifecycle()
     val busy by shell.vm.account.authBusy.collectAsStateWithLifecycle()
-    val state = model.state
-    val root = location.path == "/" && !search
+    val root = location.path == "/"
     val folder = MediaEntry(location.path, MediaType.FOLDER)
-    val author = !search && authorOf(folder) == folder
-    val list = rememberLazyListState()
+    val directoryList = rememberLazyListState()
+    val resultList = rememberLazyListState()
     val focus = LocalFocusManager.current
     val requester = remember { FocusRequester() }
+    var expanded by rememberSaveable { mutableStateOf(false) }
     var field by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue("")) }
-    var filter by rememberSaveable { mutableIntStateOf(0) }
+    var siteWide by rememberSaveable { mutableStateOf(root) }
+    var kind by rememberSaveable { mutableStateOf(SearchKind.ALL) }
+    var focused by remember { mutableStateOf(false) }
+    var requestFocus by remember { mutableStateOf(false) }
+    var order by rememberSaveable(location.path) { mutableStateOf(DirectoryOrder.ORIGINAL) }
+    var descending by rememberSaveable(location.path) { mutableStateOf(false) }
+    var sortMenu by remember { mutableStateOf(false) }
+    var directoryFilter by rememberSaveable { mutableIntStateOf(0) }
+    var resultFilter by rememberSaveable { mutableIntStateOf(0) }
     var crumbs by remember { mutableStateOf(false) }
     var labels by remember { mutableStateOf(false) }
     val query = field.text.trim()
-    val target = location.copy(query = query)
-    fun submit(refresh: Boolean = false) {
-        if (search && query.isEmpty()) model.clear() else model.open(target, user, refresh)
+    val search = expanded && query.isNotEmpty()
+    val target = Location(if (siteWide) "/" else location.path, query, kind)
+    val model = if (search) results else directory
+    val state = model.state
+    val list = if (search) resultList else directoryList
+    val filter = if (search) resultFilter else directoryFilter
+    fun setFilter(value: Int) { if (search) resultFilter = value else directoryFilter = value }
+    val author = !search && authorOf(folder) == folder
+    fun closeSearch() {
+        if (!expanded) return
+        focus.clearFocus()
+        expanded = false
+        requestFocus = false
+        field = TextFieldValue("")
+        resultFilter = 0
+        siteWide = root
+        kind = SearchKind.ALL
     }
-    LaunchedEffect(user, query, field.composition, location, busy) {
-        if (busy) return@LaunchedEffect
-        if (search && field.composition != null) return@LaunchedEffect
-        if (search && query != state.location.query) {
-            model.clear()
-            filter = 0
-            list.scrollToItem(0)
-            if (query.isNotEmpty()) delay(350)
+
+    // 1、目录常驻原栈条目。编辑、取消搜索或切换条件不会替换目录的分页数据。
+    LaunchedEffect(location, user, busy) { if (!busy) directory.open(location, user) }
+    LaunchedEffect(expanded, requestFocus) {
+        if (expanded && requestFocus) { requester.requestFocus(); requestFocus = false }
+    }
+    val imeVisible = WindowInsets.isImeVisible
+    var hadIme by remember { mutableStateOf(false) }
+    LaunchedEffect(imeVisible, focused) {
+        // 系统可能先把返回手势交给输入法。主动提交会先释放焦点，保留搜索结果。
+        if (focused && hadIme && !imeVisible) closeSearch()
+        hadIme = focused && imeVisible
+    }
+    BackHandler(expanded && !shell.ui.expanded && shell.ui.detail == null && shell.ui.discussion == null && shell.ui.libraryPanel == null) {
+        closeSearch()
+    }
+
+    // 2、输入法组词结束后再查询。作用域或类型发生变化时从第一页开始。
+    fun submit(refresh: Boolean = false) {
+        if (!busy) model.open(if (search) target else location, user, refresh)
+    }
+    LaunchedEffect(user, target, expanded, field.composition, busy) {
+        if (!search) { results.clear(); return@LaunchedEffect }
+        if (busy || field.composition != null) return@LaunchedEffect
+        if (results.state.location != target) {
+            results.clear()
+            resultFilter = 0
+            resultList.requestScrollToItem(0)
+            delay(350)
         }
-        submit()
+        results.open(target, user)
     }
     var labelRefresh by remember { mutableIntStateOf(0) }
     LaunchedEffect(labelRefresh) {
-        if (search && query.isEmpty()) requester.requestFocus()
         if (root) try { labels = shell.vm.catalog.labels(labelRefresh > 0).isNotEmpty() }
         catch (e: CancellationException) { throw e } catch (_: Exception) { labels = true }
     }
-    LaunchedEffect(state.page) { if (state.page > 0) shell.vm.fetchArtwork() }
-    LaunchedEffect(list) { shell.ui.scrollToTop.collect { list.animateScrollToItem(0) } }
-    val rows = remember(state.entries, filter) { filterEntries(state.entries, filter) }
-    val nearEnd by remember {
-        derivedStateOf {
+    val compact by remember(list) { derivedStateOf { list.firstVisibleItemIndex > 0 || list.firstVisibleItemScrollOffset > 90 } }
+    val title = when { root -> "世界"; author -> if (compact) folder.name else ""; else -> folder.name }
+    var pageLayout by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    var inputLayout by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    var listLayout by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    val dismissOnBlank = if (!expanded) Modifier else Modifier.pointerInput(search, list) {
+        // 观察子控件处理后的短按。输入、筛选、结果操作、长按和滚动各走自己的手势。
+        awaitEachGesture {
+            val down = awaitFirstDown(pass = PointerEventPass.Final)
+            val page = pageLayout ?: return@awaitEachGesture
+            val input = inputLayout ?: return@awaitEachGesture
+            if (!page.isAttached || !input.isAttached || page.localBoundingBoxOf(input).contains(down.position)) return@awaitEachGesture
+            val up = waitForUpOrCancellation(PointerEventPass.Final) ?: return@awaitEachGesture
+            if (up.uptimeMillis - down.uptimeMillis >= viewConfiguration.longPressTimeoutMillis ||
+                (up.position - down.position).getDistance() > viewConfiguration.touchSlop) return@awaitEachGesture
+            val viewport = listLayout?.takeIf { it.isAttached && page.isAttached } ?: return@awaitEachGesture
+            val bounds = page.localBoundingBoxOf(viewport)
             val layout = list.layoutInfo
-            val last = layout.visibleItemsInfo.lastOrNull()?.index ?: -1
-            last >= 0 && last >= layout.totalItemsCount - 5
+            val y = up.position.y - bounds.top + layout.viewportStartOffset
+            val onResult = search && bounds.contains(up.position) &&
+                layout.visibleItemsInfo.any { y >= it.offset && y < it.offset + it.size }
+            if (onResult) focus.clearFocus() else closeSearch()
         }
-    }
-    LaunchedEffect(nearEnd, state.page, state.loading, filter) {
-        if (filter != 0 && rows.isEmpty()) return@LaunchedEffect
-        if (nearEnd && state.page > 0 && state.error == null && state.hasMore && !state.loading) model.load()
-    }
-    LaunchedEffect(list) {
-        snapshotFlow { nearEnd }.collect { bottom ->
-            val current = model.state
-            if (bottom && current.error != null && current.page > 0 && current.hasMore) model.load()
-        }
-    }
-    LaunchedEffect(state.error) {
-        if (state.error != null && state.entries.isNotEmpty()) shell.ui.message("更新失败，已保留原内容。下拉重试")
-    }
-    val compact by remember { derivedStateOf { list.firstVisibleItemIndex > 0 || list.firstVisibleItemScrollOffset > 90 } }
-    val title = when { root -> "世界"; search -> "搜索"; author -> "作者主页"; else -> folder.name }
-    Column(Modifier.padding(horizontal = 16.dp)) {
-        Header(title, if (root) null else shell::back, compact) {
-            if (root && labels) TextButton({ shell.ui.libraryPanel = "标签" }) { Text("标签") }
-            if (!search && !root) {
-                Box {
-                    Glyph(Icons.Rounded.AccountTree, "路径层级") { crumbs = true }
-                    DropdownMenu(crumbs, { crumbs = false }) {
-                        val parts = location.path.trim('/').split('/')
-                        for (i in parts.indices) {
-                            DropdownMenuItem(text = { Text(if (i == 0) "根目录" else parts[i - 1]) }, onClick = {
-                                crumbs = false
-                                shell.ancestor("/" + parts.take(i).joinToString("/"))
+    }.semantics { dismiss { closeSearch(); true } }
+    Box(Modifier.fillMaxSize().onGloballyPositioned { pageLayout = it }.then(dismissOnBlank)) {
+        Column(Modifier.padding(horizontal = 16.dp)) {
+            Header(title, if (root) null else if (expanded) ::closeSearch else shell::back, compact) {
+                if (!expanded) Box {
+                    Glyph(Icons.AutoMirrored.Rounded.Sort, "目录排序") { sortMenu = true }
+                    DropdownMenu(sortMenu, { sortMenu = false }) {
+                        DirectoryOrder.entries.forEach { field ->
+                            DropdownMenuItem(text = { Text(field.title) }, trailingIcon = {
+                                if (field == order) Icon(when {
+                                    field == DirectoryOrder.ORIGINAL -> Icons.Rounded.Check
+                                    descending -> Icons.Rounded.ArrowDownward
+                                    else -> Icons.Rounded.ArrowUpward
+                                }, if (field == DirectoryOrder.ORIGINAL) "已选" else if (descending) "降序" else "升序")
+                            }, onClick = {
+                                descending = field == order && field != DirectoryOrder.ORIGINAL && !descending
+                                order = field
+                                sortMenu = false
+                                directoryList.requestScrollToItem(0)
                             })
                         }
                     }
                 }
-                Glyph(Icons.Rounded.MoreVert, "查看介绍") { shell.details(folder, rows) }
-            }
-
-        }
-        if (root) Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(colors.surfaceVariant)
-            .clickable { shell.nav.navigate("search") }.padding(14.dp), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Icon(Icons.Rounded.Search, null, tint = colors.onSurfaceVariant)
-            Text("搜索作品或作者", color = colors.onSurfaceVariant)
-        }
-        if (search) SearchField(field, requester, { field = it }) { focus.clearFocus(); submit() }
-        if (search && query.isEmpty()) { Label("输入作品名或作者名，搜索全站资源", Modifier.padding(vertical = 20.dp)); return@Column }
-        BoxWithConstraints(Modifier.fillMaxSize()) {
-            val columns = if (root) 1 else columnsFor(shell, rows, maxWidth.value.toInt())
-            val headers = (if (author) 1 else 0) + (if (root || filter != 0 || state.entries.any { it.kind != MediaType.FOLDER }) 1 else 0)
-            RememberGridAnchor(list, columns, headers, rows.size)
-            PullToRefreshBox(isRefreshing = state.refreshing, onRefresh = {
-                if (root) labelRefresh++
-                shell.vm.fetchArtwork(true)
-                submit(true)
-            }) {
-                LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(top = 12.dp, bottom = 20.dp)) {
-                    if (author) item { AuthorHeader(folder) { shell.details(folder, rows) } }
-                    if (filter != 0 || state.entries.any { it.kind != MediaType.FOLDER }) item {
-                        Section(if (state.hasMore) "已加载内容" else "作品") {
-                            val first = rows.firstOrNull { it.kind != MediaType.FOLDER }
-                            if (first != null) FilledTonalButton({ shell.start(first, rows) }) {
-                                Icon(Icons.Rounded.PlayArrow, null); Text(if (state.hasMore) "播放已加载" else "播放全部")
-                            }
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            listOf("全部", "音频", "视频").forEachIndexed { index, name ->
-                                FilterChip(filter == index, { filter = index }, { Text(name) })
-                            }
-                        }
-                    } else if (root && rows.isNotEmpty()) item { Section("分类") }
-                    resources(rows, shell, columns) { row -> if (search) row.path.substringBeforeLast('/') else null }
-                    item {
-                        when {
-                            state.loading -> if (state.page > 0) LinearProgressIndicator(Modifier.fillMaxWidth())
-                            state.error != null -> {
-                                RetryHint(state.error)
-                            }
-                            state.hasMore && filter != 0 && rows.isEmpty() -> {
-                                Text("已加载的内容中没有匹配的作品", Modifier.padding(top = 16.dp))
-                                TextButton({ model.load() }) { Text("加载下一页") }
-                            }
-                            state.hasMore -> Unit
-                            rows.isEmpty() -> {
-                                Text(if (search) "没有找到相关作品" else "暂无可播放的作品", Modifier.padding(vertical = 20.dp))
-                                if (filter != 0) TextButton({ filter = 0 }) { Text("清除筛选") }
+                if (root && labels) TextButton({ closeSearch(); shell.ui.libraryPanel = "标签" }) { Text("标签") }
+                if (!root) {
+                    if (!expanded) Glyph(Icons.Rounded.Search, "搜索当前目录") { expanded = true; requestFocus = true }
+                    Box {
+                        Glyph(Icons.Rounded.AccountTree, "路径层级") { closeSearch(); crumbs = true }
+                        DropdownMenu(crumbs, { crumbs = false }) {
+                            val parts = location.path.trim('/').split('/')
+                            for (i in parts.indices) {
+                                DropdownMenuItem(text = { Text(if (i == 0) "根目录" else parts[i - 1]) }, onClick = {
+                                    crumbs = false
+                                    shell.ancestor("/" + parts.take(i).joinToString("/"))
+                                })
                             }
                         }
                     }
+                    ResourceMenu(shell, folder, filterEntries(directory.state.entries, directoryFilter), beforeOpen = ::closeSearch)
                 }
+            }
+            Column(Modifier.fillMaxWidth().animateContentSize(tween(160))) {
+                if (root && !expanded) Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(colors.surfaceVariant)
+                    .clickable { expanded = true; requestFocus = true }.padding(14.dp), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Icon(Icons.Rounded.Search, null, tint = colors.onSurfaceVariant)
+                    Text("搜索作品或作者", color = colors.onSurfaceVariant)
+                }
+                if (expanded) SearchField(field, requester, siteWide, kind, { field = it }, { siteWide = it }, { kind = it },
+                    { focused = it }, { focus.clearFocus(); submit() }, Modifier.onGloballyPositioned { inputLayout = it })
+            }
+
+            // 3、虚化时首次点击结果只恢复清晰。空白和空查询下的原目录均可收起搜索。
+            val radius by animateDpAsState(if (focused) 8.dp else 0.dp, tween(140), label = "搜索景深")
+            val covered = focused || (expanded && !search)
+            Box(Modifier.fillMaxSize().onGloballyPositioned { listLayout = it }) {
+                key(search) {
+                    BrowseResources(shell, folder, model, list, search, search && state.location != target, filter, ::setFilter,
+                        if (search) DirectoryOrder.ORIGINAL else order, descending,
+                        Modifier.fillMaxSize().blur(radius).then(if (covered) Modifier.clearAndSetSemantics { } else Modifier)) {
+                        if (root && !search) labelRefresh++
+                        shell.vm.fetchArtwork(true)
+                        submit(true)
+                    }
+                }
+                if (covered) Box(Modifier.matchParentSize()
+                    .then(if (focused) Modifier.background(colors.background.copy(alpha =
+                        if (android.os.Build.VERSION.SDK_INT >= 31) .12f else .56f)) else Modifier)
+                    // 遮罩接收命中，防止点到虚化的播放或收藏按钮；由页面统一判断点击落点。
+                    .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } })
             }
         }
     }

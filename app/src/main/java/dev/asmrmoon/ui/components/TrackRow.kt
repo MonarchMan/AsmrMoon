@@ -20,15 +20,57 @@ import dev.asmrmoon.model.title
 import dev.asmrmoon.ui.navigation.Shell
 import dev.asmrmoon.ui.theme.colors
 import dev.asmrmoon.util.modifiedDate
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.*
+
+/** 收藏点击校验归属当前页面。离开列表即取消，不会在其他页面突然播放。 */
+@Composable
+internal fun resourceOpen(entry: MediaEntry, shell: Shell, rows: List<MediaEntry>, cloud: Boolean): () -> Unit {
+    val scope = rememberCoroutineScope()
+    var pending by remember(entry.path) { mutableStateOf(false) }
+    return {
+        if (!pending) scope.launch {
+            pending = true
+            try {
+                val item = if (cloud && entry.restriction == null) shell.vm.library.site.resolve(entry) else entry
+                when {
+                    item.unavailable -> shell.ui.message("收藏资源已失效，可通过更多菜单移除")
+                    item.kind == MediaType.FOLDER -> shell.folder(item)
+                    else -> shell.start(item, rows.map { if (it.path == item.path) item else it })
+                }
+            } catch (e: Exception) { ensureActive(); shell.ui.message(describe(e)) }
+            finally { pending = false }
+        }
+    }
+}
+
+/** 列表和网格共用访问提示，标签过长时沿用长按查看全文的交互。 */
+@Composable
+internal fun ResourceMeta(entry: MediaEntry, shell: Shell) {
+    if (entry.unavailable) Text("资源已失效", style = MaterialTheme.typography.labelMedium, color = colors.error)
+    entry.restriction?.let { lock ->
+        val unlocked by shell.vm.unlocked.collectAsStateWithLifecycle()
+        if (lock.reason != "password" || entry.path !in unlocked) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Rounded.Lock, null, Modifier.size(15.dp), tint = colors.primary)
+                NameText(lock.message(), Modifier.padding(start = 3.dp), color = colors.primary,
+                    fontSize = MaterialTheme.typography.labelSmall.fontSize)
+            }
+        }
+    }
+    if (!entry.labels.isNullOrEmpty()) NameText(entry.labels.joinToString(" · "),
+        fontSize = MaterialTheme.typography.labelSmall.fontSize, color = colors.onSurfaceVariant)
+    entry.bytes?.let { Label(android.text.format.Formatter.formatShortFileSize(androidx.compose.ui.platform.LocalContext.current, it)) }
+}
 
 @Composable
-internal fun TrackRow(entry: MediaEntry, shell: Shell, source: List<MediaEntry>, subtitle: String? = null, cloud: Boolean = false) {
+internal fun TrackRow(entry: MediaEntry, shell: Shell, source: List<MediaEntry>, subtitle: String? = null, cloud: Boolean = false, showAuthor: Boolean = true) {
     val folder = entry.kind == MediaType.FOLDER
     val active = shell.playback.path == entry.path
     val author = authorOf(entry)
-    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable {
-        if (folder) shell.folder(entry) else shell.start(entry, source)
-    }.heightIn(min = 72.dp), verticalAlignment = Alignment.CenterVertically) {
+    val open = resourceOpen(entry, shell, source, cloud)
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable(onClick = open)
+        .heightIn(min = 72.dp), verticalAlignment = Alignment.CenterVertically) {
         if (folder && author == null) {
             Box(Modifier.size(52.dp).clip(RoundedCornerShape(12.dp)).background(colors.surfaceVariant), Alignment.Center) {
                 Icon(Icons.Rounded.Folder, null, Modifier.size(32.dp), tint = colors.primary)
@@ -37,13 +79,14 @@ internal fun TrackRow(entry: MediaEntry, shell: Shell, source: List<MediaEntry>,
         Column(Modifier.weight(1f).padding(horizontal = 12.dp, vertical = 6.dp)) {
             NameText(entry.title, fontWeight = FontWeight.Medium,
                 color = if (active) colors.primary else colors.onSurface)
-            val description = subtitle ?: if (folder) null else author?.name ?: entry.name.substringAfterLast('.').uppercase()
+            val description = subtitle ?: if (folder || !showAuthor) null else author?.name ?: entry.name.substringAfterLast('.').uppercase()
             if (!description.isNullOrBlank()) {
                 if (author != null && author.path != entry.path) {
                     NameText(description, Modifier.clickable { shell.folder(author) },
                         color = colors.onSurfaceVariant, fontSize = MaterialTheme.typography.bodySmall.fontSize)
                 } else Label(description)
             }
+            ResourceMeta(entry, shell)
         }
         val date = remember(entry.modified) { modifiedDate(entry.modified) }
         val inlineDate = folder && (author == null || author.path == entry.path)
@@ -52,12 +95,8 @@ internal fun TrackRow(entry: MediaEntry, shell: Shell, source: List<MediaEntry>,
             if (!inlineDate && date != null) UpdatedDate(date, Modifier.padding(end = 10.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (active) Icon(Icons.Rounded.GraphicEq, "当前作品", tint = colors.primary)
-                if (!folder) {
-                    val liked = entry.path in shell.liked
-                    Glyph(if (liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                        if (liked) "取消本地收藏" else "加入本地收藏") { shell.vm.library.favorite(entry, !liked) }
-                }
-                Glyph(Icons.Rounded.MoreVert, "详情与收藏") { shell.details(entry, source, cloud) }
+                if (!folder) FavoriteButton(shell, entry, cloud)
+                ResourceMenu(shell, entry, source, cloud)
             }
         }
     }

@@ -71,11 +71,12 @@ class ResourcePolicyTest {
         assertEquals(1, cache.get("one")?.value)
     }
 
+    /** 所有筛选使用同一套宽度计算，测试机为 1440 px、560 dpi。 */
     @Test fun gridWidths() {
-        assertEquals(4, gridColumns(360 - 32, false))
-        assertEquals(4, gridColumns(411 - 32, false))
-        assertEquals(3, gridColumns(320 - 32, false))
-        assertEquals(2, gridColumns(411 - 32, true))
+        assertEquals(4, gridColumns(360 - 32))
+        assertEquals(4, gridColumns(1440 * 160 / 560 - 32))
+        assertEquals(3, gridColumns(320 - 32))
+        assertEquals(8, gridColumns(760 - 32))
     }
     @Test fun playlistRelativeResource() {
         val base = "https://video.example/one/index.m3u8".toHttpUrl()

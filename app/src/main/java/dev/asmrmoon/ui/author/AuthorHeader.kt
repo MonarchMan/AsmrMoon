@@ -23,9 +23,8 @@ import dev.asmrmoon.ui.components.Cover
 internal fun AuthorHeader(folder: MediaEntry, onClick: () -> Unit) {
     Box(Modifier.fillMaxWidth().height(204.dp).clip(RoundedCornerShape(22.dp))
         .clickable(onClick = onClick)) {
-        // 站点图片缺失或加载失败时保留落日山水，圆形头像独立显示。
+        // 主页横幅统一使用落日山水，站点头像只展示在独立头像位。
         MoonArt(null, Modifier.matchParentSize())
-        Cover(folder, Modifier.matchParentSize())
         Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xe6101124)))))
         Column(Modifier.align(Alignment.BottomStart).padding(18.dp)) {
             Cover(folder, Modifier.size(64.dp).clip(CircleShape))

@@ -35,14 +35,14 @@ internal fun LibraryPanel(mode: String, shell: Shell, close: () -> Unit) {
         try {
             when (mode) {
                 "收藏作者" -> authors = vm.catalog.authors()
-                "标签" -> if (label == null) labels = vm.catalog.labels(retry > 0) else tagged = vm.catalog.tagged(label!!.id)
+                "标签" -> if (label == null) labels = vm.catalog.labels(retry > 0) else tagged = vm.catalog.tagged(label!!.id, retry > 0)
             }
         } catch (e: Exception) {
             if (e is CancellationException) throw e
             error = describe(e)
         } finally { loading = false }
     }
-    androidx.activity.compose.BackHandler(label != null) { label = null }
+    androidx.activity.compose.BackHandler(label != null && shell.ui.detail == null && shell.ui.actions == null) { label = null }
     FullPage({ if (label == null) close() else label = null }, label?.name ?: mode) {
         RefreshArea(loading, { retry++ }) {
         LazyColumn(Modifier.fillMaxSize()) {

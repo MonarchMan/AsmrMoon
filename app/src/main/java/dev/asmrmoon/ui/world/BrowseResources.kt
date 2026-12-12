@@ -1,0 +1,125 @@
+package dev.asmrmoon.ui.world
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material3.*
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.runtime.*
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import dev.asmrmoon.domain.DirectoryOrder
+import dev.asmrmoon.domain.orderDirectory
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import dev.asmrmoon.domain.authorOf
+import dev.asmrmoon.domain.filterEntries
+import dev.asmrmoon.domain.mediaFilters
+import dev.asmrmoon.model.MediaEntry
+import dev.asmrmoon.model.MediaType
+import dev.asmrmoon.ui.author.AuthorHeader
+import dev.asmrmoon.ui.components.RememberGridAnchor
+import dev.asmrmoon.ui.components.RetryHint
+import dev.asmrmoon.ui.components.Section
+import dev.asmrmoon.ui.components.SegmentedPicker
+import dev.asmrmoon.ui.components.columnsFor
+import dev.asmrmoon.ui.components.resources
+import dev.asmrmoon.ui.navigation.Shell
+
+/** 浏览和搜索复用资源列表，两种模式各自提供分页模型、媒体筛选与滚动锚点。 */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun BrowseResources(
+    shell: Shell, folder: MediaEntry, model: BrowseViewModel, list: LazyListState,
+    search: Boolean, pending: Boolean, filter: Int, setFilter: (Int) -> Unit,
+    order: DirectoryOrder, descending: Boolean, modifier: Modifier, refresh: () -> Unit,
+) {
+    val state = model.state
+    val unlocked by shell.vm.unlocked.collectAsStateWithLifecycle()
+    val root = !search && folder.path == "/"
+    val author = !search && authorOf(folder) == folder
+    LaunchedEffect(state.page) { if (state.page > 0) shell.vm.fetchArtwork() }
+    LaunchedEffect(list) { shell.ui.scrollToTop.collect { list.animateScrollToItem(0) } }
+    val filters = remember(state.entries) { mediaFilters(state.entries) }
+    LaunchedEffect(model, filters, state.page) {
+        if (state.page > 0 && filter !in filters) setFilter(0)
+    }
+    // 主动排序时顺次补齐当前目录；保留原始缓存，以便恢复站点顺序。
+    val sorted = if (order == DirectoryOrder.ORIGINAL) state.entries else {
+        val sortedRows by produceState(state.entries, state.entries, order, descending) {
+            value = withContext(Dispatchers.Default) { orderDirectory(state.entries, order, descending) }
+        }
+        sortedRows
+    }
+    val rows = remember(sorted, filter) { filterEntries(sorted, filter) }
+    val nearEnd by remember(list) {
+        derivedStateOf {
+            val layout = list.layoutInfo
+            val last = layout.visibleItemsInfo.lastOrNull()?.index ?: -1
+            last >= 0 && last >= layout.totalItemsCount - 5
+        }
+    }
+    LaunchedEffect(model, nearEnd, state.page, state.loading, filter, order) {
+        if (order == DirectoryOrder.ORIGINAL && filter != 0 && rows.isEmpty()) return@LaunchedEffect
+        if ((nearEnd || order != DirectoryOrder.ORIGINAL) && state.page > 0 && state.error == null && state.hasMore && !state.loading) model.load()
+    }
+    LaunchedEffect(list) {
+        snapshotFlow { nearEnd }.collect { bottom ->
+            val current = model.state
+            if (bottom && current.error != null && current.page > 0 && current.hasMore) model.load()
+        }
+    }
+    LaunchedEffect(state.error) {
+        if (state.error != null && state.entries.isNotEmpty()) shell.ui.message("更新失败，已保留原内容。下拉重试")
+    }
+    BoxWithConstraints(modifier) {
+        val columns = if (root) 1 else columnsFor(shell, maxWidth.value.toInt())
+        val headers = (if (author) 1 else 0) + (if (root || filter != 0 || state.entries.any { it.kind != MediaType.FOLDER }) 1 else 0)
+        RememberGridAnchor(list, columns, headers, rows.size)
+        PullToRefreshBox(isRefreshing = state.refreshing, onRefresh = refresh) {
+            LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(top = 12.dp, bottom = 20.dp)) {
+                if (author) item { AuthorHeader(folder) { shell.details(folder, rows) } }
+                if (filter != 0 || state.entries.any { it.kind != MediaType.FOLDER }) item {
+                    Section(if (search) "搜索结果" else if (state.hasMore) "已加载内容" else "作品") {
+                        val first = rows.firstOrNull { it.kind != MediaType.FOLDER &&
+                            (it.restriction == null || (it.restriction.reason == "password" && it.path in unlocked)) }
+                        if (first != null) FilledTonalButton({ shell.start(first, rows) }) {
+                            Icon(Icons.Rounded.PlayArrow, null); Text(if (state.hasMore) "播放已加载" else "播放全部")
+                        }
+                    }
+                    if (filters.isNotEmpty()) {
+                        val labels = filters.map { listOf("全部", "音频", "视频")[it] }
+                        SegmentedPicker(labels, filters.indexOf(filter).coerceAtLeast(0)) { setFilter(filters[it]) }
+                    }
+                } else if (root && rows.isNotEmpty()) item { Section("分类") }
+                resources(rows, shell, columns, showAuthor = !author) { row -> if (search) row.path.substringBeforeLast('/') else null }
+                item {
+                    when {
+                        state.loading || pending -> LinearProgressIndicator(Modifier.fillMaxWidth())
+                        state.passwordRequired -> {
+                            Text("此目录需要访问密码")
+                            TextButton({
+                                val locked = folder.copy(path = state.location.path, restriction = dev.asmrmoon.model.Restriction("password"))
+                                shell.access(locked, refresh)
+                            }) { Text("输入密码") }
+                        }
+                        state.error != null -> {
+                            RetryHint(state.error)
+                        }
+                        state.hasMore && filter != 0 && rows.isEmpty() -> {
+                            Text("已加载的内容中没有匹配的作品", Modifier.padding(top = 16.dp))
+                            TextButton({ model.load() }) { Text("加载下一页") }
+                        }
+                        state.hasMore -> Unit
+                        rows.isEmpty() -> {
+                            Text(if (search) "没有找到相关作品" else "暂无可播放的作品", Modifier.padding(vertical = 20.dp))
+                            if (filter != 0) TextButton({ setFilter(0) }) { Text("清除筛选") }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
