@@ -24,6 +24,11 @@ interface ChatApi {
     suspend fun card(@Header("Authorization") auth: String, @Path("uuid") uuid: String): ResponseBody<JsonObject>
     @GET("emoticons")
     suspend fun emoji(): ResponseBody<JsonObject>
+    @GET("users/search")
+    suspend fun mentions(@Header("Authorization") auth: String, @Query("q") text: String): ResponseBody<JsonObject>
+    @Multipart
+    @POST("images")
+    suspend fun image(@Header("Authorization") auth: String, @Part file: okhttp3.MultipartBody.Part): ResponseBody<JsonObject>
     @POST("comments")
     suspend fun publish(@Header("Authorization") auth: String, @Body body: PostComment): ResponseBody<Any>
     @PUT("comments/{id}/vote")
@@ -35,7 +40,16 @@ interface ChatApi {
     @GET("me")
     suspend fun me(@Header("Authorization") auth: String): ResponseBody<JsonObject>
     @GET("me/comments?limit=20")
-    suspend fun mine(@Header("Authorization") auth: String, @Query("cursor") cursor: String?): ResponseBody<JsonObject>
+    suspend fun mine(@Header("Authorization") auth: String, @Query("cursor") cursor: String?,
+        @Query("q") query: String? = null): ResponseBody<JsonObject>
+    @DELETE("me/comments/{id}")
+    suspend fun deleteMine(@Header("Authorization") auth: String, @Path("id") id: Long): ResponseBody<JsonObject>
+    @PUT("me/settings")
+    suspend fun saveSettings(@Header("Authorization") auth: String, @Body body: JsonObject): ResponseBody<JsonObject>
+    @PUT("blocks/{uuid}")
+    suspend fun block(@Header("Authorization") auth: String, @Path("uuid") uuid: String): ResponseBody<Any>
+    @DELETE("blocks/{uuid}")
+    suspend fun unblock(@Header("Authorization") auth: String, @Path("uuid") uuid: String): ResponseBody<Any>
     @GET("recent_comments?limit=20")
     suspend fun recent(@Header("Authorization") auth: String, @Query("cursor") cursor: String?): ResponseBody<JsonObject>
     @GET("notifications?limit=20")

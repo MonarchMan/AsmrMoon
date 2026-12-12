@@ -352,13 +352,16 @@ private fun OverlayContent(page: Overlay, shell: Shell, username: String?) {
     val ui = shell.ui
     when (page) {
         Overlay.Community -> if (username != null) key(username) {
-            Community(vm.chat, vm.inbox, { ui.inbox = true }) { ui.community = false }
+            Community(vm.chat, vm.inbox, { ui.inbox = true }, { path, id ->
+                ui.commentId = id
+                ui.discussion = path
+            }) { ui.community = false }
         }
         Overlay.Inbox -> if (username != null) key(username) {
             InboxScreen(shell, username)
         }
         is Overlay.Discussion -> key(page.path, username) {
-            Comments(vm.chat, page.path, username != null, ui.commentId) { ui.discussion = null; ui.commentId = null }
+            Comments(vm.chat, page.path, username != null, ui.commentId, vm::commentImage) { ui.discussion = null; ui.commentId = null }
         }
         is Overlay.Library -> LibraryPanel(page.mode, shell) { ui.libraryPanel = null }
         is Overlay.Detail -> {

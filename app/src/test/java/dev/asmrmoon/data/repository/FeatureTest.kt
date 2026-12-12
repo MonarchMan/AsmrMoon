@@ -31,6 +31,34 @@ class FeatureTest {
     private fun MockWebServer.request() = requireNotNull(takeRequest(3, TimeUnit.SECONDS))
     @After fun stop() { site.shutdown(); community.shutdown() }
 
+    @Test fun preferenceWritesOnlyOneKeyAndUsesSeparateHosts() = runBlocking {
+        site.ok("""{"categories":{"reply":false,"system":true,"claim":true}}""")
+        assertEquals(mapOf("reply" to false, "system" to true), chat.preference(true, "reply", false))
+        val mail = site.request()
+        assertEquals("/api/me/moonchat/email_prefs", mail.path)
+        assertEquals("""{"categories":{"reply":false}}""", mail.body.readUtf8())
+        site.ok("""{"ticket":"personal","expires_at":4102444800}""")
+        community.ok("""{"notify":{"mention":true}}""")
+        assertEquals(true, chat.preference(false, "mention", true)["mention"])
+        assertEquals("/api/moonchat/user_ticket", site.request().path)
+        val notice = community.request()
+        assertEquals("PUT", notice.method)
+        assertEquals("/api/v1/me/settings", notice.path)
+        assertEquals("""{"notify":{"mention":true}}""", notice.body.readUtf8())
+        community.ok("""{"items":[]}""")
+        chat.feed(Feed.MINE, null, " rain ")
+        assertTrue(community.request().path.orEmpty().contains("q=rain"))
+        community.ok("null")
+        chat.unblock("member")
+        assertEquals("/api/v1/blocks/member", community.request().path)
+    }
+
+    @Test fun deleteMyCommentHonorsSiteSwitch() {
+        site.ok("""{"comment_provider":"moonchat","comment_enabled":"false"}""")
+        assertThrows(SiteError::class.java) { runBlocking { chat.deleteMine(4) } }
+        assertEquals(0, community.requestCount)
+    }
+
     @Test fun measuresElapsedPlaybackWithoutPausesSeeksOrDoubleSpeedInflation() {
         val clock = PlaybackClock()
         clock.update(0, 120000, true)
@@ -115,10 +143,42 @@ class FeatureTest {
         val d = runBlocking { chat.discussion("/test") }
         assertEquals("abc", runBlocking { d.list(null, null, false) }.next_cursor)
         assertThrows(SiteError::class.java) { runBlocking { d.change("发表", null, "example") } }
+        assertThrows(SiteError::class.java) { runBlocking { d.upload(byteArrayOf(1)) } }
+        assertThrows(SiteError::class.java) { runBlocking { d.mentions("sample") } }
         assertEquals(2, community.requestCount)
         assertEquals("Bearer page", community.request().getHeader("Authorization"))
         assertEquals("/api/moonchat/ticket", site.request().path)
         assertNull(site.request().getHeader("Authorization"))
+    }
+
+    @Test fun onlySelectedNamesAndKnownImageFacesAreEncoded() {
+        val users = listOf(Mention("小雨", "member"))
+        val faces = listOf(Face("星", ":[星]", "https://img.moonchat.asmrmoon.com/star"))
+        val content = encodeComment("@小雨，@小雨天 @别人 :[星] :[未知]", users, faces)
+        assertEquals("""<@member>，@小雨天 @别人 <img src="https://img.moonchat.asmrmoon.com/star" atk-emoticon="星"> :[未知]""", content)
+        assertNull(chatImage("https://asmrmoon.com.invalid/x"))
+        assertNull(chatImage("http://asmrmoon.com/x"))
+    }
+
+    @Test fun pageTicketForUploadAndBlock() = runBlocking {
+        site.ok("""{"ticket":"page"}""")
+        site.ok("""{"comment_provider":"moonchat","comment_enabled":"true"}""")
+        community.ok("""{"can_comment":true,"settings":{"allow_images":true,"max_length":1000}}""")
+        val session = chat.discussion("/test")
+        community.request()
+        assertEquals(1000, session.maxLength)
+        community.ok("""{"url":"https://img.moonchat.asmrmoon.com/file.jpg"}""")
+        session.upload(byteArrayOf(1))
+        val img = community.request()
+        assertEquals("/api/v1/images", img.path)
+        assertEquals("Bearer page", img.getHeader("Authorization"))
+        assertTrue(img.getHeader("Content-Type").orEmpty().startsWith("multipart/form-data"))
+        community.ok("null")
+        session.setBlocked("person", true)
+        assertEquals("PUT", community.request().method)
+        community.ok("""{"items":[{"uuid":"person","name":"小雨"}]}""")
+        assertEquals("person", session.mentions("雨").single().uuid)
+        assertEquals("雨", community.request().requestUrl?.queryParameter("q"))
     }
 
     @Test fun pagePermissionOverridesEnabledSite() {

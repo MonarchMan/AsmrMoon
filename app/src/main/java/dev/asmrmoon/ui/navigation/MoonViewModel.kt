@@ -6,6 +6,7 @@ import coil.imageLoader
 import dev.asmrmoon.MoonApp
 import dev.asmrmoon.data.cache.CacheGroup
 import dev.asmrmoon.data.cache.DAY
+import dev.asmrmoon.data.local.selectedImage
 import dev.asmrmoon.data.repository.CatalogRepository
 import dev.asmrmoon.data.repository.CommentRepository
 import dev.asmrmoon.model.Artwork
@@ -42,6 +43,7 @@ class MoonViewModel(application: android.app.Application) : AndroidViewModel(app
     internal val unlocked = app.account.access.unlocked
     internal suspend fun unlock(path: String, password: String) = app.account.access.unlock(path, password)
     val chat = CommentRepository(app.account.api, app.http)
+    internal suspend fun commentImage(uri: android.net.Uri) = app.selectedImage(uri, avatar = false)
     internal val alerts = InboxAlerts(app)
     internal val inbox = InboxState(chat, alerts)
     val artwork = MutableStateFlow<Artwork?>(null)

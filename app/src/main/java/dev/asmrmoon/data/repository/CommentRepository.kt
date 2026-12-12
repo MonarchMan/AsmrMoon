@@ -60,17 +60,47 @@ class CommentRepository(private val site: AsmrMoonApi, http: OkHttpClient,
             .also { threads.put(path, Timed(it)) }
     }
 
-    suspend fun feed(kind: Feed, cursor: String?): JsonObject {
+    suspend fun feed(kind: Feed, cursor: String?, query: String = ""): JsonObject {
         if (kind == Feed.EMAIL) return site.emailPrefs().checked()
         val auth = bearer(null)
         return when (kind) {
-            Feed.MINE -> chat.mine(auth, cursor)
+            Feed.MINE -> chat.mine(auth, cursor, query.trim().ifEmpty { null })
             Feed.RECENT -> chat.recent(auth, cursor)
             Feed.NOTICES -> chat.notifications(auth, cursor)
             Feed.BLOCKS -> chat.blocks(auth)
             Feed.PROFILE -> chat.me(auth)
             Feed.EMAIL -> error("Site preference")
         }.checked()
+    }
+
+    /** 站内通知使用个人票据，邮件偏好使用站点令牌。只提交变化的类别。 */
+    internal suspend fun preference(email: Boolean, key: String, enabled: Boolean): Map<String, Boolean> {
+        require(key in notificationKinds)
+        val field = if (email) "categories" else "notify"
+        val body = JsonObject().apply { add(field, JsonObject().apply { addProperty(key, enabled) }) }
+        val result = if (email) site.saveEmail(body) else chat.saveSettings(bearer(null), body)
+        if (result.code != 200) throw SiteError(result.code)
+        val state = result.data?.child(field)?.preferences().orEmpty()
+        return if (key in state) state else state + (key to enabled)
+    }
+
+    /** 个人列表支持解除已屏蔽用户，页面屏蔽使用独立的页面票据。 */
+    internal suspend fun unblock(uuid: String) {
+        require(validUser(uuid))
+        val response = chat.unblock(bearer(null), uuid)
+        if (response.code != 200) throw SiteError(response.code)
+        threads.clear()
+    }
+
+    internal suspend fun commentsEnabled() = site.settings().checked().commentsEnabled()
+
+    /** 删除前重验站点开关，成功后使关联讨论缓存失效。 */
+    internal suspend fun deleteMine(id: Long) {
+        require(id > 0)
+        if (!commentsEnabled()) throw SiteError(403)
+        val result = chat.deleteMine(bearer(null), id)
+        if (result.code != 200) throw SiteError(result.code)
+        threads.clear()
     }
 
     /** 未知数量与零条消息分开处理，失败时不清空已有通知。 */
@@ -108,12 +138,44 @@ class Discussion(private val api: ChatApi, private val auth: String, val rights:
         return result
     }
     suspend fun context(id: Long) = api.context(auth, id).checked()
-    suspend fun card(uuid: String) = api.card(auth, uuid).checked()
+    suspend fun card(uuid: String): JsonObject {
+        require(validUser(uuid))
+        return api.card(auth, uuid).checked()
+    }
+    /** 资料卡使用页面票据，个人屏蔽列表的解除操作使用个人票据。 */
+    internal suspend fun setBlocked(uuid: String, blocked: Boolean) {
+        require(validUser(uuid))
+        val result = if (blocked) api.block(auth, uuid) else api.unblock(auth, uuid)
+        if (result.code != 200) throw SiteError(result.code)
+        pages.clear()
+        invalidate()
+    }
+    internal suspend fun mentions(query: String): List<Mention> {
+        if (!rights.writable(enabled)) throw SiteError(403)
+        return api.mentions(auth, query).checked().rows("items").mapNotNull { row ->
+            val name = row.text("name") ?: return@mapNotNull null
+            val uuid = row.text("uuid")?.takeIf(::validUser) ?: return@mapNotNull null
+            Mention(name, uuid)
+        }.take(8)
+    }
+    internal val allowImages get() = rights.writable(enabled) && rights.settings?.allow_images == true
+    internal val maxLength get() = rights.settings?.max_length?.takeIf { it > 0 } ?: 5000
+
+    /** 用户确认发表后才上传附件，服务端返回的地址仅允许来自站点图片域。 */
+    internal suspend fun upload(image: ByteArray): String {
+        if (!allowImages) throw SiteError(403)
+        require(image.size in 1..(5 * 1024 * 1024))
+        val result = api.image(auth, image.asJpeg()).checked()
+        return chatImage(result.text("url")) ?: throw SiteError(502)
+    }
     suspend fun emoji() = api.emoji().checked()
     suspend fun change(action: String, item: Comment?, text: String) {
         if (!rights.writable(enabled)) throw SiteError(403)
         val response = when (action) {
-            "发表", "回复" -> api.publish(auth, PostComment(text.trim(), item?.id))
+            "发表", "回复" -> {
+                if (text.isBlank() || text.codePointCount(0, text.length) > maxLength) throw SiteError(400)
+                api.publish(auth, PostComment(text.trim(), item?.id))
+            }
             "举报" -> api.report(auth, requireNotNull(item).id, Report(text.trim()))
             "删除" -> {
                 if (item?.can?.delete != true) throw SiteError(403)

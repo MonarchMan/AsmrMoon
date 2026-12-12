@@ -1,7 +1,24 @@
 package dev.asmrmoon.ui.community
 
 import android.text.Html
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import dev.asmrmoon.data.repository.preferences
+import dev.asmrmoon.data.repository.notificationKinds
+import dev.asmrmoon.data.repository.validUser
+import dev.asmrmoon.domain.resourceUrl
 import androidx.compose.foundation.horizontalScroll
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
+import dev.asmrmoon.data.repository.Mention
+import dev.asmrmoon.data.repository.Face
+import dev.asmrmoon.data.repository.chatImage
+import dev.asmrmoon.data.repository.faces
+import dev.asmrmoon.data.repository.encodeComment
+import coil.compose.AsyncImage
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.rememberScrollState
@@ -21,6 +38,7 @@ import dev.asmrmoon.model.Comment
 import dev.asmrmoon.ui.components.FullPage
 import dev.asmrmoon.ui.components.RefreshArea
 import dev.asmrmoon.ui.components.RetryHint
+import dev.asmrmoon.ui.components.SegmentedPicker
 import dev.asmrmoon.ui.components.describe
 import kotlinx.coroutines.*
 
@@ -35,63 +53,64 @@ private fun JsonObject.summary(): String {
         .ifBlank { "暂无可显示的资料" }
 }
 
+/** 用原始项目的标识定位操作，不从渲染后的评论内容反推地址。 */
 @Composable
-internal fun Community(chat: CommentRepository, inbox: InboxState, openInbox: () -> Unit, close: () -> Unit) {
-    var feed by remember { mutableStateOf(Feed.MINE) }
-    var rows by remember { mutableStateOf<List<String>>(emptyList()) }
+internal fun Community(chat: CommentRepository, inbox: InboxState, openInbox: () -> Unit,
+    context: (String, Long) -> Unit, close: () -> Unit) {
+    var feed by rememberSaveable { mutableStateOf(Feed.MINE) }
+    var query by rememberSaveable { mutableStateOf("") }
+    var rows by remember { mutableStateOf<List<JsonObject>>(emptyList()) }
     var cursor by remember { mutableStateOf<String?>(null) }
     var more by remember { mutableStateOf<String?>(null) }
     var retry by remember { mutableIntStateOf(0) }
     var busy by remember { mutableStateOf(false) }
+    var writing by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    var pending by remember { mutableStateOf<JsonObject?>(null) }
+    var prefs by remember { mutableStateOf(emptyMap<String, Boolean>()) }
+    var canDelete by remember { mutableStateOf(false) }
     val unread by inbox.count.collectAsState()
     var profile by remember(chat, retry) { mutableStateOf<Result<JsonObject>?>(null) }
     var recentDenied by remember(chat, retry) { mutableStateOf(false) }
     val feeds = remember(profile, recentDenied) { communityFeeds(profile?.getOrNull()?.takeUnless { recentDenied }) }
-    // 1、独立读取社区身份，普通分区不等待资料请求。下拉刷新时重新核验权限。
+    val scope = rememberCoroutineScope()
+    val scroll = rememberLazyListState()
+    // 1、管理员身份与站点开关分别核验，读取失败时仍可浏览普通列表。
     LaunchedEffect(chat, retry) {
-        profile = try {
-            Result.success(chat.feed(Feed.PROFILE, null))
-        } catch (e: Exception) {
-            ensureActive()
-            Result.failure(e)
-        }
+        profile = try { Result.success(chat.feed(Feed.PROFILE, null)) }
+        catch (e: Exception) { ensureActive(); Result.failure(e) }
     }
-    // 2、资料页复用身份请求，最近评论须等待本轮核验成功。
+    LaunchedEffect(chat, retry) {
+        canDelete = try { chat.commentsEnabled() } catch (_: Exception) { ensureActive(); false }
+    }
     val identity = if (feed == Feed.PROFILE || feed == Feed.RECENT) profile else null
-    LaunchedEffect(feed, cursor, retry, identity) {
+    // 2、关键字变化从第一页加载，输入期间合并请求，旧协程不能回填新结果。
+    LaunchedEffect(feed, cursor, retry, identity, query) {
         busy = true
         if (feed == Feed.RECENT && feed !in feeds) {
             rows = emptyList()
             more = null
-            if (identity != null) {
-                cursor = null
-                feed = Feed.MINE
-            }
+            if (identity != null) { cursor = null; feed = Feed.MINE }
             return@LaunchedEffect
         }
         if (feed == Feed.PROFILE && identity == null) return@LaunchedEffect
         if (error != null) chat.clear()
         error = null
-
         try {
-            val result = if (feed == Feed.PROFILE) checkNotNull(identity).getOrThrow() else chat.feed(feed, cursor)
-            val next = when (feed) {
-                Feed.PROFILE -> listOf(result.summary())
-                Feed.EMAIL -> {
-                    val categories = result.get("categories")
-                    if (categories?.isJsonArray == true) categories.asJsonArray.filter { it.isJsonPrimitive }
-                        .map { mapOf("reply" to "回复", "mention" to "提及", "moderation" to "审核", "system" to "系统")[it.asString] ?: it.asString }
-                    else emptyList()
-                }
-                else -> result.rows("items", "blocks", "notifications").map { it.summary() }
-            }
+            if (feed == Feed.MINE && cursor == null && query.isNotEmpty()) delay(320)
+            val result = if (feed == Feed.PROFILE) checkNotNull(identity).getOrThrow() else chat.feed(feed, cursor, query)
+            ensureActive()
+            prefs = when (feed) {
+                Feed.PROFILE -> result.obj("settings")?.obj("notify")
+                Feed.EMAIL -> result.obj("categories")
+                else -> null
+            }?.preferences().orEmpty()
+            val next = if (feed == Feed.PROFILE) listOf(result) else result.rows("items", "blocks", "notifications")
             rows = if (cursor == null) next else rows + next
             more = result.text("next_cursor")?.takeIf { it != cursor }
         } catch (e: Exception) {
             ensureActive()
             val forbidden = (e is retrofit2.HttpException && e.code() == 403) || (e is SiteError && e.status == 403)
-            // 3、服务端已撤销权限时，立即隐藏入口并清除管理员列表。
             if (feed == Feed.RECENT && forbidden) {
                 recentDenied = true
                 rows = emptyList()
@@ -100,31 +119,103 @@ internal fun Community(chat: CommentRepository, inbox: InboxState, openInbox: ()
                 feed = Feed.MINE
                 return@LaunchedEffect
             }
-            error = if (forbidden)
-                "站点暂不允许查看「${feed.title}」（HTTP 403）" else describe(e)
+            error = if (forbidden) "站点暂不允许查看「${feed.title}」（HTTP 403）" else describe(e)
         } finally { busy = false }
     }
-    FullPage(close, "我的社区" + (unread?.let { " · $it 未读" } ?: "")) {
-            Column {
-                feeds.chunked(2).forEach { pair ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        pair.forEach { f -> FilterChip(feed == f, {
-                            if (f == Feed.NOTICES) openInbox()
-                            else if (feed != f) { cursor = null; more = null; rows = emptyList(); feed = f }
-                        }, { Text(f.title) }) }
+
+    var menu by remember { mutableStateOf(false) }
+    fun reset() { cursor = null; more = null; rows = emptyList(); prefs = emptyMap(); scroll.requestScrollToItem(0) }
+    fun select(next: Feed) {
+        menu = false
+        if (!writing && next != feed) { reset(); feed = next }
+    }
+    fun save(action: suspend () -> Unit) {
+        if (writing || busy) return
+        writing = true
+        error = null
+        scope.launch {
+            try { action() }
+            catch (e: Exception) { ensureActive(); error = describe(e) }
+            finally { writing = false }
+        }
+    }
+    // 3、写入只在确认后进行。失败时保留当前列表和开关原值。
+    pending?.let { row ->
+        val remove = feed == Feed.MINE
+        AlertDialog(onDismissRequest = { pending = null }, title = { Text(if (remove) "删除这条评论？" else "解除屏蔽？") },
+            text = { Text(row.summary(), maxLines = 4) }, dismissButton = { TextButton({ pending = null }) { Text("取消") } },
+            confirmButton = { TextButton({
+                pending = null
+                save {
+                    if (remove) {
+                        val id = requireNotNull(row.obj("comment")?.text("id")?.toLongOrNull())
+                        chat.deleteMine(id)
+                        cursor = null
+                        retry++
+                    } else {
+                        chat.unblock(requireNotNull(row.obj("user")?.text("uuid")))
+                        rows = rows.filterNot { it === row }
                     }
                 }
-                RefreshArea(busy && cursor == null, { cursor = null; retry++ }) {
-                key(feed) {
-                    LazyColumn(Modifier.fillMaxSize()) {
-                        items(rows) { Text(it, Modifier.padding(vertical = 12.dp)); HorizontalDivider() }
-                        item {
-                            when {
-                                busy -> LinearProgressIndicator()
-                                error != null -> RetryHint(error.orEmpty())
-                                more != null -> TextButton({ cursor = more }) { Text("加载更多") }
-                                rows.isEmpty() -> Text("暂无记录", Modifier.padding(vertical = 14.dp))
-                            }
+            }) { Text("确认") } })
+    }
+    FullPage(close, "我的社区", actions = {
+        Box {
+            TextButton({ menu = true }, enabled = !writing) { Text("社区设置") }
+            DropdownMenu(menu, { menu = false }) {
+                for (option in listOf(Feed.PROFILE, Feed.BLOCKS, Feed.EMAIL)) {
+                    DropdownMenuItem({ Text(if (option == Feed.PROFILE) "资料与站内通知" else option.title) }, { select(option) })
+                }
+                if (Feed.RECENT in feeds) {
+                    HorizontalDivider()
+                    DropdownMenuItem({ Text("管理 · 最近评论") }, { select(Feed.RECENT) })
+                }
+            }
+        }
+    }) {
+        Column {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(feed == Feed.MINE, { select(Feed.MINE) }, { Text("我的评论") }, enabled = !writing)
+                FilterChip(false, openInbox, { Text(unread?.takeIf { it > 0 }?.let { "消息通知 · $it" } ?: "消息通知") }, enabled = !writing)
+            }
+            if (feed == Feed.MINE) OutlinedTextField(query, { query = it; reset() },
+                Modifier.fillMaxWidth().padding(vertical = 8.dp), singleLine = true, enabled = !writing,
+                placeholder = { Text("搜索我的评论") })
+            else Text(feed.title, Modifier.padding(vertical = 10.dp), style = MaterialTheme.typography.titleMedium)
+            if (writing) LinearProgressIndicator(Modifier.fillMaxWidth())
+            error?.let { RetryHint(it) }
+            RefreshArea(busy && cursor == null, { if (!writing) { cursor = null; retry++ } }) {
+                LazyColumn(Modifier.fillMaxSize(), state = scroll) {
+                    items(rows) { row ->
+                        val user = row.obj("user")
+                        val comment = row.obj("comment")
+                        val page = row.obj("page")?.text("key")?.takeIf { resourceUrl(it) != null }
+                        val id = comment?.text("id")?.toLongOrNull()?.takeIf { it > 0 }
+                        Text(row.summary(), Modifier.padding(vertical = 12.dp))
+                        Row {
+                            if (feed == Feed.BLOCKS && user?.text("kind") == "user" && validUser(user.text("uuid").orEmpty()))
+                                TextButton({ pending = row }, enabled = !writing && !busy) { Text("解除屏蔽") }
+                            if (page != null && id != null) TextButton({ context(page, id) }) { Text("查看原讨论") }
+                            if (feed == Feed.MINE && canDelete && id != null && comment.text("status") != "deleted")
+                                TextButton({ pending = row }, enabled = !writing && !busy) { Text("删除评论") }
+                        }
+                        HorizontalDivider()
+                    }
+                    if (feed == Feed.PROFILE && prefs.isNotEmpty()) item { Text("站内通知", Modifier.padding(top = 16.dp)) }
+                    items(prefs.keys.toList()) { key ->
+                        Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(notificationKinds.getValue(key), Modifier.weight(1f))
+                            Switch(prefs[key] == true, { value ->
+                                save { prefs = prefs + chat.preference(feed == Feed.EMAIL, key, value) }
+                            }, enabled = !writing && !busy)
+                        }
+                    }
+                    item {
+                        when {
+                            busy -> LinearProgressIndicator()
+                            error != null -> Unit
+                            more != null -> TextButton({ cursor = more }, enabled = !writing) { Text("加载更多") }
+                            rows.isEmpty() && prefs.isEmpty() -> Text("暂无记录", Modifier.padding(vertical = 14.dp))
                         }
                     }
                 }
@@ -133,41 +224,60 @@ internal fun Community(chat: CommentRepository, inbox: InboxState, openInbox: ()
     }
 }
 
+/** 每层回复独立保存分页结果、滚动锚点与待加载游标。 */
+private class CommentLevel(val parent: Comment? = null) {
+    var rows by mutableStateOf<List<Comment>>(emptyList())
+    var next by mutableStateOf<String?>(null)
+    var cursor by mutableStateOf<String?>(null)
+    var loaded by mutableStateOf(false)
+    var renewSession = false
+    var failure by mutableStateOf<String?>(null)
+    val scroll = LazyListState()
+}
+
 @Composable
-fun Comments(chat: CommentRepository, path: String, signedIn: Boolean, focusId: Long?, close: () -> Unit) {
+fun Comments(chat: CommentRepository, path: String, signedIn: Boolean, focusId: Long?,
+    prepare: suspend (android.net.Uri) -> ByteArray, close: () -> Unit) {
     var session by remember { mutableStateOf<Discussion?>(null) }
-    var rows by remember { mutableStateOf<List<Comment>>(emptyList()) }
-    var parents by remember { mutableStateOf<List<Comment>>(emptyList()) }
-    val parent = parents.lastOrNull()
-    var cursor by remember { mutableStateOf<String?>(null) }
-    var next by remember { mutableStateOf<String?>(null) }
+    val levels = remember(path) { mutableStateListOf(CommentLevel()) }
+    val level = levels.last()
+    val parent = level.parent
+    val rows = level.rows
+    val next = level.next
+    val cursor = level.cursor
     var hot by remember { mutableStateOf(false) }
-    var loading by remember { mutableStateOf(true) }
-    var error by remember { mutableStateOf<String?>(null) }
+    var loading by remember(level) { mutableStateOf(!level.loaded) }
+    val error = level.failure
     var info by remember { mutableStateOf<String?>(null) }
+    var card by remember { mutableStateOf<String?>(null) }
     var action by remember { mutableStateOf("") }
     var target by remember { mutableStateOf<Comment?>(null) }
     var refresh by remember { mutableIntStateOf(0) }
     val scope = rememberCoroutineScope()
-    fun reload() { cursor = null; refresh++ }
-    var previousThread by remember { mutableStateOf<Pair<Long?, Boolean>?>(null) }
+    fun reload() {
+        level.loaded = false
+        level.renewSession = true
+        level.cursor = null
+        refresh++
+    }
     fun inspect(block: suspend () -> String) {
         scope.launch {
             try { info = block() } catch (e: Exception) { ensureActive(); info = describe(e) }
         }
     }
-    LaunchedEffect(path, parent, cursor, hot, refresh) {
+    LaunchedEffect(level, cursor, hot, refresh) {
+        if (level.loaded) return@LaunchedEffect
         loading = true
-        error = null
-        val thread = parent?.id to hot
-        if (thread != previousThread) { rows = emptyList(); next = null; previousThread = thread }
+        level.failure = null
         try {
-            val discussion = if (cursor != null && session != null) session!! else chat.discussion(path, force = refresh > 0)
+            val discussion = chat.discussion(path, force = level.renewSession)
             session = discussion
+            level.renewSession = false
             val result = discussion.list(parent?.id, cursor, hot)
-            rows = ((if (cursor == null) emptyList() else rows) + result.items.orEmpty()).distinctBy { it.id }
-            next = result.next_cursor?.takeIf { !it.isNullOrBlank() && it != cursor }
-        } catch (e: Exception) { ensureActive(); session = null; chat.clear(); error = describe(e) }
+            level.rows = ((if (cursor == null) emptyList() else level.rows) + result.items.orEmpty()).distinctBy { it.id }
+            level.next = result.next_cursor?.takeIf { !it.isNullOrBlank() && it != cursor }
+            level.loaded = true
+        } catch (e: Exception) { ensureActive(); level.failure = describe(e) }
         finally { loading = false }
     }
     val current = session
@@ -186,14 +296,21 @@ fun Comments(chat: CommentRepository, path: String, signedIn: Boolean, focusId: 
     }
     val writable = signedIn && current != null && current.rights.writable(current.enabled) && error == null && !loading
     if (action.isNotEmpty() && current != null) {
-        Editor(current, action, target, { action = "" }, { action = ""; reload() })
+        Editor(current, action, target, prepare, { action = "" }, { action = ""; levels.forEach { it.loaded = false; it.cursor = null }; reload() })
+    }
+    card?.let { uuid ->
+        if (current != null) UserCard(current, uuid, { card = null }) {
+            card = null
+            levels.forEach { it.loaded = false; it.cursor = null }
+            reload()
+        }
     }
     info?.let { message ->
         AlertDialog(onDismissRequest = { info = null }, text = { LazyColumn { item { Text(message) } } },
             confirmButton = { TextButton({ info = null }) { Text("关闭") } })
     }
     fun back() {
-        if (parent == null) close() else { parents = parents.dropLast(1); reload() }
+        if (parent == null) close() else levels.removeAt(levels.lastIndex)
     }
     androidx.activity.compose.BackHandler(parent != null, ::back)
     FullPage(::back, if (parent != null) "回复" else "评论 · ${current?.rights?.comment_count ?: "…"}",
@@ -209,24 +326,30 @@ fun Comments(chat: CommentRepository, path: String, signedIn: Boolean, focusId: 
                 else -> "当前账号暂无发言权限"
             }, color = MaterialTheme.colorScheme.secondary)
             if (parent == null) Row {
-                TextButton({ hot = !hot; reload() }) { Text(if (hot) "热门 · 切换最新" else "最新 · 切换热门") }
+                SegmentedPicker(listOf("最新", "热门"), if (hot) 1 else 0) { index ->
+                    hot = index == 1
+                    level.rows = emptyList()
+                    level.next = null
+                    scope.launch { level.scroll.scrollToItem(0) }
+                    reload()
+                }
 
             } else Text(plain(parent.html), maxLines = 3)
             RefreshArea(loading && cursor == null, ::reload) {
-            key(parent, hot) {
-                LazyColumn(Modifier.fillMaxSize()) {
+            key(level, hot) {
+                LazyColumn(Modifier.fillMaxSize(), state = level.scroll) {
                     items(rows, key = { it.id }) { item ->
                         var menu by remember { mutableStateOf(false) }
                         val uuid = item.author?.uuid
                         TextButton({
-                            if (!uuid.isNullOrBlank() && current != null) inspect { current.card(uuid).summary() }
+                            if (!uuid.isNullOrBlank() && current != null) card = uuid
                         }, enabled = signedIn && !uuid.isNullOrBlank()) {
                             Text((item.author?.name ?: "匿名") + " · " + item.created_at.orEmpty().take(10))
                         }
-                        Text(plain(item.html).ifBlank { "［图片或表情］" })
+                        CommentBody(item.html)
                         Row(Modifier.horizontalScroll(rememberScrollState())) {
                             if (item.reply_count > 0) TextButton({
-                                parents = parents + item; reload()
+                                levels.add(CommentLevel(item))
                             }) { Text("${item.reply_count} 条回复") }
                             if (writable) TextButton({ target = item; action = "回复" }) { Text("回复") }
                             Box {
@@ -254,7 +377,7 @@ fun Comments(chat: CommentRepository, path: String, signedIn: Boolean, focusId: 
                         when {
                             loading -> LinearProgressIndicator()
                             error != null -> RetryHint(error.orEmpty())
-                            next != null -> TextButton({ cursor = next }) { Text("加载更多") }
+                            next != null -> TextButton({ level.loaded = false; level.cursor = next }) { Text("加载更多") }
                             rows.isEmpty() -> Text("暂无评论")
                         }
                     }
@@ -265,39 +388,171 @@ fun Comments(chat: CommentRepository, path: String, signedIn: Boolean, focusId: 
     }
 }
 
+/** 图片和表情按正文出现顺序渲染，不执行站点 HTML 中的脚本。 */
 @Composable
-private fun Editor(session: Discussion, action: String, target: Comment?, close: () -> Unit, done: () -> Unit) {
-    var text by remember { mutableStateOf("") }
-    var busy by remember { mutableStateOf(false) }
+private fun CommentBody(html: String?) {
+    val source = html.orEmpty().take(32000)
+    val images = remember(source) {
+        Regex("""<img\b[^>]*?\bsrc=["']([^"']+)["'][^>]*>""", RegexOption.IGNORE_CASE)
+            .findAll(source).take(16).toList()
+    }
+    var cursor = 0
+    for (match in images) {
+        val preceding = plain(source.substring(cursor, match.range.first))
+        if (preceding.isNotEmpty()) Text(preceding)
+        val face = match.value.contains("atk-emoticon")
+        val url = chatImage(match.groupValues[1])
+        if (url == null) Text("［图片］") else AsyncImage(url, if (face) "图片表情" else "评论图片",
+            if (face) Modifier.size(48.dp) else Modifier.fillMaxWidth().heightIn(max = 256.dp))
+        cursor = match.range.last + 1
+    }
+    val tail = plain(source.substring(cursor))
+    if (tail.isNotEmpty()) Text(tail)
+}
+
+/** 仅对有效普通用户开放屏蔽，先确认再提交。 */
+@Composable
+private fun UserCard(session: Discussion, uuid: String, close: () -> Unit, changed: () -> Unit) {
+    var data by remember(uuid) { mutableStateOf<JsonObject?>(null) }
+    var confirm by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
-    var emoji by remember { mutableStateOf<List<String>>(emptyList()) }
-    val input = action in listOf("发表", "回复", "举报")
+    var saving by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    val undo = action == "赞" && target?.my_vote == 1 || action == "踩" && target?.my_vote == -1
-    AlertDialog(onDismissRequest = { if (!busy) close() }, title = { Text(if (undo) "取消$action" else action) },
+    LaunchedEffect(uuid) {
+        try { data = session.card(uuid) }
+        catch (e: Exception) { ensureActive(); error = describe(e) }
+    }
+    val user = data?.obj("user")
+    val blocked = data?.text("blocked") == "true"
+    val label = if (blocked) "解除屏蔽" else "屏蔽用户"
+    AlertDialog(onDismissRequest = { if (!saving) close() }, title = { Text(user?.text("name") ?: "用户资料") },
         text = {
-            Column {
-                target?.let { Text(plain(it.html), maxLines = 3) }
-                if (input) OutlinedTextField(text, { text = it }, enabled = !busy,
-                    label = { Text(if (action == "举报") "举报原因" else "评论内容") }, maxLines = 5)
-                if (input && action != "举报") {
-                    TextButton({ scope.launch {
-                        try {
-                            emoji = session.emoji().rows("groups").filter { it.text("type") == "text" }
-                                .flatMap { it.rows("items") }.mapNotNull { it.text("value") }
-                        } catch (e: Exception) { ensureActive(); error = describe(e) }
-                    } }) { Text("文字表情") }
-                    LazyRow { items(emoji) { face -> TextButton({ text += face }) { Text(face) } } }
-                }
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (data == null && error == null) LinearProgressIndicator()
+                chatImage(user?.text("pic"))?.let { AsyncImage(it, "用户头像", Modifier.size(64.dp)) }
+                user?.text("tier")?.let { Text("Lv.$it") }
+                if (user == null) data?.let { Text(it.summary()) }
+                if (confirm) Text(if (blocked) "恢复显示这位用户的评论？" else "屏蔽后将隐藏这位用户的评论。")
                 error?.let { Text(it) }
             }
-        }, confirmButton = {
-            Button(enabled = !busy && (!input || text.isNotBlank()), onClick = {
-                busy = true
-                scope.launch {
-                    try { session.change(action, target, text); done() }
-                    catch (e: Exception) { ensureActive(); error = describe(e); busy = false }
+        }, dismissButton = { TextButton(close, enabled = !saving) { Text("关闭") } },
+        confirmButton = {
+            if (user?.text("kind") == "user" && user.text("uuid") == uuid && data?.text("is_self", "self") != "true")
+                TextButton({
+                    if (!confirm) confirm = true else {
+                        saving = true
+                        scope.launch {
+                            try { session.setBlocked(uuid, !blocked); changed() }
+                            catch (e: Exception) { ensureActive(); error = describe(e); saving = false }
+                        }
+                    }
+                }, enabled = !saving) { Text(if (confirm) "确认" else label) }
+        })
+}
+
+/** 编辑器只保存当前会话草稿，附件在确认发送时上传。重试复用已成功上传的图片。 */
+@Composable
+private fun Editor(session: Discussion, action: String, target: Comment?, prepare: suspend (android.net.Uri) -> ByteArray,
+    close: () -> Unit, done: () -> Unit) {
+    var field by remember { mutableStateOf(TextFieldValue()) }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var faces by remember { mutableStateOf<List<Face>>(emptyList()) }
+    var showFaces by remember { mutableStateOf(false) }
+    var image by remember { mutableStateOf<ByteArray?>(null) }
+    var uploaded by remember { mutableStateOf<String?>(null) }
+    var choices by remember { mutableStateOf<List<Mention>>(emptyList()) }
+    val selected = remember { mutableStateListOf<Mention>() }
+    val input = action in listOf("发表", "回复", "举报")
+    val compose = input && action != "举报"
+    val scope = rememberCoroutineScope()
+    val undo = action == "赞" && target?.my_vote == 1 || action == "踩" && target?.my_vote == -1
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) {
+            busy = true
+            scope.launch {
+                try { image = prepare(uri); uploaded = null; error = null }
+                catch (e: Exception) { ensureActive(); error = "无法读取图片" }
+                finally { busy = false }
+            }
+        }
+    }
+    fun insert(value: String, start: Int = field.selection.min) {
+        val text = field.text.replaceRange(start, field.selection.max, value)
+        field = TextFieldValue(text, TextRange(start + value.length))
+    }
+    // 1、只搜索当前光标前最后一个 @ 词，输入法组词时不发请求。
+    val mention = if (compose && field.composition == null && field.selection.collapsed)
+        Regex("""@[^@\s]{0,32}$""").find(field.text.take(field.selection.start)) else null
+    LaunchedEffect(mention?.value) {
+        choices = emptyList()
+        if (mention != null) {
+            delay(300)
+            try { choices = session.mentions(mention.value.drop(1)) }
+            catch (e: Exception) { ensureActive(); error = describe(e) }
+        }
+    }
+    val length = field.text.codePointCount(0, field.text.length)
+    AlertDialog(onDismissRequest = { if (!busy) close() }, title = { Text(if (undo) "取消$action" else action) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                target?.let { Text(plain(it.html), maxLines = 3) }
+                if (input) OutlinedTextField(field, { field = it; error = null }, enabled = !busy,
+                    label = { Text(if (action == "举报") "举报原因" else "评论内容") }, maxLines = 5)
+                if (compose) {
+                    if (mention != null) LazyRow {
+                        items(choices) { person -> TextButton({
+                            selected.removeAll { it.name == person.name }
+                            selected.add(person)
+                            insert("@${person.name} ", mention.range.first)
+                        }, enabled = !busy) { Text("@${person.name}") } }
+                    }
+                    Row(Modifier.horizontalScroll(rememberScrollState())) {
+                        TextButton({ insert("@") }, enabled = !busy) { Text("@ 提及") }
+                        TextButton({
+                            showFaces = !showFaces
+                            if (showFaces && faces.isEmpty()) scope.launch {
+                                try { faces = session.emoji().faces() }
+                                catch (e: Exception) { ensureActive(); error = describe(e) }
+                            }
+                        }, enabled = !busy) { Text("表情") }
+                        if (session.allowImages) TextButton({ picker.launch("image/*") }, enabled = !busy) { Text("图片") }
+                    }
+                    if (showFaces) LazyRow {
+                        items(faces) { face ->
+                            TextButton({ insert(face.value) }, enabled = !busy) {
+                                if (face.image == null) Text(face.value) else AsyncImage(face.image, face.label, Modifier.size(36.dp))
+                            }
+                        }
+                    }
+                    image?.let {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            AsyncImage(it, "待发送图片", Modifier.size(76.dp))
+                            TextButton({ image = null; uploaded = null }, enabled = !busy) { Text("移除图片") }
+                        }
+                    }
+                    Text("$length / ${session.maxLength}", style = MaterialTheme.typography.labelSmall)
                 }
-            }) { Text(if (busy) "提交中" else "确认") }
+                error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            }
+        }, confirmButton = {
+            Button(enabled = !busy && (!input || field.text.isNotBlank() || image != null) && (!compose || length <= session.maxLength),
+                onClick = {
+                    busy = true
+                    scope.launch {
+                        // 2、站点将用户标记、图片表情与附件一并保存在 content 中。
+                        try {
+                            var content = if (compose) encodeComment(field.text, selected, faces) else field.text
+                            image?.let {
+                                val url = uploaded ?: session.upload(it).also { result -> uploaded = result }
+                                content += "\n![]($url)"
+                            }
+                            if (compose && content.codePointCount(0, content.length) > session.maxLength) {
+                                error = "加上图片或提及后内容过长，请缩短评论"
+                                busy = false
+                            } else { session.change(action, target, content); done() }
+                        } catch (e: Exception) { ensureActive(); error = describe(e); busy = false }
+                    }
+                }) { Text(if (busy) "提交中" else "确认") }
         }, dismissButton = { TextButton(close, enabled = !busy) { Text("取消") } })
 }
