@@ -5,6 +5,12 @@ import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.ui.composed
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
@@ -33,10 +39,23 @@ internal fun LayerBackHandler(enabled: Boolean, progress: Animatable<Float, Anim
             events.collect { progress.snapTo(it.progress) }
             close()
         } catch (cancelled: CancellationException) {
-            progress.animateTo(0f, tween(160))
+            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { progress.snapTo(0f) }
             throw cancelled
         }
     }
+}
+
+/** 详情正文右滑只关闭当前详情。竖直滚动由正文处理，未越过阈值则回弹。 */
+internal fun Modifier.detailSwipe(enabled: Boolean, drag: MutableFloatState, close: () -> Unit): Modifier = composed {
+    val density = LocalDensity.current.density
+    var width by remember { mutableIntStateOf(1) }
+    this.onSizeChanged { width = it.width.coerceAtLeast(1) }
+        .draggable(rememberDraggableState { delta ->
+            drag.floatValue = (drag.floatValue + delta / width).coerceIn(0f, 1f)
+        }, orientation = Orientation.Horizontal, enabled = enabled, onDragStopped = { speed ->
+            val distance = drag.floatValue * width / density
+            if (distance >= 64 || (distance >= 18 && speed > 600 * density)) close() else drag.floatValue = 0f
+        })
 }
 
 /** 仅对下层内容施加景深。进度在绘制阶段读取，不逐帧重排列表。 */
@@ -56,20 +75,22 @@ internal fun Modifier.pageDepth(hideWhenCovered: Boolean = false, progress: () -
     if (depth > 0f) drawRect(Color.Black.copy(alpha = depth * if (Build.VERSION.SDK_INT >= 31) .14f else .21f))
 }
 
-/** 前景始终为实色。边界在离开静止位置后快速显现，归位时完全消失。 */
+/** 前景始终为实色。播放详情静止时也保留圆角、细描边和柔和投影。 */
 @Composable
-internal fun Modifier.pageSurface(distance: () -> Float): Modifier {
+internal fun Modifier.pageSurface(player: Boolean = false, distance: () -> Float): Modifier {
     val line = colors.onBackground.copy(alpha = .28f)
     return graphicsLayer {
         val edge = (distance() * 6f).coerceIn(0f, 1f)
-        shape = if (edge > 0f) RoundedCornerShape(24.dp * edge) else RectangleShape
-        clip = edge > 0f
-        shadowElevation = 16.dp.toPx() * edge
+        val radius = if (player) 18.dp + 6.dp * edge else 24.dp * edge
+        shape = if (radius > 0.dp) RoundedCornerShape(radius) else RectangleShape
+        clip = radius > 0.dp
+        shadowElevation = if (player) (7.dp + 9.dp * edge).toPx() else 16.dp.toPx() * edge
     }.background(colors.background).drawWithContent {
         drawContent()
         val edge = (distance() * 6f).coerceIn(0f, 1f)
-        if (edge > 0f) drawRoundRect(line, cornerRadius = CornerRadius(24.dp.toPx() * edge),
-            alpha = edge, style = Stroke(2.dp.toPx()))
+        val radius = if (player) 18.dp + 6.dp * edge else 24.dp * edge
+        if (player || edge > 0f) drawRoundRect(line, cornerRadius = CornerRadius(radius.toPx()),
+            alpha = if (player) .42f + .58f * edge else edge, style = Stroke((if (player) 1.dp else 2.dp).toPx()))
     }
 }
 

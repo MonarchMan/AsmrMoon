@@ -17,15 +17,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.asmrmoon.domain.authorOf
-import dev.asmrmoon.model.Appearance
-import dev.asmrmoon.model.MediaEntry
 import dev.asmrmoon.model.Mode
 import dev.asmrmoon.model.title
 import dev.asmrmoon.playback.SleepTimer
 import dev.asmrmoon.playback.queueItem
 import dev.asmrmoon.ui.components.Glyph
 import dev.asmrmoon.ui.components.Label
-import dev.asmrmoon.ui.components.MenuRow
 import dev.asmrmoon.ui.components.MoonArt
 import dev.asmrmoon.ui.components.NameText
 import dev.asmrmoon.ui.navigation.Panel
@@ -49,13 +46,11 @@ private fun Choice(title: String, selected: Boolean, icon: ImageVector? = null, 
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun PlayerSheet(shell: Shell, panel: Panel, item: MediaEntry?) {
+internal fun PlayerSheet(shell: Shell, panel: Panel) {
     val vm = shell.vm
     val state = shell.playback
     val options by vm.player.options.collectAsStateWithLifecycle()
-    val appearance by vm.settings.appearance.collectAsStateWithLifecycle()
     val timer by vm.player.timer.collectAsStateWithLifecycle()
-    val user by vm.account.username.collectAsStateWithLifecycle()
     fun close() { shell.ui.panel = null }
     fun setTimer(value: SleepTimer, label: String) {
         vm.player.setTimer(value)
@@ -75,9 +70,6 @@ internal fun PlayerSheet(shell: Shell, panel: Panel, item: MediaEntry?) {
             if (panel == Panel.Queue) QueueContent(shell, ::close)
             else Column(Modifier.verticalScroll(rememberScrollState())) {
                 when (panel) {
-                    Panel.Theme -> Appearance.entries.forEach { value ->
-                        Choice(value.title, appearance == value) { vm.settings.changeAppearance(value); close() }
-                    }
                     Panel.ModePicker -> Mode.entries.forEach { value ->
                         Choice(value.title, options.mode == value, value.icon) { vm.player.configure(options.copy(mode = value)); close() }
                     }
@@ -96,17 +88,6 @@ internal fun PlayerSheet(shell: Shell, panel: Panel, item: MediaEntry?) {
                         }
                         Choice("本首结束", timer == SleepTimer.EndOfTrack) { setTimer(SleepTimer.EndOfTrack, "播完当前作品后暂停") }
                         if (timer != SleepTimer.Off) Choice("关闭定时", false) { setTimer(SleepTimer.Off, "已关闭定时") }
-                    }
-                    Panel.More -> if (item != null) {
-                        MenuRow(Icons.Rounded.Info, "作品详情") { close(); shell.details(item, state.queue.mapNotNull(::media)) }
-                        authorOf(item)?.let { author ->
-                            MenuRow(Icons.Rounded.Person, "作者主页", author.name) { close(); shell.folder(author) }
-                        }
-                        MenuRow(Icons.Rounded.BookmarkBorder, "管理站点收藏") {
-                            close()
-                            if (user == null) shell.account() else vm.library.site.inspect(item, false)
-                        }
-                        MenuRow(Icons.Rounded.Forum, "评论区") { close(); shell.ui.discussion = item.path }
                     }
                     Panel.Cache -> CachePanel(vm)
                     Panel.Help -> Text("若浏览器可访问而应用超时，请检查系统网络、DNS 和分应用代理是否允许 AsmrMoon 联网，然后返回世界刷新。")
@@ -143,7 +124,7 @@ private fun QueueContent(shell: Shell, close: () -> Unit) {
         itemsIndexed(state.queue, key = { _, path -> path }) { index, path ->
             val entry = media(path) ?: return@itemsIndexed
             val current = index == state.index
-            Row(Modifier.fillMaxWidth().clickable { shell.vm.player.jump(index); close() }.heightIn(min = 64.dp),
+            Row(Modifier.animateItem().fillMaxWidth().clickable { shell.vm.player.jump(index); close() }.heightIn(min = 64.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 MoonArt(entry, Modifier.size(44.dp))
                 Column(Modifier.weight(1f)) {

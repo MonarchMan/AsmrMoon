@@ -34,6 +34,35 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    val smallWindow = mutableStateOf(false)
+    private var autoPip = false
+    val supportsPip get() = packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE)
+
+    /** 仅当播放详情中确实显示正在播放的视频时，允许 Home 手势自动进入小窗。 */
+    fun configurePip(playingVideo: Boolean, ratio: Float, source: android.graphics.Rect? = null) {
+        autoPip = playingVideo
+        if (!supportsPip) return
+        val aspect = ratio.takeIf { it.isFinite() && it > 0 }?.coerceIn(.42f, 2.38f) ?: (16f / 9)
+        val params = android.app.PictureInPictureParams.Builder()
+            .setAspectRatio(android.util.Rational((aspect * 1000).toInt(), 1000))
+            .setSourceRectHint(source)
+        if (android.os.Build.VERSION.SDK_INT >= 31) params.setAutoEnterEnabled(playingVideo)
+        setPictureInPictureParams(params.build())
+    }
+
+    fun enterVideoWindow(): Boolean = supportsPip && !isFinishing &&
+        runCatching { enterPictureInPictureMode(android.app.PictureInPictureParams.Builder().build()) }.getOrDefault(false)
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (android.os.Build.VERSION.SDK_INT < 31 && autoPip) enterVideoWindow()
+    }
+
+    override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: android.content.res.Configuration) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        smallWindow.value = isInPictureInPictureMode
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         route(intent)

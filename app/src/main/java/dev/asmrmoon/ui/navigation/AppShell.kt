@@ -2,6 +2,10 @@ package dev.asmrmoon.ui.navigation
 
 import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.pager.PagerState
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
+import androidx.navigationevent.compose.rememberNavigationEventDispatcherOwner
 import androidx.compose.animation.*
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloat
@@ -56,8 +60,8 @@ import dev.asmrmoon.util.media
 import kotlinx.coroutines.launch
 
 internal enum class Panel(val title: String) {
-    Queue("播放队列"), ModePicker("播放模式"), Speed("播放倍速"), Timer("睡眠定时"), Theme("外观"),
-    More("更多操作"), Cache("缓存管理"), Help("网络帮助"), About("关于")
+    Queue("播放队列"), ModePicker("播放模式"), Speed("播放倍速"), Timer("睡眠定时"),
+    Cache("缓存管理"), Help("网络帮助"), About("关于")
 }
 
 internal data class DetailSource(val entry: MediaEntry, val rows: List<MediaEntry>, val cloud: Boolean)
@@ -114,8 +118,11 @@ internal class Shell(val vm: MoonViewModel, val nav: NavHostController, val play
     }
 }
 
-internal class ShellState(val message: (String) -> Unit) {
+internal class ShellState(val playerTabs: PagerState, val selectPlayerTab: (Int) -> Unit, val message: (String) -> Unit) {
     var accessRequest by mutableStateOf<AccessRequest?>(null)
+    var actions by mutableStateOf<Any?>(null)
+    var wideVideo by mutableStateOf(false)
+    var videoBounds by mutableStateOf<android.graphics.Rect?>(null)
     var expanded by mutableStateOf(false)
     var thumbnail by mutableStateOf<MediaEntry?>(null)
     var panel by mutableStateOf<Panel?>(null)
@@ -144,7 +151,13 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, inboxRequest: B
     }
     val notices = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
-    val ui = remember { ShellState { scope.launch { notices.currentSnackbarData?.dismiss(); notices.showSnackbar(it) } } }
+    val playerTabs = rememberPagerState(initialPage = 1) { 2 }
+    val ui = remember { ShellState(playerTabs, { page -> scope.launch { playerTabs.animateScrollToPage(page) } }) { scope.launch {
+        if (notices.currentSnackbarData?.visuals?.message != it) {
+            notices.currentSnackbarData?.dismiss()
+            notices.showSnackbar(it)
+        }
+    } } }
     var restoreFull by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(playback.controller, expandRequest) {
         if (playback.controller != null) {
@@ -237,12 +250,13 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, inboxRequest: B
             ui.inbox = false
             ui.commentId = null
             ui.discussion = null
-            if (ui.detail?.cloud == true) ui.detail = null
+            if (signedIn || ui.detail?.cloud == true) ui.detail = null
         }
         signedIn = username != null
     }
     val current = playback.path?.let { path -> ui.thumbnail?.takeIf { it.path == path } ?: media(path) }
     val full = ui.expanded && current != null
+    LaunchedEffect(full) { if (!full) playerTabs.scrollToPage(1) }
     val playerMotion = updateTransition(full, label = "播放层")
     val playerOpen = playerMotion.animateFloat({
         if (targetState) tween(320, easing = LinearOutSlowInEasing) else tween(260, easing = FastOutLinearInEasing)
@@ -252,53 +266,81 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, inboxRequest: B
         ?: ui.libraryPanel?.let(Overlay::Library)
         ?: Overlay.Inbox.takeIf { ui.inbox && username != null }
         ?: Overlay.Community.takeIf { ui.community && username != null }
+    val activity = androidx.activity.compose.LocalActivity.current as dev.asmrmoon.MainActivity
+    val pip by activity.smallWindow
+    val path = current?.path
+    var preferAudio by remember(path) { mutableStateOf(path?.let(vm.player::audioOnly) ?: false) }
+    // 已换成无声视频的同路径文件仍展示画面，避免旧偏好遮住唯一可用轨道。
+    val audioOnly = preferAudio && (!playback.videoReady || playback.audioAvailable)
+    val visibleVideo = full && playerTabs.currentPage == 1 && ui.actions == null && overlay == null && ui.panel == null && playback.videoReady && !audioOnly
+    val videoItem = current?.kind == MediaType.VIDEO || current?.kind == MediaType.HLS
+    val theatre = full && videoItem && !audioOnly && overlay == null && ui.wideVideo
+    LaunchedEffect(full, videoItem, audioOnly) { if (!full || !videoItem || audioOnly) ui.wideVideo = false }
+    DisposableEffect(activity, visibleVideo, playback.playing, playback.aspect, ui.videoBounds, pip) {
+        if (!pip) activity.configurePip(visibleVideo && playback.playing, playback.aspect, ui.videoBounds)
+        onDispose { }
+    }
     val pages = updateTransition(overlay, label = "全屏页面")
     val depth by pages.animateFloat({ tween(PageMillis, easing = LinearOutSlowInEasing) },
         label = "全屏景深") { if (it == null) 0f else 1f }
-    BackHandler(tab != 0 && root) { switch(0) }
+    // NavHost 使用独立的返回分发器。详情可见或正在退场时，禁止下层目录消费同一次手势。
+    val browsing = !full && !playerMotion.currentState && overlay == null && pages.currentState == null &&
+        ui.actions == null && ui.panel == null
+    val browseBack = rememberNavigationEventDispatcherOwner(enabled = browsing)
+    BackHandler(browsing && tab != 0 && root) { switch(0) }
+    BackHandler((!full && playerMotion.currentState || overlay == null && pages.currentState != null) && ui.panel == null) { }
     val playerBack = remember { mutableFloatStateOf(0f) }
     val overlayBack = remember { Animatable(0f) }
+    val detailDrag = remember { mutableFloatStateOf(0f) }
+    val manualBack = androidx.compose.animation.core.animateFloatAsState(detailDrag.floatValue,
+        if (detailDrag.floatValue == 0f) tween(150) else androidx.compose.animation.core.snap(), label = "详情返回")
+    LaunchedEffect(pages.currentState, overlay) {
+        if (pages.currentState == null && overlay == null) detailDrag.floatValue = 0f
+    }
     val playerGesture = remember { Animatable(0f) }
     val openness = remember(playerOpen) { derivedStateOf { playerOpen.value * (1f - playerGesture.value) } }
-    Box(Modifier.fillMaxSize().background(colors.background).safeDrawingPadding().clipToBounds()) {
+    Box(Modifier.fillMaxSize().background(colors.background)
+        .then(if (theatre || pip) Modifier else Modifier.safeDrawingPadding()).clipToBounds()) {
         CompositionLocalProvider(LocalContentColor provides colors.onBackground) {
-            Box(Modifier.fillMaxSize().pageDepth(hideWhenCovered = true) { depth * (1f - overlayBack.value) }
+            Box(Modifier.fillMaxSize().pageDepth(hideWhenCovered = true) { depth * (1f - maxOf(overlayBack.value, manualBack.value)) }
                 .then(if (overlay != null) Modifier.clearAndSetSemantics { } else Modifier)) {
                 Column(Modifier.fillMaxSize().pageDepth(hideWhenCovered = true) { openness.value * (1f - playerBack.floatValue) }
                     .imePadding().then(if (full) Modifier.clearAndSetSemantics { } else Modifier)) {
                     Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
-                        holder.SaveableStateProvider(tab) {
-                            NavHost(nav, "root", Modifier.widthIn(max = 760.dp).fillMaxSize().clipToBounds()
-                                .graphicsLayer { alpha = pageAlpha.value },
-                                enterTransition = { slideInHorizontally(tween(PageMillis, easing = LinearOutSlowInEasing)) { it } },
-                                exitTransition = { ExitTransition.None },
-                                popEnterTransition = { EnterTransition.None },
-                                popExitTransition = { slideOutHorizontally(tween(PageMillis, easing = LinearOutSlowInEasing)) { it } },
-                                predictivePopEnterTransition = { EnterTransition.None },
-                                predictivePopExitTransition = { slideOutHorizontally(tween(PageMillis, easing = LinearEasing)) { it } }
-                            ) {
-                                moonPage(nav, "root") {
-                                    when (tab) {
-                                        0 -> ListenScreen(latest, latestFavorites) { switch(1) }
-                                        1 -> BrowseScreen(latest, Location())
-                                        else -> MineScreen(latest)
+                        CompositionLocalProvider(LocalNavigationEventDispatcherOwner provides browseBack) {
+                            holder.SaveableStateProvider(tab) {
+                                NavHost(nav, "root", Modifier.widthIn(max = 760.dp).fillMaxSize().clipToBounds()
+                                    .graphicsLayer { alpha = pageAlpha.value },
+                                    enterTransition = { slideInHorizontally(tween(PageMillis, easing = LinearOutSlowInEasing)) { it } },
+                                    exitTransition = { ExitTransition.None },
+                                    popEnterTransition = { EnterTransition.None },
+                                    popExitTransition = { slideOutHorizontally(tween(PageMillis, easing = LinearOutSlowInEasing)) { it } },
+                                    predictivePopEnterTransition = { EnterTransition.None },
+                                    predictivePopExitTransition = { slideOutHorizontally(tween(PageMillis, easing = LinearEasing)) { it } }
+                                ) {
+                                    moonPage(nav, "root") {
+                                        when (tab) {
+                                            0 -> ListenScreen(latest, latestFavorites) { switch(1) }
+                                            1 -> BrowseScreen(latest, Location())
+                                            else -> MineScreen(latest)
+                                        }
                                     }
-                                }
-                                moonPage(nav, "folder/{path}") { e ->
-                                    BrowseScreen(latest, Location(e.arguments?.getString("path") ?: "/"))
-                                }
-                                moonPage(nav, "search") { BrowseScreen(latest, Location(), search = true) }
-                                moonPage(nav, "settings") { SettingsScreen(latest) }
-                                moonPage(nav, "profile") { ProfileScreen(latest) }
-                                moonPage(nav, "security") { dev.asmrmoon.ui.account.SecurityScreen(latest) }
-                                moonPage(nav, "register") { dev.asmrmoon.ui.account.EmailScreen(latest, false) }
-                                moonPage(nav, "recover") { dev.asmrmoon.ui.account.EmailScreen(latest, true) }
-                                moonPage(nav, "devices") { dev.asmrmoon.ui.account.DeviceScreen(latest) }
-                                moonPage(nav, "login/{target}") { e ->
-                                    LoginScreen(latest, e.arguments?.getString("target") == "site")
-                                }
-                                moonPage(nav, "library/{type}") { e ->
-                                    LibraryScreen(latest, e.arguments?.getString("type").orEmpty(), latestFavorites)
+                                    moonPage(nav, "folder/{path}") { e ->
+                                        BrowseScreen(latest, Location(e.arguments?.getString("path") ?: "/"))
+                                    }
+                                    moonPage(nav, "search") { BrowseScreen(latest, Location(), search = true) }
+                                    moonPage(nav, "settings") { SettingsScreen(latest) }
+                                    moonPage(nav, "profile") { ProfileScreen(latest) }
+                                    moonPage(nav, "security") { dev.asmrmoon.ui.account.SecurityScreen(latest) }
+                                    moonPage(nav, "register") { dev.asmrmoon.ui.account.EmailScreen(latest, false) }
+                                    moonPage(nav, "recover") { dev.asmrmoon.ui.account.EmailScreen(latest, true) }
+                                    moonPage(nav, "devices") { dev.asmrmoon.ui.account.DeviceScreen(latest) }
+                                    moonPage(nav, "login/{target}") { e ->
+                                        LoginScreen(latest, e.arguments?.getString("target") == "site")
+                                    }
+                                    moonPage(nav, "library/{type}") { e ->
+                                        LibraryScreen(latest, e.arguments?.getString("type").orEmpty(), latestFavorites)
+                                    }
                                 }
                             }
                         }
@@ -307,13 +349,16 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, inboxRequest: B
                     if (!WindowInsets.isImeVisible) MoonNavigation(tab, ::switch)
                 }
                 playerMotion.AnimatedVisibility(visible = { it }, enter = EnterTransition.None, exit = ExitTransition.None) {
-                    if (current != null) FullPlayer(shell, current, openness, playerBack)
+                    if (current != null) FullPlayer(shell, current, openness, playerBack, audioOnly, theatre || pip) { enabled ->
+                        vm.player.setAudioOnly(current.path, enabled)
+                        preferAudio = enabled
+                    }
                 }
-                LayerBackHandler(full, playerGesture) { ui.expanded = false }
-                SnackbarHost(notices, Modifier.align(Alignment.BottomCenter).padding(bottom = if (full) 12.dp else 68.dp))
-                ui.panel?.let { PlayerSheet(shell, it, current) }
+                LayerBackHandler(full && overlay == null && !theatre && !pip && ui.panel == null && ui.actions == null, playerGesture) { ui.expanded = false }
+
+                ui.panel?.let { PlayerSheet(shell, it) }
             }
-            LayerBackHandler(overlay != null, overlayBack) {
+            LayerBackHandler(overlay != null && ui.actions == null, overlayBack) {
                 when (overlay) {
                     Overlay.Community -> ui.community = false
                     Overlay.Inbox -> ui.inbox = false
@@ -332,15 +377,23 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, inboxRequest: B
                     val distance by transition.animateFloat({ tween(PageMillis, easing = LinearOutSlowInEasing) },
                         label = "全屏边界") { if (it == EnterExitState.Visible) 0f else 1f }
                     val exiting = transition.targetState == EnterExitState.PostExit
-                    Box(Modifier.fillMaxSize().graphicsLayer {
-                        val back = overlayBack.value
+                    Box(Modifier.fillMaxSize().detailSwipe(page is Overlay.Detail && page == overlay, detailDrag) { ui.detail = null }
+                        .graphicsLayer {
+                        val back = maxOf(overlayBack.value, manualBack.value)
                         translationX = size.width * (back + (1f - back) * if (exiting) distance else 0f)
-                    }.pageSurface { maxOf(distance, overlayBack.value) }.imePadding()
+                    }.pageSurface { maxOf(distance, overlayBack.value, manualBack.value) }.imePadding()
                         .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } }) {
                         OverlayContent(page, shell, username)
                     }
                 }
             }
+            val videoPlayer = playback.controller
+            if ((theatre || pip) && videoPlayer != null) {
+                if (pip && (!videoItem || audioOnly) && current != null) {
+                    dev.asmrmoon.ui.player.AudioWindow(current)
+                } else dev.asmrmoon.ui.player.VideoTheatre(activity, shell, pip)
+            }
+            if (!pip) TopNotice(notices, Modifier.align(Alignment.TopCenter))
             val action by vm.library.site.action.collectAsStateWithLifecycle()
             action?.let { SiteConfirmation(it, vm.library.site, username) }
             ui.accessRequest?.let { key(it) { AccessDialog(shell, it) } }
