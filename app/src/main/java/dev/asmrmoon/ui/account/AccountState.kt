@@ -7,6 +7,9 @@ import dev.asmrmoon.data.cache.Timed
 import dev.asmrmoon.data.remote.SiteError
 import dev.asmrmoon.data.remote.dto.Listening
 import dev.asmrmoon.model.Account
+import dev.asmrmoon.data.local.selectedImage
+import dev.asmrmoon.data.repository.Device
+import dev.asmrmoon.data.remote.dto.OtpSetup
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 import retrofit2.HttpException
@@ -38,6 +41,37 @@ internal class AccountState(private val app: MoonApp, private val scope: Corouti
     val username = app.account.username
     val authBusy = MutableStateFlow(true)
     val authNotice = MutableStateFlow<AuthNotice?>(null)
+    val profileChanged = MutableStateFlow(0)
+    val accountMessage = MutableSharedFlow<String>(extraBufferCapacity = 1)
+
+    suspend fun sendCode(email: String, reset: Boolean) = app.account.sendCode(email, reset)
+    suspend fun submitEmail(email: String, code: String, password: String, name: String?) =
+        app.account.submitEmail(email, code, password, name)
+
+    suspend fun google(link: Boolean) = app.account.beginGoogle(link)
+    suspend fun unlink() {
+        app.account.changeBinding("", username.value ?: throw SiteError(401))
+        accounts.clear()
+        profileChanged.value++
+    }
+
+    /** 只消费已验证的授权回调，网页拒绝或过期时保持原账号。 */
+    fun completeGoogle(url: String) {
+        if (authBusy.value) return
+        val linking = username.value != null
+        authBusy.value = true
+        scope.launch {
+            try {
+                app.account.finishGoogle(url)
+                accounts.clear()
+                profileChanged.value++
+                accountMessage.emit(if (linking) "已绑定 Google" else "Google 登录成功")
+            } catch (e: Exception) {
+                ensureActive()
+                accountMessage.emit("Google 授权未完成，请重新发起")
+            } finally { authBusy.value = false }
+        }
+    }
 
     private val accounts = MemoryCache<String, Account>(1)
     private val stats = MemoryCache<String, Listening>(1)
@@ -58,6 +92,25 @@ internal class AccountState(private val app: MoonApp, private val scope: Corouti
     fun clearProfile() {
         accounts.clear()
         stats.clear()
+    }
+
+    /** 资料更新完成才刷新缓存，失败时保留原有资料。 */
+    suspend fun prepareAvatar(uri: android.net.Uri) = app.selectedImage(uri, avatar = true)
+    suspend fun changeAvatar(bytes: ByteArray?) {
+        app.account.avatar(bytes)
+        accounts.clear()
+    }
+    suspend fun devices() = app.account.devices()
+    suspend fun evict(device: Device) = app.account.evict(device)
+    suspend fun generateOtp() = app.account.otp()
+    suspend fun enableOtp(setup: OtpSetup, code: String) {
+        app.account.enableOtp(setup, code)
+        accounts.clear()
+    }
+    suspend fun update(name: String, password: String) {
+        app.account.update(name, password)
+        onLogout()
+        authNotice.value = AuthNotice("账号资料已更新，请重新登录")
     }
 
     fun restore() {

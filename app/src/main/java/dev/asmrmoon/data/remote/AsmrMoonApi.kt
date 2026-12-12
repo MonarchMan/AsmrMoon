@@ -10,8 +10,20 @@ import dev.asmrmoon.data.remote.dto.FileRequest
 import dev.asmrmoon.data.remote.dto.LabelPage
 import dev.asmrmoon.data.remote.dto.ListRequest
 import dev.asmrmoon.data.remote.dto.Listening
+import dev.asmrmoon.data.remote.dto.ListeningTier
 import dev.asmrmoon.data.remote.dto.LoginRequest
 import dev.asmrmoon.data.remote.dto.LoginResult
+import dev.asmrmoon.data.remote.dto.ProfileUpdate
+import dev.asmrmoon.data.remote.dto.SendCode
+import dev.asmrmoon.data.remote.dto.EmailAction
+import dev.asmrmoon.data.remote.dto.RemoteSession
+import dev.asmrmoon.data.remote.dto.Eviction
+import dev.asmrmoon.data.remote.dto.OtpSetup
+import dev.asmrmoon.data.remote.dto.OtpVerification
+import okhttp3.MultipartBody
+import retrofit2.http.DELETE
+import retrofit2.http.Multipart
+import retrofit2.http.Part
 import dev.asmrmoon.data.remote.dto.PlayUpdate
 import dev.asmrmoon.data.remote.dto.RemoteFile
 import dev.asmrmoon.data.remote.dto.RemoveFavorite
@@ -36,6 +48,8 @@ interface AsmrMoonApi {
     suspend fun userTicket(@Body body: Map<String, String> = emptyMap()): ResponseBody<Ticket>
     @GET("api/me/moonchat/email_prefs")
     suspend fun emailPrefs(): ResponseBody<com.google.gson.JsonObject>
+    @POST("api/me/moonchat/email_prefs")
+    suspend fun saveEmail(@Body body: com.google.gson.JsonObject): ResponseBody<com.google.gson.JsonObject>
 
     @POST("api/public/analytics/play/start")
     suspend fun startPlay(@Body body: StartPlay): ResponseBody<StartResult>
@@ -51,6 +65,9 @@ interface AsmrMoonApi {
 
     @GET("api/me/listening")
     suspend fun listening(): ResponseBody<Listening>
+
+    @GET("api/public/analytics/tier-names")
+    suspend fun tiers(): ResponseBody<List<ListeningTier>>
 
     @GET("api/label/list")
     suspend fun labels(): ResponseBody<LabelPage>
@@ -75,8 +92,37 @@ interface AsmrMoonApi {
     @POST("api/auth/login/hash")
     suspend fun login(@Body body: LoginRequest): ResponseBody<LoginResult>
 
+    @POST("api/auth/send_code")
+    suspend fun sendCode(@Body body: SendCode): ResponseBody<Any>
+    @POST("api/auth/register")
+    suspend fun register(@Body body: EmailAction): ResponseBody<Any>
+    @POST("api/auth/reset_pwd")
+    suspend fun resetPassword(@Body body: EmailAction): ResponseBody<Any>
+    /** 保留站点返回的 302，由系统浏览器执行 Google 授权。 */
+    @GET("api/auth/sso")
+    suspend fun google(@Query("method") method: String, @Query("client_id") device: String): retrofit2.Response<okhttp3.ResponseBody>
+    @GET("api/auth/sso_callback")
+    suspend fun googleCallback(@Query("method") method: String, @Query("state") state: String,
+        @Query("code") code: String): retrofit2.Response<okhttp3.ResponseBody>
+
     @GET("api/me")
     suspend fun me(): ResponseBody<Account>
+
+    @GET("api/me/sessions")
+    suspend fun sessions(): ResponseBody<List<RemoteSession>>
+    @POST("api/me/sessions/evict")
+    suspend fun evict(@Body body: Eviction): ResponseBody<Any>
+    @POST("api/me/update")
+    suspend fun updateProfile(@Body body: ProfileUpdate): ResponseBody<Any>
+    @Multipart
+    @POST("api/me/avatar")
+    suspend fun uploadAvatar(@Part file: MultipartBody.Part): ResponseBody<Any>
+    @DELETE("api/me/avatar")
+    suspend fun removeAvatar(): ResponseBody<Any>
+    @POST("api/auth/2fa/generate")
+    suspend fun generateOtp(): ResponseBody<OtpSetup>
+    @POST("api/auth/2fa/verify")
+    suspend fun verifyOtp(@Body body: OtpVerification): ResponseBody<Any>
 
     @GET("api/auth/logout")
     suspend fun logout(): ResponseBody<Any>

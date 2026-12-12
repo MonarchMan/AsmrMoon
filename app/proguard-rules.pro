@@ -10,6 +10,7 @@
 -keep class dev.asmrmoon.model.Comment { <fields>; <init>(...); }
 -keep class dev.asmrmoon.model.Permissions { <fields>; <init>(...); }
 -keep class dev.asmrmoon.model.MediaEntry { <fields>; <init>(...); }
+-keep class dev.asmrmoon.model.Restriction { <fields>; <init>(...); }
 -keep class dev.asmrmoon.data.cache.DirectorySnapshot { <fields>; <init>(...); }
 
 # 媒体类型、播放模式和外观以枚举名存储，升级时需要读回旧值。

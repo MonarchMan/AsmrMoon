@@ -48,14 +48,24 @@ class SecureSessionStore(context: Context) : SessionStore {
         }
     }
 
-    override fun write(token: String?) {
+    override fun deviceDigest() = prefs.getString("device_digest", null)
+
+    override fun begin(token: String, deviceDigest: String?) = persist(token, deviceDigest)
+
+    override fun write(token: String?) = persist(token, if (token != null) deviceDigest() else null)
+
+    /** 登录时原子写入会话与设备摘要，令牌轮换不改变设备，退出同时清除。 */
+    private fun persist(token: String?, digest: String?) {
         if (token == null) {
-            prefs.edit { remove("session") }
+            prefs.edit { remove("session"); remove("device_digest") }
             return
         }
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, key())
         val encrypted = cipher.iv + cipher.doFinal(token.encodeToByteArray())
-        prefs.edit { putString("session", Base64.encodeToString(encrypted, Base64.NO_WRAP)) }
+        prefs.edit {
+            putString("session", Base64.encodeToString(encrypted, Base64.NO_WRAP))
+            putString("device_digest", digest)
+        }
     }
 }
