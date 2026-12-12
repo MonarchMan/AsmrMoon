@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import dev.asmrmoon.model.FavoriteDestination
 import dev.asmrmoon.model.Appearance
 import dev.asmrmoon.model.Mode
 import dev.asmrmoon.model.Options
@@ -21,11 +22,18 @@ private val speedKey = floatPreferencesKey("speed")
 
 private val appearanceKey = stringPreferencesKey("appearance")
 
+private val favoriteKey = stringPreferencesKey("favorite_destination")
 private val gridKey = booleanPreferencesKey("grid_enabled")
 private val oldAuthorGridKey = booleanPreferencesKey("grid_authors")
 
 class AppPreferences(context: Context) {
     private val preferences = context.preferences
+    val destination = preferences.data.map { prefs ->
+        FavoriteDestination.entries.find { it.name == prefs[favoriteKey] } ?: FavoriteDestination.LOCAL
+    }
+    suspend fun setDestination(value: FavoriteDestination) {
+        preferences.edit { it[favoriteKey] = value.name }
+    }
     val grid = preferences.data.map { it[gridKey] ?: it[oldAuthorGridKey] ?: true }
     suspend fun setGrid(enabled: Boolean) {
         preferences.edit { it[gridKey] = enabled }

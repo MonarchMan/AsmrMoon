@@ -80,6 +80,16 @@ internal class Shell(val vm: MoonViewModel, val nav: NavHostController, val play
         val route = if (world && path == "/") "root" else "folder/" + Uri.encode(path)
         if (!nav.popBackStack(route, false)) folder(MediaEntry(path, MediaType.FOLDER))
     }
+    /** 通用收藏按偏好选择目标；站点写入沿用账号确认流程。 */
+    fun favorite(entry: MediaEntry, knownSite: Boolean = false) {
+        val local = entry.path in liked
+        when (vm.settings.destination.value) {
+            dev.asmrmoon.model.FavoriteDestination.LOCAL -> vm.library.favorite(entry, !local)
+            else -> if (vm.account.username.value == null) { ui.detail = null; account() }
+                else vm.library.site.inspect(entry, knownSite,
+                    local.takeIf { vm.settings.destination.value == dev.asmrmoon.model.FavoriteDestination.BOTH })
+        }
+    }
     fun details(entry: MediaEntry, rows: List<MediaEntry>, cloud: Boolean = false) {
         ui.detail = DetailSource(entry, rows, cloud)
     }
@@ -368,7 +378,7 @@ private fun OverlayContent(page: Overlay, shell: Shell, username: String?) {
             val (item, rows, cloud) = page.source
             val site by vm.library.site.list.collectAsStateWithLifecycle()
             fun close() { ui.detail = null }
-            Details(item, vm, ::close, { close(); shell.folder(it) }, {
+            Details(item, shell, ::close, { close(); shell.folder(it) }, {
                 close()
                 shell.start(item, rows)
             }, { close(); if (username == null) shell.account() else vm.library.site.inspect(item, cloud) },

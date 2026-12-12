@@ -1,6 +1,11 @@
 package dev.asmrmoon.ui.components
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.*
@@ -18,7 +23,12 @@ import dev.asmrmoon.ui.theme.colors
 
 @Composable
 internal fun Glyph(icon: ImageVector, label: String, enabled: Boolean = true, action: () -> Unit) {
-    IconButton(onClick = action, enabled = enabled) { Icon(icon, label) }
+    val source = remember { MutableInteractionSource() }
+    val pressed by source.collectIsPressedAsState()
+    val scale by animateFloatAsState(if (pressed) .88f else 1f, tween(if (pressed) 65 else 150), label = "图标按压")
+    IconButton(onClick = action, enabled = enabled, interactionSource = source) {
+        Icon(icon, label, Modifier.graphicsLayer { scaleX = scale; scaleY = scale })
+    }
 }
 
 @Composable
@@ -50,9 +60,11 @@ internal fun Section(title: String, action: @Composable () -> Unit = {}) {
     }
 }
 
+internal val MenuRowInset = 14.dp
+
 @Composable
 internal fun MenuRow(icon: ImageVector, title: String, value: String = "", onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).heightIn(min = 58.dp).padding(horizontal = 14.dp),
+    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).heightIn(min = 58.dp).padding(horizontal = MenuRowInset),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Icon(icon, null, tint = colors.primary)
         Text(title, Modifier.weight(1f))

@@ -23,6 +23,26 @@ class SiteFavoriteRepositoryTest {
     private fun ok(data: String) = server.enqueue(MockResponse().setBody("""{"code":200,"data":$data}"""))
     @After fun shutdown() = server.shutdown()
 
+    /** 收藏失效与暂时无法访问分别处理，避免误导用户移除有效收藏。 */
+    @Test fun missingAndForbiddenAreDifferent() = runBlocking {
+        val row = MediaEntry("/track.mp3", MediaType.AUDIO)
+        server.enqueue(MockResponse().setBody("""{"code":404}"""))
+        assertTrue(library.inspectResource(row).unavailable)
+        server.enqueue(MockResponse().setBody("""{"code":403}"""))
+        assertThrows(dev.asmrmoon.data.remote.SiteError::class.java) { runBlocking { library.inspectResource(row) } }
+        ok("""{"size":43}""")
+        assertFalse(library.inspectResource(row.copy(unavailable = true)).unavailable)
+    }
+
+    @Test fun pinUsesEmptyPredecessorAndOldFirstItem() = runBlocking {
+        val rows = listOf("/a.mp3", "/b.mp3", "/c.mp3").map { MediaEntry(it, MediaType.AUDIO) }
+        ok("null")
+        assertEquals(rows.last(), library.move(rows, 2, 0).first())
+        val body = JsonParser.parseString(server.takeRequest().body.readUtf8()).asJsonObject
+        assertEquals("", body["prev_path"].asString)
+        assertEquals("/a.mp3", body["next_path"].asString)
+    }
+
     @Test fun artworkOrderAndEncoding() {
         val settings = Artwork("https://example.org/img/", "https://example.org/default.jpg")
         val song = MediaEntry("/中文/A.B/a #1.mix.mp3", MediaType.AUDIO, "https://example.org/t.jpg")

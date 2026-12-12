@@ -4,8 +4,6 @@ import android.Manifest
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.lifecycle.compose.LifecycleResumeEffect
-
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material.icons.Icons
@@ -16,8 +14,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import dev.asmrmoon.data.remote.checked
+import dev.asmrmoon.model.Appearance
+import dev.asmrmoon.model.FavoriteDestination
 import dev.asmrmoon.ui.components.Group
 import dev.asmrmoon.ui.components.MenuRow
 import dev.asmrmoon.ui.components.PageList
@@ -26,6 +26,7 @@ import dev.asmrmoon.ui.navigation.Panel
 import dev.asmrmoon.ui.navigation.Shell
 import dev.asmrmoon.ui.theme.colors
 
+/** 设置页订阅当前偏好，选项菜单在各自的设置行内管理开关状态。 */
 @Composable
 internal fun SettingsScreen(shell: Shell) {
     val vm = shell.vm
@@ -37,7 +38,8 @@ internal fun SettingsScreen(shell: Shell) {
         item {
             Section("显示")
             Group {
-                MenuRow(Icons.Rounded.Palette, "外观", appearance.title) { shell.panel(Panel.Theme) }
+                SettingsChoice(Icons.Rounded.Palette, "外观", Appearance.entries, appearance, Appearance::title,
+                    vm.settings::changeAppearance)
                 SettingsToggle("网格视图", grid, vm.settings::setGrid, "适用于子目录、搜索、收藏和历史。世界首页始终使用列表。")
             }
         }
@@ -50,6 +52,9 @@ internal fun SettingsScreen(shell: Shell) {
             }
             Section("数据与存储")
             Group {
+                val destination by vm.settings.destination.collectAsStateWithLifecycle()
+                SettingsChoice(Icons.Rounded.FavoriteBorder, "收藏位置", FavoriteDestination.entries,
+                    destination, FavoriteDestination::title, vm.settings::setDestination)
                 SettingsToggle("同步听音时长到站点", sync, vm.settings::enableSync)
                 MenuRow(Icons.Rounded.Storage, "缓存管理") { shell.panel(Panel.Cache) }
             }

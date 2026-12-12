@@ -9,20 +9,21 @@ import dev.asmrmoon.ui.components.Label
 
 @Composable
 fun SiteConfirmation(action: SiteAction, site: SiteState, username: String?) {
-    AlertDialog(onDismissRequest = site::dismiss, title = { Text("站点收藏") },
+    val target = if (action.localSaved == null) "站点收藏" else "本地和站点收藏"
+    AlertDialog(onDismissRequest = site::dismiss, title = { Text(target) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (username != null) Label("站点账号 · $username")
                 Text(action.item.name)
                 if (action.error != null) Text(action.error, color = MaterialTheme.colorScheme.error)
                 else if (action.saved == null || action.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-                else Text(if (action.saved) "从站点收藏中移除？本地收藏不受影响。" else "将此项目收藏到当前站点账号？")
+                else Text(if (action.add) "加入${target}？" else "从${target}移除？")
             }
         },
         confirmButton = {
             if (action.saved != null || action.error != null)
                 Button(enabled = !action.busy, onClick = site::confirm) {
-                    Text(when (action.saved) { true -> "移除"; false -> "加入收藏"; null -> "重新检查" })
+                    Text(when { action.saved == null -> "重新检查"; action.add -> "加入收藏"; else -> "移除" })
                 }
         },
         dismissButton = { TextButton(enabled = !action.busy, onClick = site::dismiss) { Text("取消") } })

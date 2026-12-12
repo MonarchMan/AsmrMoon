@@ -13,7 +13,7 @@ internal class LibraryState(private val app: MoonApp, private val scope: Corouti
     fun clearRecent() = app.history.clearRecent()
     fun resumeAt(path: String) = app.memory.position(path)
 
-    val site = SiteState(scope, SiteFavoriteRepository(app.account.api))
+    val site = SiteState(scope, SiteFavoriteRepository(app.account.api), app.favorites::setFavorite)
 
     fun favorite(entry: MediaEntry, enabled: Boolean) {
         scope.launch { app.favorites.setFavorite(entry, enabled) }
