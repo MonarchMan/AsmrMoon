@@ -34,6 +34,16 @@ class MoonlightTest {
         assertEquals(listOf(stream.path, video.path), queuePaths(filterEntries(rows, 2)))
     }
 
+    @Test fun showOnlyMediaTypesPresentInLoadedRows() {
+        assertTrue(mediaFilters(emptyList()).isEmpty())
+        assertTrue(mediaFilters(listOf(folder)).isEmpty())
+        assertTrue(mediaFilters(listOf(audio)).isEmpty())
+        assertTrue(mediaFilters(listOf(stream, video)).isEmpty())
+        assertEquals(listOf(0, 1), mediaFilters(listOf(folder, audio)))
+        assertEquals(listOf(0, 2), mediaFilters(listOf(stream, folder)))
+        assertEquals(listOf(0, 1, 2), mediaFilters(rows))
+    }
+
     @Test fun datesSkipMissingOrInvalidValues() {
         assertNull(modifiedDate(null))
         assertNull(modifiedDate("0001-01-01T00:00:00Z"))

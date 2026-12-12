@@ -22,14 +22,14 @@ class BrowseViewModel(application: Application) : AndroidViewModel(application) 
     fun open(location: Location, username: String?, refresh: Boolean = false) {
         val same = owner == username && state.location == location && epoch == app.resourcesCache.generation
         val ttl = directoryLifetime(location.path, location.query)
-        if (!refresh && same && (state.loading || System.currentTimeMillis() - state.saved in 0 until ttl)) return
+        if (!refresh && same && (job?.isActive == true || System.currentTimeMillis() - state.saved in 0 until ttl)) return
         job?.cancel()
         owner = username
         epoch = app.resourcesCache.generation
         if (!same) state = BrowseUiState(location)
         job = viewModelScope.launch {
-            if (!refresh && state.page == 0) {
-                val cached = try { app.resourcesCache.read(username, location.path, location.query) }
+            if (!refresh && state.page == 0 && !app.account.access.protected(location.path)) {
+                val cached = try { app.resourcesCache.read(username, location.path, location.query, location.kind) }
                     catch (e: Exception) { ensureActive(); null }
                 if (cached != null) {
                     val page = cached.value
@@ -56,7 +56,7 @@ class BrowseViewModel(application: Application) : AndroidViewModel(application) 
         val generation = epoch
         state = before.copy(loading = true, refreshing = first, error = null)
         try {
-            val result = app.media.browse(loc.path, loc.query, if (first) 1 else before.page + 1)
+            val result = app.media.browse(loc.path, loc.query, if (first) 1 else before.page + 1, loc.kind)
             currentCoroutineContext().ensureActive()
             if (user != app.account.username.value) {
                 state = BrowseUiState(loc)
@@ -67,13 +67,16 @@ class BrowseViewModel(application: Application) : AndroidViewModel(application) 
                 result.hasMore, saved = if (first) System.currentTimeMillis() else before.saved)
             state = next
             try {
-                app.resourcesCache.write(user, loc.path, loc.query,
+                // 受保护目录的内容仅在当前页面展示，离开会话后不能再从离线缓存读取。
+                if (!app.account.access.protected(loc.path)) app.resourcesCache.write(user, loc.path, loc.query, loc.kind,
                     Timed(DirectorySnapshot(next.entries, next.page, next.hasMore), next.saved), generation)
             } catch (e: Exception) { currentCoroutineContext().ensureActive() }
             if (user == "已保存的账号") app.account.restore()
         } catch (e: Exception) {
             currentCoroutineContext().ensureActive()
-            state = before.copy(loading = false, refreshing = false, error = describe(e))
+            state = if (e is dev.asmrmoon.data.remote.PasswordRequired)
+                BrowseUiState(loc, error = "此目录需要访问密码", passwordRequired = true)
+            else before.copy(loading = false, refreshing = false, error = describe(e))
         }
     }
 }

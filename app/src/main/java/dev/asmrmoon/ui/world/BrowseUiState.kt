@@ -1,8 +1,10 @@
 package dev.asmrmoon.ui.world
 
 import dev.asmrmoon.model.MediaEntry
+import dev.asmrmoon.model.SearchKind
 
-data class Location(val path: String = "/", val query: String = "")
+/** 目录、关键词和条目类型共同标识一组分页结果。 */
+data class Location(val path: String = "/", val query: String = "", val kind: SearchKind = SearchKind.ALL)
 data class BrowseUiState(
     val location: Location = Location(),
     val entries: List<MediaEntry> = emptyList(),
@@ -12,4 +14,5 @@ data class BrowseUiState(
     val refreshing: Boolean = false,
     val saved: Long = 0L,
     val error: String? = null,
+    val passwordRequired: Boolean = false,
 )

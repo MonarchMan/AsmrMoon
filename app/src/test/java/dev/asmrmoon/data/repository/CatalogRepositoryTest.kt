@@ -48,5 +48,10 @@ class CatalogRepositoryTest {
         ]}"""))
         assertEquals(listOf(MediaType.FOLDER, MediaType.AUDIO, MediaType.HLS), catalog.tagged(4).map { it.kind })
         assertEquals("4", server.takeRequest().requestUrl?.queryParameter("label_id"))
+        assertEquals(3, catalog.tagged(4).size)
+        assertEquals(1, server.requestCount)
+        server.enqueue(MockResponse().setBody("""{"code":200,"data":[]}"""))
+        assertTrue(catalog.tagged(4, force = true).isEmpty())
+        assertEquals(2, server.requestCount)
     }
 }

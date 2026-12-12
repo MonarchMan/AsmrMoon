@@ -4,6 +4,8 @@ import android.text.format.Formatter
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import dev.asmrmoon.data.cache.CacheGroup
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -13,23 +15,37 @@ import kotlinx.coroutines.*
 
 @Composable
 internal fun CachePanel(vm: MoonViewModel) {
-    var bytes by remember { mutableStateOf<Long?>(null) }
-    var clearing by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var usage by remember { mutableStateOf<Map<CacheGroup, Long>?>(null) }
+    var busy by remember { mutableStateOf(false) }
     var result by remember { mutableStateOf("") }
-    LaunchedEffect(clearing) {
-        try {
-            if (clearing) {
-                vm.clearCache()
-                result = "缓存已清理"
-            }
-            bytes = vm.cacheBytes()
-        } catch (e: Exception) {
-            ensureActive()
-            result = "无法访问缓存"
-        } finally { clearing = false }
+    suspend fun refresh() { usage = vm.cacheBytes() }
+    LaunchedEffect(Unit) {
+        try { refresh() } catch (e: Exception) { ensureActive(); result = "无法读取缓存大小" }
     }
-    Text(bytes?.let { "资源与图片 · " + Formatter.formatFileSize(LocalContext.current, it) } ?: "正在计算缓存大小")
+    fun clear(group: CacheGroup?) {
+        if (busy) return
+        busy = true
+        scope.launch {
+            try {
+                vm.clearCache(group)
+                refresh()
+                result = (group?.title ?: "全部缓存") + "已清理"
+            } catch (e: Exception) { ensureActive(); result = "清理失败，请重试" }
+            finally { busy = false }
+        }
+    }
+    Text(usage?.values?.sum()?.let { Formatter.formatFileSize(context, it) } ?: "正在计算",
+        style = MaterialTheme.typography.headlineMedium)
+    for (group in CacheGroup.entries) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(group.title, Modifier.weight(1f))
+            Label(usage?.get(group)?.let { Formatter.formatFileSize(context, it) } ?: "—")
+            TextButton({ clear(group) }, enabled = usage != null && !busy) { Text("清理") }
+        }
+    }
     Label("清理后保留账号、收藏、播放历史和断点。", Modifier.padding(vertical = 12.dp), 3)
     if (result.isNotBlank()) Text(result)
-    Button({ clearing = true }, enabled = !clearing && bytes != null) { Text(if (clearing) "清理中" else "清理缓存") }
+    Button({ clear(null) }, enabled = !busy) { Text(if (busy) "清理中" else "清理全部缓存") }
 }

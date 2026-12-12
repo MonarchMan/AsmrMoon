@@ -4,6 +4,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import coil.imageLoader
 import dev.asmrmoon.MoonApp
+import dev.asmrmoon.data.cache.CacheGroup
 import dev.asmrmoon.data.cache.DAY
 import dev.asmrmoon.data.repository.CatalogRepository
 import dev.asmrmoon.data.repository.CommentRepository
@@ -16,6 +17,8 @@ import dev.asmrmoon.ui.player.PlayerState
 import dev.asmrmoon.ui.settings.SettingsState
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 @OptIn(coil.annotation.ExperimentalCoilApi::class)
 class MoonViewModel(application: android.app.Application) : AndroidViewModel(application) {
@@ -25,10 +28,14 @@ class MoonViewModel(application: android.app.Application) : AndroidViewModel(app
     internal val library = LibraryState(app, viewModelScope)
     internal val account = AccountState(app, viewModelScope) { player.playback.value.controller?.stop() }
     internal val catalog = CatalogRepository(app.account)
+    internal val unlocked = app.account.access.unlocked
+    internal suspend fun unlock(path: String, password: String) = app.account.access.unlock(path, password)
     val chat = CommentRepository(app.account.api, app.http)
     internal val alerts = InboxAlerts(app)
     internal val inbox = InboxState(chat, alerts)
     val artwork = MutableStateFlow<Artwork?>(null)
+    internal val settingsFailed = MutableStateFlow(false)
+    internal val settingsLoading = MutableStateFlow(false)
     private fun clearPrivate() {
         account.clearProfile()
         catalog.clear()
@@ -58,32 +65,54 @@ class MoonViewModel(application: android.app.Application) : AndroidViewModel(app
     fun fetchArtwork(force: Boolean = false) {
         if (loadingArtwork?.isActive == true) return
         loadingArtwork = viewModelScope.launch {
+            settingsLoading.value = true
+            settingsFailed.value = false
             try {
-                val cached = app.resourcesCache.artwork()
+                val cached = try { app.resourcesCache.artwork() } catch (e: Exception) { ensureActive(); null }
                 if (cached != null && artwork.value == null) artwork.value = cached.value
-                if (!force && cached?.fresh(DAY) == true) return@launch
+                // 旧快照尚未包含账号入口开关，先显示封面，再补齐能力信息。
+                if (!force && cached?.fresh(DAY) == true && cached.value.sso_login_enabled != null &&
+                    cached.value.allow_register != null) return@launch
                 val value = catalog.artwork()
                 artwork.value = value
                 app.resourcesCache.storeArtwork(value)
-            } catch (e: Exception) { ensureActive() }
+            } catch (e: Exception) {
+                ensureActive()
+                settingsFailed.value = true
+            } finally { settingsLoading.value = false }
         }
     }
 
-    suspend fun cacheBytes() = withContext(Dispatchers.IO) {
-        app.resourcesCache.bytes() + (app.imageLoader.diskCache?.size ?: 0L) + app.frames.bytes()
+    internal suspend fun cacheBytes() = withContext(Dispatchers.IO) {
+        mapOf(CacheGroup.CATALOG to app.resourcesCache.bytes(), CacheGroup.IMAGES to (app.imageLoader.diskCache?.size ?: 0L),
+            CacheGroup.FRAMES to app.frames.bytes())
     }
 
-    suspend fun clearCache() {
-        account.clearProfile()
-        catalog.clear()
-        library.site.expire()
-        chat.clear()
-        loadingArtwork?.cancel()
-        withContext(Dispatchers.IO) {
+    private val cacheCleanup = Mutex()
+
+    /** 清理任务归属 ViewModel，离开面板后继续执行，重复清理串行完成。 */
+    internal suspend fun clearCache(group: CacheGroup?) = viewModelScope.async {
+        cacheCleanup.withLock { clearGroup(group) }
+    }.await()
+
+    /** 空类别清理全部可再生数据。等待配置写入结束，避免清理后旧响应回填。 */
+    private suspend fun clearGroup(group: CacheGroup?) {
+        if (group == null || group == CacheGroup.CATALOG) {
+            loadingArtwork?.cancelAndJoin()
+            account.clearProfile()
+            catalog.clear()
+            library.site.expire()
+            chat.clear()
             app.resourcesCache.clear()
-            app.frames.clear()
-            app.imageLoader.memoryCache?.clear()
-            app.imageLoader.diskCache?.clear()
+            artwork.value = null
+        }
+        withContext(Dispatchers.IO) {
+            if (group == null || group == CacheGroup.FRAMES) app.frames.clear()
+            if (group == null || group == CacheGroup.IMAGES) {
+                app.resourcesCache.missingImages.clear()
+                app.imageLoader.memoryCache?.clear()
+                app.imageLoader.diskCache?.clear()
+            }
         }
     }
 
