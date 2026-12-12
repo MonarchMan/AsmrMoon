@@ -54,20 +54,39 @@ internal fun AccountMark(modifier: Modifier) {
         modifier.clip(RoundedCornerShape(28)).background(colorResource(R.color.launcher_background)))
 }
 
+/** 转场期间登录和邮箱页会短暂共存，最后一个敏感页面退出时才恢复原窗口标志。 */
+private val protectedWindows = java.util.WeakHashMap<android.view.Window, Int>()
+
+@Composable
+internal fun SecureForm() {
+    val window = LocalActivity.current?.window ?: return
+    DisposableEffect(window) {
+        val owners = protectedWindows[window] ?: if (window.attributes.flags and FLAG_SECURE == 0) 0 else 1
+        protectedWindows[window] = owners + 1
+        if (owners == 0) window.addFlags(FLAG_SECURE)
+        onDispose {
+            val count = (protectedWindows[window] ?: 1) - 1
+            if (count == 0) {
+                protectedWindows.remove(window)
+                window.clearFlags(FLAG_SECURE)
+            } else protectedWindows[window] = count
+        }
+    }
+}
+
 /** 只有身份核验通过后才离开登录页。密码与动态码只在本次页面内存活。 */
 @Composable
 internal fun LoginScreen(shell: Shell, site: Boolean) {
     val vm = shell.vm
+    val settings by vm.artwork.collectAsStateWithLifecycle()
+    val settingsLoading by vm.settingsLoading.collectAsStateWithLifecycle()
+    val settingsFailed by vm.settingsFailed.collectAsStateWithLifecycle()
+    LaunchedEffect(Unit) { vm.fetchArtwork() }
     val user by vm.account.username.collectAsStateWithLifecycle()
     val busy by vm.account.authBusy.collectAsStateWithLifecycle()
     val error by vm.account.authNotice.collectAsStateWithLifecycle()
     val focus = LocalFocusManager.current
-    val window = LocalActivity.current?.window
-    DisposableEffect(window) {
-        val restore = window != null && window.attributes.flags and FLAG_SECURE == 0
-        if (restore) window.addFlags(FLAG_SECURE)
-        onDispose { if (restore) window.clearFlags(FLAG_SECURE) }
-    }
+    SecureForm()
     var name by rememberSaveable { mutableStateOf("") }
     val password = remember { TextFieldState() }
     var reveal by remember { mutableStateOf(false) }
@@ -119,80 +138,89 @@ internal fun LoginScreen(shell: Shell, site: Boolean) {
         Box(Modifier.fillMaxWidth().heightIn(min = 52.dp), contentAlignment = Alignment.CenterStart) {
             Glyph(Icons.AutoMirrored.Rounded.ArrowBack, "返回", action = shell::back)
         }
-        Column(Modifier.widthIn(max = 440.dp).fillMaxWidth().verticalScroll(scroll)
-            .padding(horizontal = 12.dp, vertical = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            AccountMark(Modifier.size(72.dp))
-            Spacer(Modifier.height(18.dp))
-            Text("登录 ASMR Moon", fontWeight = FontWeight.Bold, fontSize = 26.sp,
-                lineHeight = 34.sp, textAlign = TextAlign.Center, modifier = Modifier.semantics { heading() })
-            Spacer(Modifier.height(6.dp))
-            Text(if (site) "登录后继续查看站点收藏" else "查看站点收藏、听音时长和社区消息",
-                color = colors.onSurfaceVariant, fontSize = 14.sp, textAlign = TextAlign.Center)
-            Spacer(Modifier.height(30.dp))
-            OutlinedTextField(name, { name = it; clearError() }, Modifier.fillMaxWidth(),
-                label = { Text("用户名") }, leadingIcon = { Icon(Icons.Rounded.PersonOutline, null) },
-                trailingIcon = if (name.isNotEmpty() && !busy) {
-                    { Glyph(Icons.Rounded.Cancel, "清空用户名") { name = ""; clearError() } }
-                } else null,
-                shape = shape, colors = fieldColors, singleLine = true, enabled = !busy,
-                keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Next),
-                keyboardActions = KeyboardActions(onNext = { passwordFocus.requestFocus() }))
-            Spacer(Modifier.height(10.dp))
-            OutlinedSecureTextField(password, Modifier.fillMaxWidth().focusRequester(passwordFocus)
-                .onFocusChanged { if (!twoStep) lastFieldFocused = it.isFocused },
-                label = { Text("密码") }, leadingIcon = { Icon(Icons.Rounded.Lock, null) },
-                enabled = !busy, shape = shape, colors = fieldColors,
-                textObfuscationMode = if (reveal) TextObfuscationMode.Visible else TextObfuscationMode.Hidden,
-                trailingIcon = {
-                    Glyph(if (reveal) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                        if (reveal) "隐藏密码" else "显示密码", enabled = !busy) { reveal = !reveal }
-                },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password,
-                    imeAction = if (twoStep) ImeAction.Next else ImeAction.Done),
-                onKeyboardAction = { if (twoStep) codeFocus.requestFocus() else submit() })
-            TextButton({
-                twoStep = !twoStep
-                otp = ""
-                clearError()
-                if (!twoStep) focus.clearFocus()
-            }, enabled = !busy, modifier = Modifier.align(Alignment.Start)
-                .semantics { stateDescription = if (twoStep) "已展开" else "已收起" }) {
-                Text("两步验证")
-                Icon(if (twoStep) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null, Modifier.size(18.dp))
-            }
-            AnimatedVisibility(twoStep, enter = expandVertically(tween(180)) + fadeIn(tween(150)),
-                exit = shrinkVertically(tween(150)) + fadeOut(tween(100))) {
-                OutlinedTextField(otp, { otp = it.filter { ch -> ch in '0'..'9' }; clearError() },
-                    Modifier.fillMaxWidth().padding(bottom = 12.dp).focusRequester(codeFocus)
-                        .onFocusChanged { lastFieldFocused = it.isFocused },
-                    label = { Text("动态验证码") }, leadingIcon = { Icon(Icons.Rounded.Pin, null) },
-                    shape = shape, colors = fieldColors, isError = error?.needsCode == true, singleLine = true,
-                    enabled = !busy, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword,
-                        imeAction = ImeAction.Done), keyboardActions = KeyboardActions(onDone = { submit() }))
-                LaunchedEffect(twoStep, busy, error?.needsCode) {
-                    if (twoStep && !busy && (error == null || error?.needsCode == true)) {
-                        codeFocus.requestFocus()
-                        keyboard?.show()
+        dev.asmrmoon.ui.components.RefreshArea(settingsLoading && settings == null, { vm.fetchArtwork(force = true) }) {
+            Column(Modifier.widthIn(max = 440.dp).fillMaxWidth().verticalScroll(scroll)
+                .padding(horizontal = 12.dp, vertical = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                AccountMark(Modifier.size(72.dp))
+                Spacer(Modifier.height(18.dp))
+                Text("登录 ASMR Moon", fontWeight = FontWeight.Bold, fontSize = 26.sp,
+                    lineHeight = 34.sp, textAlign = TextAlign.Center, modifier = Modifier.semantics { heading() })
+                Spacer(Modifier.height(6.dp))
+                Text(if (site) "登录后继续查看站点收藏" else "查看站点收藏、听音时长和社区消息",
+                    color = colors.onSurfaceVariant, fontSize = 14.sp, textAlign = TextAlign.Center)
+                Spacer(Modifier.height(30.dp))
+                OutlinedTextField(name, { name = it; clearError() }, Modifier.fillMaxWidth(),
+                    label = { Text("用户名") }, leadingIcon = { Icon(Icons.Rounded.PersonOutline, null) },
+                    trailingIcon = if (name.isNotEmpty() && !busy) {
+                        { Glyph(Icons.Rounded.Cancel, "清空用户名") { name = ""; clearError() } }
+                    } else null,
+                    shape = shape, colors = fieldColors, singleLine = true, enabled = !busy,
+                    keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Next),
+                    keyboardActions = KeyboardActions(onNext = { passwordFocus.requestFocus() }))
+                Spacer(Modifier.height(10.dp))
+                OutlinedSecureTextField(password, Modifier.fillMaxWidth().focusRequester(passwordFocus)
+                    .onFocusChanged { if (!twoStep) lastFieldFocused = it.isFocused },
+                    label = { Text("密码") }, leadingIcon = { Icon(Icons.Rounded.Lock, null) },
+                    enabled = !busy, shape = shape, colors = fieldColors,
+                    textObfuscationMode = if (reveal) TextObfuscationMode.Visible else TextObfuscationMode.Hidden,
+                    trailingIcon = {
+                        Glyph(if (reveal) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                            if (reveal) "隐藏密码" else "显示密码", enabled = !busy) { reveal = !reveal }
+                    },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password,
+                        imeAction = if (twoStep) ImeAction.Next else ImeAction.Done),
+                    onKeyboardAction = { if (twoStep) codeFocus.requestFocus() else submit() })
+                TextButton({
+                    twoStep = !twoStep
+                    otp = ""
+                    clearError()
+                    if (!twoStep) focus.clearFocus()
+                }, enabled = !busy, modifier = Modifier.align(Alignment.Start)
+                    .semantics { stateDescription = if (twoStep) "已展开" else "已收起" }) {
+                    Text("两步验证")
+                    Icon(if (twoStep) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null, Modifier.size(18.dp))
+                }
+                AnimatedVisibility(twoStep, enter = expandVertically(tween(180)) + fadeIn(tween(150)),
+                    exit = shrinkVertically(tween(150)) + fadeOut(tween(100))) {
+                    OutlinedTextField(otp, { otp = it.filter { ch -> ch in '0'..'9' }; clearError() },
+                        Modifier.fillMaxWidth().padding(bottom = 12.dp).focusRequester(codeFocus)
+                            .onFocusChanged { lastFieldFocused = it.isFocused },
+                        label = { Text("动态验证码") }, leadingIcon = { Icon(Icons.Rounded.Pin, null) },
+                        shape = shape, colors = fieldColors, isError = error?.needsCode == true, singleLine = true,
+                        enabled = !busy, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword,
+                            imeAction = ImeAction.Done), keyboardActions = KeyboardActions(onDone = { submit() }))
+                    LaunchedEffect(twoStep, busy, error?.needsCode) {
+                        if (twoStep && !busy && (error == null || error?.needsCode == true)) {
+                            codeFocus.requestFocus()
+                            keyboard?.show()
+                        }
                     }
                 }
-            }
-            error?.let {
-                Text(it.message, Modifier.fillMaxWidth().padding(bottom = 12.dp)
-                    .semantics { liveRegion = LiveRegionMode.Polite }, color = colors.error, fontSize = 14.sp)
-            }
-            Button(::submit, Modifier.fillMaxWidth().heightIn(min = 54.dp).bringIntoViewRequester(submitArea), enabled = valid,
-                colors = ButtonDefaults.buttonColors(disabledContainerColor = colors.primary.copy(alpha = .12f),
-                    disabledContentColor = colors.primary.copy(alpha = .74f)), shape = shape) {
-                if (busy) {
-                    CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = colors.primary)
-                    Spacer(Modifier.width(10.dp))
+                error?.let {
+                    Text(it.message, Modifier.fillMaxWidth().padding(bottom = 12.dp)
+                        .semantics { liveRegion = LiveRegionMode.Polite }, color = colors.error, fontSize = 14.sp)
                 }
-                Text(if (busy) "正在登录…" else "登录", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-            }
-            Row(Modifier.padding(top = 18.dp), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                Icon(Icons.Rounded.VerifiedUser, null, Modifier.size(15.dp), tint = colors.onSurfaceVariant)
-                Text("登录凭据在本机加密保存，不保存密码", color = colors.onSurfaceVariant, fontSize = 12.sp)
+                Button(::submit, Modifier.fillMaxWidth().heightIn(min = 54.dp).bringIntoViewRequester(submitArea), enabled = valid,
+                    colors = ButtonDefaults.buttonColors(disabledContainerColor = colors.primary.copy(alpha = .12f),
+                        disabledContentColor = colors.primary.copy(alpha = .74f)), shape = shape) {
+                    if (busy) {
+                        CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = colors.primary)
+                        Spacer(Modifier.width(10.dp))
+                    }
+                    Text(if (busy) "正在登录…" else "登录", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                }
+                if (settings?.allow_register == "true") Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    TextButton({ shell.nav.navigate("register") }, enabled = !busy) { Text("注册账号") }
+                    TextButton({ shell.nav.navigate("recover") }, enabled = !busy) { Text("忘记密码") }
+                }
+                if (settings?.googleEnabled == true) GoogleButton(shell, link = false, enabled = !busy)
+                if (settingsFailed) Text("站点登录选项更新失败，下拉重试", color = colors.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodySmall)
+                Row(Modifier.padding(top = 18.dp), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Icon(Icons.Rounded.VerifiedUser, null, Modifier.size(15.dp), tint = colors.onSurfaceVariant)
+                    Text("登录凭据在本机加密保存，不保存密码", color = colors.onSurfaceVariant, fontSize = 12.sp)
+                }
             }
         }
     }

@@ -1,6 +1,11 @@
 package dev.asmrmoon.ui.account
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.*
+import dev.asmrmoon.ui.components.Group
+import dev.asmrmoon.ui.components.MenuRow
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -59,7 +64,7 @@ internal fun ProfileScreen(shell: Shell) {
             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(vertical = 18.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(15.dp)) {
-                    Avatar(user, account)
+                    Box(Modifier.clickable { shell.nav.navigate("security") }) { Avatar(user, account) }
                     Column(Modifier.weight(1f)) {
                         Text(account?.username ?: user, style = MaterialTheme.typography.headlineSmall)
                         Label("个人账号")
@@ -67,6 +72,10 @@ internal fun ProfileScreen(shell: Shell) {
                 }
                 if (loading && account == null) LinearProgressIndicator(Modifier.fillMaxWidth())
                 error?.let { RetryHint(it) }
+                Group {
+                    MenuRow(Icons.Rounded.ManageAccounts, "资料与安全") { shell.nav.navigate("security") }
+                    MenuRow(Icons.Rounded.Devices, "登录设备") { shell.nav.navigate("devices") }
+                }
                 stats?.let { LevelCard(it) }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("同步听音时长到站点", Modifier.weight(1f))

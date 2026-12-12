@@ -63,10 +63,17 @@ internal enum class Panel(val title: String) {
 internal data class DetailSource(val entry: MediaEntry, val rows: List<MediaEntry>, val cloud: Boolean)
 internal class Shell(val vm: MoonViewModel, val nav: NavHostController, val playback: PlaybackState,
                      val liked: Set<String>, val ui: ShellState, private val world: Boolean) {
-    fun folder(entry: MediaEntry) {
+    /** 需要密码时只挂起本次操作。验证通过后继续，取消不改变导航栈。 */
+    fun access(entry: MediaEntry, proceed: () -> Unit) {
+        if (entry.unavailable) { ui.message("资源已失效，请刷新收藏"); return }
+        val lock = entry.restriction
+        if (lock == null || (lock.reason == "password" && entry.path in vm.unlocked.value)) proceed()
+        else ui.accessRequest = AccessRequest(entry, proceed)
+    }
+    fun folder(entry: MediaEntry) = access(entry) {
         ui.expanded = false
         val current = nav.currentBackStackEntry
-        if (current?.destination?.route == "folder/{path}" && current.arguments?.getString("path") == entry.path) return
+        if (current?.destination?.route == "folder/{path}" && current.arguments?.getString("path") == entry.path) return@access
         nav.navigate("folder/" + Uri.encode(entry.path))
     }
     fun ancestor(path: String) {
@@ -76,10 +83,10 @@ internal class Shell(val vm: MoonViewModel, val nav: NavHostController, val play
     fun details(entry: MediaEntry, rows: List<MediaEntry>, cloud: Boolean = false) {
         ui.detail = DetailSource(entry, rows, cloud)
     }
-    fun start(entry: MediaEntry, rows: List<MediaEntry>) {
-        if (playback.controller == null) { ui.message("正在连接播放服务"); return }
+    fun start(entry: MediaEntry, rows: List<MediaEntry>) = access(entry) {
+        if (playback.controller == null) { ui.message("正在连接播放服务"); return@access }
         ui.thumbnail = entry
-        vm.player.play(entry, rows)
+        vm.player.play(entry, rows.filter { it.restriction == null || (it.restriction.reason == "password" && it.path in vm.unlocked.value) })
         ui.expanded = true
     }
     fun toggle() {
@@ -98,6 +105,7 @@ internal class Shell(val vm: MoonViewModel, val nav: NavHostController, val play
 }
 
 internal class ShellState(val message: (String) -> Unit) {
+    var accessRequest by mutableStateOf<AccessRequest?>(null)
     var expanded by mutableStateOf(false)
     var thumbnail by mutableStateOf<MediaEntry?>(null)
     var panel by mutableStateOf<Panel?>(null)
@@ -174,11 +182,38 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, inboxRequest: B
             tab = index
         } else if (!root) nav.popBackStack("root", false) else ui.scrollToTop.tryEmit(Unit)
     }
+    LaunchedEffect(vm) { vm.downloadNotices.collect { ui.message(it) } }
+    LaunchedEffect(vm) { vm.account.accountMessage.collect { ui.message(it) } }
+    val link by vm.link.collectAsStateWithLifecycle()
+    LaunchedEffect(link, tab, entry, authBusy) {
+        val request = link ?: return@LaunchedEffect
+        if (authBusy || entry == null) return@LaunchedEffect
+        val item = request.item
+        if (item == null) {
+            ui.message("未识别到可打开的 ASMR Moon 资源链接")
+            vm.link.compareAndSet(request, null)
+            return@LaunchedEffect
+        }
+        if (tab != 1) { switch(1); return@LaunchedEffect }
+        vm.link.compareAndSet(request, null)
+        ui.expanded = false
+        ui.detail = null
+        ui.panel = null
+        ui.accessRequest = null
+        ui.libraryPanel = null
+        ui.discussion = null
+        ui.commentId = null
+        ui.inbox = false
+        ui.community = false
+        if (item.kind == MediaType.FOLDER) shell.folder(item)
+        else shell.details(item, listOf(item))
+    }
     val error by vm.library.site.notice.collectAsStateWithLifecycle()
     LaunchedEffect(error) { error?.let { ui.message(it); vm.library.site.notice.value = null } }
     LaunchedEffect(playback.error) { playback.error?.let(ui.message) }
     var signedIn by remember { mutableStateOf(username != null) }
     LaunchedEffect(username) {
+        ui.accessRequest = null
         if (username == null) {
             if (signedIn) {
                 ui.expanded = false
@@ -245,6 +280,10 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, inboxRequest: B
                                 moonPage(nav, "search") { BrowseScreen(latest, Location(), search = true) }
                                 moonPage(nav, "settings") { SettingsScreen(latest) }
                                 moonPage(nav, "profile") { ProfileScreen(latest) }
+                                moonPage(nav, "security") { dev.asmrmoon.ui.account.SecurityScreen(latest) }
+                                moonPage(nav, "register") { dev.asmrmoon.ui.account.EmailScreen(latest, false) }
+                                moonPage(nav, "recover") { dev.asmrmoon.ui.account.EmailScreen(latest, true) }
+                                moonPage(nav, "devices") { dev.asmrmoon.ui.account.DeviceScreen(latest) }
                                 moonPage(nav, "login/{target}") { e ->
                                     LoginScreen(latest, e.arguments?.getString("target") == "site")
                                 }
@@ -294,6 +333,7 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, inboxRequest: B
             }
             val action by vm.library.site.action.collectAsStateWithLifecycle()
             action?.let { SiteConfirmation(it, vm.library.site, username) }
+            ui.accessRequest?.let { key(it) { AccessDialog(shell, it) } }
         }
     }
 }

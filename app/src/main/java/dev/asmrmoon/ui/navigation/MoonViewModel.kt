@@ -23,6 +23,17 @@ import kotlinx.coroutines.sync.withLock
 @OptIn(coil.annotation.ExperimentalCoilApi::class)
 class MoonViewModel(application: android.app.Application) : AndroidViewModel(application) {
     private val app = application as MoonApp
+    internal val downloadNotices = app.downloadNotices.asSharedFlow()
+    /** 冷启动时等待导航准备完毕，重复发送相同地址也可重新打开。 */
+    internal class Link(val item: dev.asmrmoon.model.MediaEntry?)
+    internal val link = MutableStateFlow<Link?>(null)
+    internal fun receiveLink(raw: String) { link.value = Link(dev.asmrmoon.domain.resourceFromLink(raw)) }
+
+    /** 前台操作只交付逻辑路径，下载服务执行鉴权、传输和发布。 */
+    internal fun download(item: dev.asmrmoon.model.MediaEntry) {
+        app.startForegroundService(android.content.Intent(app, dev.asmrmoon.download.DownloadService::class.java)
+            .putExtra("path", item.path).putExtra("type", item.kind.name).putExtra("owner", app.account.username.value))
+    }
     internal val settings = SettingsState(app, viewModelScope)
     internal val player = PlayerState(app, viewModelScope)
     internal val library = LibraryState(app, viewModelScope)
