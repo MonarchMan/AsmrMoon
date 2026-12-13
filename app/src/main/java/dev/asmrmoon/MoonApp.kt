@@ -31,9 +31,12 @@ class MoonApp : Application(), ImageLoaderFactory {
         }.build()
 
     // The playback client must never inherit site credentials.
-    val account by lazy { AccountRepository(http, SecureSessionStore(this)) }
+    private val sessions by lazy { SecureSessionStore(this) }
+    val account by lazy { AccountRepository(http, sessions) }
     internal val resourcesCache by lazy { ResourceCache(this) }
-    internal val frames by lazy { VideoFrameCache(this, account.api, http) }
+    internal val frames by lazy {
+        VideoFrameCache(this, account.access, http) { sessions.videoScope(account.username.value) }
+    }
     val resolver by lazy { MediaUrlResolver(account.api) }
     val media by lazy { MediaRepository(account.api) }
     val favorites by lazy { FavoriteRepository(this) }

@@ -13,6 +13,15 @@ internal class PlayerState(private val app: MoonApp, private val scope: Coroutin
 
     val playback = connection.state
 
+    /** 只允许为当前作品补查。用户开始播放后由 Media3 读取数据，避免再开启独立的探测请求。 */
+    suspend fun videoAspect(item: MediaEntry, owner: String?, probe: Boolean): Float? {
+        val state = playback.value
+        if (state.path != item.path || owner != app.account.username.value) return null
+        if (probe && (state.controller?.playbackState != androidx.media3.common.Player.STATE_IDLE ||
+                state.error != null || state.wantsPlay)) return null
+        return app.frames.aspect(item, owner, probe)
+    }
+
     val options = app.preferences.options.stateIn(scope, SharingStarted.Eagerly, Options())
 
     val timer = app.memory.timer.asStateFlow()

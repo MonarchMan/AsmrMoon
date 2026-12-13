@@ -2,11 +2,12 @@ package dev.asmrmoon.data.cache
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.media.MediaDataSource
 import android.media.MediaMetadataRetriever
 import androidx.core.graphics.get
 import androidx.core.graphics.scale
-import dev.asmrmoon.data.remote.AsmrMoonApi
+import dev.asmrmoon.data.remote.DirectoryAccess
 import dev.asmrmoon.data.remote.checked
 import dev.asmrmoon.data.remote.dto.FileRequest
 import dev.asmrmoon.model.MediaEntry
@@ -45,8 +46,12 @@ internal fun firstHlsResource(base: HttpUrl, playlist: String, partial: Boolean 
 }
 
 /** 按账号与路径缓存视频缩略帧。网络准备和原生解码分别限流，避免列表阻塞播放。 */
-internal class VideoFrameCache(context: Context, private val api: AsmrMoonApi, http: OkHttpClient) {
+internal class VideoFrameCache(
+    context: Context, private val api: DirectoryAccess, http: OkHttpClient,
+    private val sessionScope: () -> String?,
+) {
     private val directory = File(context.cacheDir, "video-frames")
+    private val aspects = VideoAspectCache(File(context.cacheDir, "video-aspects"))
     // CDN 可能先于连接池关闭空闲连接。允许 OkHttp 重新连接，沿用取帧字节和超时上限。
     private val client = http.newBuilder().callTimeout(6, TimeUnit.SECONDS)
         .followSslRedirects(false).retryOnConnectionFailure(true).build()
@@ -79,11 +84,12 @@ internal class VideoFrameCache(context: Context, private val api: AsmrMoonApi, h
         return bytes
     }
 
-    suspend fun bytes() = withContext(Dispatchers.IO) { lock.withLock { trimFrames() } }
+    suspend fun bytes() = withContext(Dispatchers.IO) { lock.withLock { trimFrames() + aspects.bytes() } }
     suspend fun clear() = withContext(Dispatchers.IO) {
         lock.withLock {
             generation++
             misses.clear()
+            aspects.clear()
             directory.deleteRecursively()
         }
     }
@@ -97,18 +103,62 @@ internal class VideoFrameCache(context: Context, private val api: AsmrMoonApi, h
             ?.also { trace("disk hit") }
     }
 
-    /** 相同条目串行复查磁盘缓存，清理前启动的旧请求不得回写。 */
-    suspend fun load(item: MediaEntry, owner: String?): File? = withContext(Dispatchers.IO) {
+    /** 1、媒体服务记录实际显示比例。密码目录不写入，切换账号或清理期间开始的旧任务不回填。 */
+    suspend fun rememberPlayback(path: String, ratio: Float) {
         val epoch = generation
+        withContext(Dispatchers.IO) {
+            val scope = sessionScope() ?: return@withContext
+            lock.withLock {
+                if (epoch == generation && scope == sessionScope() && !api.protected(path)) {
+                    aspects.put(aspectKey(scope, path), ratio, measured = true)
+                }
+            }
+        }
+    }
+
+    /** 2、优先读画幅索引。升级前已经生成的本地帧保留完整画面，只读 JPEG 头，不用站点裁切图猜方向。 */
+    suspend fun aspect(item: MediaEntry, owner: String?, probe: Boolean): Float? = withContext(Dispatchers.IO) {
+        if (!canRead(item)) return@withContext null
+        val scope = sessionScope() ?: return@withContext null
+        val key = aspectKey(scope, item.path)
+        lock.withLock { aspects.get(key) }?.let { return@withContext it }
+        cached(item, owner)?.let { file ->
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(file.path, bounds)
+            metadataAspect(bounds.outWidth, bounds.outHeight, 0)?.let { return@withContext it }
+        }
+        if (!probe) return@withContext null
+        // 2.a、仅展开的暂停视频才补查。与封面共享路径锁，拿到锁后再检查有无取帧结果。
+        request(item, owner, metadataOnly = true)
+        lock.withLock { if (scope == sessionScope()) aspects.get(key) else null }
+    }
+
+    private fun canRead(item: MediaEntry) =
+        (item.kind == MediaType.VIDEO || item.kind == MediaType.HLS) &&
+            !item.unavailable && item.restriction == null && !api.protected(item.path)
+
+    suspend fun load(item: MediaEntry, owner: String?): File? = withContext(Dispatchers.IO) {
+        request(item, owner, metadataOnly = false)
+    }
+
+    /** 3、相同条目串行复查磁盘缓存，清理前启动的旧请求不得回写。仅探测画幅时不解码缩略帧。 */
+    private suspend fun request(item: MediaEntry, owner: String?, metadataOnly: Boolean): File? = coroutineScope {
+        if (!canRead(item)) return@coroutineScope null
+        val epoch = generation
+        val scope = sessionScope()
+        val key = scope?.let { aspectKey(it, item.path) }
         val file = frameFile(item, owner)
         val name = file.name
+        val missKey = if (metadataOnly) "aspect:$name" else name
         val start = android.os.SystemClock.elapsedRealtime()
         // 同路径复用一次取帧，只有提交文件与清理缓存需要全局写锁。
         paths[name.hashCode() and paths.lastIndex].withLock {
-            if (cached(item, owner) != null) return@withLock file
+            if (!metadataOnly && cached(item, owner) != null) return@withLock file
+            if (metadataOnly && (key == null || lock.withLock { aspects.get(key) } != null ||
+                    misses.get(missKey)?.fresh(MINUTE) == true)) return@withLock null
             if (misses.get(name)?.fresh(10 * MINUTE) == true) return@withLock null
             slots.withPermit {
-                if (epoch != generation) return@withPermit null
+                if (epoch != generation || scope != sessionScope() || !canRead(item)) return@withPermit null
                 val ready = android.os.SystemClock.elapsedRealtime()
                 var stage = "api"
                 try {
@@ -120,11 +170,18 @@ internal class VideoFrameCache(context: Context, private val api: AsmrMoonApi, h
                     ensureActive()
                     val resolved = android.os.SystemClock.elapsedRealtime()
                     stage = "media"
-                    val bitmap = extract(raw, item.kind == MediaType.HLS)
+                    val bitmap = extract(raw, item.kind == MediaType.HLS, metadataOnly) { aspect ->
+                        lock.withLock {
+                            ensureActive()
+                            if (key != null && epoch == generation && scope == sessionScope() && canRead(item)) {
+                                aspects.put(key, aspect, measured = false)
+                            }
+                        }
+                    } ?: return@withPermit null
                     try {
                         lock.withLock commit@{
                             ensureActive()
-                            if (epoch != generation) return@commit null
+                            if (epoch != generation || scope != sessionScope() || !canRead(item)) return@commit null
                             directory.mkdirs()
                             val temp = File(directory, "pending")
                             temp.outputStream().use { if (!bitmap.compress(Bitmap.CompressFormat.JPEG, 82, it)) throw IOException() }
@@ -137,7 +194,7 @@ internal class VideoFrameCache(context: Context, private val api: AsmrMoonApi, h
                 } catch (e: Exception) {
                     ensureActive()
                     trace("$stage ${e.javaClass.simpleName} after ${android.os.SystemClock.elapsedRealtime()-ready}ms")
-                    lock.withLock { if (epoch == generation) misses.put(name, Timed(Unit)) }
+                    lock.withLock { if (epoch == generation) misses.put(missKey, Timed(Unit)) }
                     null
                 }
             }
@@ -171,7 +228,9 @@ internal class VideoFrameCache(context: Context, private val api: AsmrMoonApi, h
     }
 
     /** 2、先准备媒体首块，再占用解码名额。最多两个解码器，其他请求可并行等待网络。 */
-    private suspend fun extract(url: HttpUrl, hls: Boolean): Bitmap {
+    private suspend fun extract(
+        url: HttpUrl, hls: Boolean, metadataOnly: Boolean, onAspect: suspend (Float) -> Unit,
+    ): Bitmap? {
         val job = currentCoroutineContext().job
         val source = if (hls) hlsSegment(url, job) else url
         val data = RangeSource(client, source, job, hls)
@@ -182,26 +241,30 @@ internal class VideoFrameCache(context: Context, private val api: AsmrMoonApi, h
                 // 2.a、关键帧较大或片头全黑时，沿用同一份首块和剩余读取预算继续探测。
                 if (preview != null) {
                     try {
-                        return@withPermit decode(preview, true)
+                        return@withPermit decode(preview, true, metadataOnly, onAspect)
                     } catch (e: Exception) {
                         job.ensureActive()
                         if (e !is IOException && e !is RuntimeException) throw e
                         trace("retry with extended TS prefix")
                     }
                 }
-                decode(data, hls)
+                decode(data, hls, metadataOnly, onAspect)
             }
         } finally { data.close() }
     }
 
     /** 3、按预览尺寸解码，跳过黑帧，完整画面交给各视口居中裁切。 */
-    private fun decode(data: MediaDataSource, hls: Boolean): Bitmap {
+    private suspend fun decode(
+        data: MediaDataSource, hls: Boolean, metadataOnly: Boolean, onAspect: suspend (Float) -> Unit,
+    ): Bitmap? {
         val retriever = MediaMetadataRetriever()
         try {
             retriever.setDataSource(data)
             val w = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: throw IOException()
             val h = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: throw IOException()
-            if (w <= 0 || h <= 0) throw IOException()
+            val rotation = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0
+            onAspect(metadataAspect(w, h, rotation) ?: throw IOException())
+            if (metadataOnly) return null
             val scale = minOf(1f, 640f / maxOf(w, h))
             val width = (w * scale).toInt().coerceAtLeast(1)
             val height = (h * scale).toInt().coerceAtLeast(1)
@@ -212,7 +275,9 @@ internal class VideoFrameCache(context: Context, private val api: AsmrMoonApi, h
                 } else {
                     if (w.toLong() * h > 4_194_304L) throw IOException()
                     val full = retriever.getFrameAtTime(time, sync) ?: continue
-                    full.scale(width, height).also { if (it !== full) full.recycle() }
+                    val rotated = rotation % 180 != 0
+                    full.scale(if (rotated) height else width, if (rotated) width else height)
+                        .also { if (it !== full) full.recycle() }
                 } ?: continue
                 if ((1..7).any { x -> (1..7).any { y ->
                     val rgb = frame[x * frame.width / 8, y * frame.height / 8]

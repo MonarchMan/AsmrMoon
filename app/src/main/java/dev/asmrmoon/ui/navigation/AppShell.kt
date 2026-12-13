@@ -54,6 +54,7 @@ import dev.asmrmoon.ui.mine.MineScreen
 import dev.asmrmoon.ui.player.FullPlayer
 import dev.asmrmoon.ui.player.MiniPlayer
 import dev.asmrmoon.ui.player.PlayerSheet
+import dev.asmrmoon.ui.player.rememberVideoPresentation
 import dev.asmrmoon.ui.theme.PlayerTheme
 import dev.asmrmoon.ui.theme.SystemBarAppearance
 import dev.asmrmoon.ui.theme.nightColors
@@ -145,7 +146,7 @@ internal class ShellState(val playerTabs: PagerState, val selectPlayerTab: (Int)
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, inboxRequest: Boolean, consumed: () -> Unit) {
-    val playback by vm.player.playback.collectAsStateWithLifecycle()
+    val live by vm.player.playback.collectAsStateWithLifecycle()
     val favorites by vm.library.favorites.collectAsStateWithLifecycle()
     val username by vm.account.username.collectAsStateWithLifecycle()
     val authBusy by vm.account.authBusy.collectAsStateWithLifecycle()
@@ -165,6 +166,14 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, inboxRequest: B
             notices.showSnackbar(it)
         }
     } } }
+    val current = live.path?.let { path -> ui.thumbnail?.takeIf { it.path == path } ?: media(path) }
+    val path = current?.path
+    val full = ui.expanded && current != null
+    var preferAudio by remember(path) { mutableStateOf(path?.let(vm.player::audioOnly) ?: false) }
+    // 已换成无声视频的同路径文件仍展示画面，避免旧偏好遮住唯一可用轨道。
+    val audioOnly = preferAudio && (!live.videoReady || live.audioAvailable)
+    val playback = rememberVideoPresentation(vm.player, live, current, username,
+        visible = full && !audioOnly && playerTabs.currentPage == 1 && !authBusy)
     var restoreFull by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(playback.controller, expandRequest) {
         if (playback.controller != null) {
@@ -261,8 +270,6 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, inboxRequest: B
         }
         signedIn = username != null
     }
-    val current = playback.path?.let { path -> ui.thumbnail?.takeIf { it.path == path } ?: media(path) }
-    val full = ui.expanded && current != null
     LaunchedEffect(full) { if (!full) playerTabs.scrollToPage(1) }
     val playerMotion = updateTransition(full, label = "播放层")
     val playerOpen = playerMotion.animateFloat({
@@ -275,10 +282,6 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, inboxRequest: B
         ?: Overlay.Community.takeIf { ui.community && username != null }
     val activity = androidx.activity.compose.LocalActivity.current as dev.asmrmoon.MoonActivity
     val pip by activity.smallWindow
-    val path = current?.path
-    var preferAudio by remember(path) { mutableStateOf(path?.let(vm.player::audioOnly) ?: false) }
-    // 已换成无声视频的同路径文件仍展示画面，避免旧偏好遮住唯一可用轨道。
-    val audioOnly = preferAudio && (!playback.videoReady || playback.audioAvailable)
     val visibleVideo = full && playerTabs.currentPage == 1 && ui.actions == null && overlay == null && ui.panel == null && playback.videoReady && !audioOnly
     val videoItem = current?.kind == MediaType.VIDEO || current?.kind == MediaType.HLS
     val theatre = full && videoItem && !audioOnly && overlay == null && ui.fullscreenVideo

@@ -187,6 +187,14 @@ class PlaybackService : MediaSessionService(), Player.Listener {
 
     override fun onEvents(player: Player, events: Player.Events) {
         if (events.containsAny(Player.EVENT_TRACKS_CHANGED, Player.EVENT_MEDIA_ITEM_TRANSITION)) applyVideoPreference()
+        // 服务在后台也能换曲。首帧和分辨率变化时记录真实画幅，空尺寸和纯音频不能抹掉历史结果。
+        if (events.containsAny(Player.EVENT_VIDEO_SIZE_CHANGED, Player.EVENT_RENDERED_FIRST_FRAME)) {
+            val path = player.currentMediaItem?.mediaId
+            val ratio = player.videoSize.let { videoAspectRatio(it.width, it.height, it.pixelWidthHeightRatio) }
+            if (path != null && ratio != null && player.currentTracks.isTypeSelected(C.TRACK_TYPE_VIDEO)) {
+                scope.launch { app.frames.rememberPlayback(path, ratio) }
+            }
+        }
         if (events.containsAny(Player.EVENT_TIMELINE_CHANGED, Player.EVENT_POSITION_DISCONTINUITY,
                 Player.EVENT_IS_PLAYING_CHANGED, Player.EVENT_PLAY_WHEN_READY_CHANGED,
                 Player.EVENT_PLAYBACK_STATE_CHANGED, Player.EVENT_MEDIA_ITEM_TRANSITION)) {

@@ -24,7 +24,8 @@ import androidx.compose.ui.unit.dp
 import androidx.media3.common.Player
 import dev.asmrmoon.MoonActivity
 import dev.asmrmoon.ui.components.Glyph
-import dev.asmrmoon.ui.components.MoonArt
+import androidx.compose.ui.layout.ContentScale
+import dev.asmrmoon.ui.components.Cover
 import dev.asmrmoon.util.media
 import dev.asmrmoon.ui.navigation.Shell
 import kotlinx.coroutines.delay
@@ -62,11 +63,11 @@ internal fun VideoStage(shell: Shell, activity: MoonActivity, modifier: Modifier
         outlineVariant = Color.White.copy(alpha = .28f)) }
     Box(modifier.background(Color.Black).videoBounds(shell.ui)) {
         VideoSurface(player, Modifier.matchParentSize(), crop = fullscreen && crop, playing = state.playing)
-        // 恢复队列时播放器尚未准备，先沿用作品封面。视频开始准备后让出整个画面。
-        if (!fullscreen && player.playbackState == Player.STATE_IDLE && !state.wantsPlay) {
+        // 暂停恢复时封面沿用视频的等比适应方式，竖向内容保留上下边缘，详情与全屏不再各自裁切。
+        if (player.playbackState == Player.STATE_IDLE && !state.wantsPlay) {
             state.path?.let { path ->
                 val item = shell.ui.thumbnail?.takeIf { it.path == path } ?: media(path)
-                MoonArt(item, Modifier.matchParentSize())
+                if (item != null) Cover(item, Modifier.matchParentSize(), ContentScale.Fit)
             }
         }
         Box(Modifier.matchParentSize().pointerInput(state.path, state.seekable) {

@@ -35,6 +35,8 @@ class PlaybackController(private val app: MoonApp) : Player.Listener {
     override fun onEvents(player: Player, events: Player.Events) = update(player, events.contains(Player.EVENT_TIMELINE_CHANGED))
 
     private fun update(player: Player, rebuildQueue: Boolean = true) {
+        // 队列跳转时上一条的 Surface 可能仍在显示。仅当前条目已选中视频轨时采纳播放器尺寸。
+        val videoReady = player.currentTracks.isTypeSelected(C.TRACK_TYPE_VIDEO) && player.playbackState != Player.STATE_IDLE
         mutable.value = PlaybackState(
             controller = player,
             path = player.currentMediaItem?.mediaId,
@@ -45,9 +47,11 @@ class PlaybackController(private val app: MoonApp) : Player.Listener {
             next = if (player.mediaItemCount > 1) player.nextMediaItemIndex else C.INDEX_UNSET,
             wantsPlay = player.playWhenReady && player.playbackState != Player.STATE_ENDED && player.playerError == null,
             seekable = player.isCurrentMediaItemSeekable,
-            videoAspect = player.videoSize.let { videoAspectRatio(it.width, it.height, it.pixelWidthHeightRatio) },
+            videoAspect = if (videoReady) player.videoSize.let {
+                videoAspectRatio(it.width, it.height, it.pixelWidthHeightRatio)
+            } else null,
             audioAvailable = player.currentTracks.isTypeSupported(C.TRACK_TYPE_AUDIO),
-            videoReady = player.currentTracks.isTypeSelected(C.TRACK_TYPE_VIDEO) && player.playbackState != Player.STATE_IDLE,
+            videoReady = videoReady,
             playing = player.isPlaying,
             loading = player.playbackState == Player.STATE_BUFFERING,
             error = player.playerError?.let { app.memory.error ?: "播放失败，请重试或切换曲目" },

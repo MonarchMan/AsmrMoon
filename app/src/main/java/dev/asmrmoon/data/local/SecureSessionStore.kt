@@ -50,6 +50,13 @@ class SecureSessionStore(context: Context) : SessionStore {
 
     override fun deviceDigest() = prefs.getString("device_digest", null)
 
+    /** 离线恢复画幅时沿用登录设备摘要。旧会话没有摘要时等待账号确认，不借用游客的缓存。仅在 IO 线程调用。 */
+    internal fun videoScope(username: String?): String? {
+        if (!prefs.contains("session")) return "guest"
+        return deviceDigest()?.let { "session:$it" }
+            ?: username?.takeUnless { it == "已保存的账号" }?.let { "account:$it" }
+    }
+
     override fun begin(token: String, deviceDigest: String?) = persist(token, deviceDigest)
 
     override fun write(token: String?) = persist(token, if (token != null) deviceDigest() else null)

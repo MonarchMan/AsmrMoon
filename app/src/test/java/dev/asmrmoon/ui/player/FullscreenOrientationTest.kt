@@ -7,7 +7,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 
-/** 全屏只使用解码后的实际显示比例，加载占位和异常尺寸均不触发旋转。 */
+/** 全屏使用已确认的显示比例，加载占位和异常尺寸均不触发旋转。 */
 class FullscreenOrientationTest {
     @Test fun portraitAndSquareStayUpright() {
         for (width in listOf(720, 1080, 1920)) {

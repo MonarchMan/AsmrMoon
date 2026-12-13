@@ -24,7 +24,7 @@ val LocalArtwork = compositionLocalOf<Artwork?> { null }
 
 /** 先查本机帧，再给站点缩略图优先展示的机会。候选地址切换不会打断已排队的取帧。 */
 @Composable
-fun Cover(item: MediaEntry, modifier: Modifier) {
+fun Cover(item: MediaEntry, modifier: Modifier, contentScale: ContentScale = ContentScale.Crop) {
     if (item.kind == MediaType.AUDIO || item.unavailable) return
     val config = LocalArtwork.current
     val app = LocalContext.current.applicationContext as MoonApp
@@ -40,10 +40,10 @@ fun Cover(item: MediaEntry, modifier: Modifier) {
                 checked = true
             }
             if (cached != null) AsyncImage(cached, null, modifier,
-                alignment = Alignment.Center, contentScale = ContentScale.Crop)
+                alignment = Alignment.Center, contentScale = contentScale)
             else if (checked) {
                 var loaded by remember { mutableStateOf(false) }
-                RemoteCover(item, modifier, app, config) { loaded = it }
+                RemoteCover(item, modifier, app, config, contentScale) { loaded = it }
                 // 仅按文件名推测的 WebP 常常不存在。短暂停留后并行取帧，滚过或图片先到即取消。
                 if (!loaded) LaunchedEffect(Unit) {
                     delay(if (item.thumbnail.isNullOrBlank()) 90L else 450L)
@@ -51,12 +51,13 @@ fun Cover(item: MediaEntry, modifier: Modifier) {
                 }
             }
         }
-    } else RemoteCover(item, modifier, app, config)
+    } else RemoteCover(item, modifier, app, config, contentScale)
 }
 
 /** 按顺序显示该资源自己的图片。仅缓存明确的 404，网络错误仍允许下一次加载。 */
 @Composable
 private fun RemoteCover(item: MediaEntry, modifier: Modifier, app: MoonApp, config: Artwork?,
+                        contentScale: ContentScale,
                         onLoaded: (Boolean) -> Unit = {}) {
     val missing = app.resourcesCache.missingImages
     val urls = remember(config, item) {
@@ -74,7 +75,7 @@ private fun RemoteCover(item: MediaEntry, modifier: Modifier, app: MoonApp, conf
                     else diskCacheKey("art:$bucket:$url")
                 }.build()
             }
-            AsyncImage(request, null, modifier, alignment = Alignment.Center, contentScale = ContentScale.Crop,
+            AsyncImage(request, null, modifier, alignment = Alignment.Center, contentScale = contentScale,
                 onSuccess = { onLoaded(true) },
                 onError = { error ->
                     if ((error.result.throwable as? coil.network.HttpException)?.response?.code == 404) {

@@ -18,7 +18,7 @@ data class PlaybackState(
     val loading: Boolean = false,
     val error: String? = null,
 ) {
-    /** 首帧前用 16:9 布局占位。全屏方向只读取实际画幅，避免竖向视频先横转再恢复。 */
+    /** 播放器和本地记录均无有效画幅时才用 16:9 占位，占位值不能参与全屏方向判断。 */
     val aspect: Float get() = videoAspect ?: (16f / 9)
 }
 

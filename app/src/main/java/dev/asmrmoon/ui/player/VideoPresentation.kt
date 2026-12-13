@@ -33,12 +33,41 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.media3.common.Player
 import dev.asmrmoon.MoonActivity
 import dev.asmrmoon.model.MediaEntry
+import dev.asmrmoon.model.MediaType
 import dev.asmrmoon.model.title
+import dev.asmrmoon.playback.PlaybackState
 import dev.asmrmoon.ui.components.Cover
 import dev.asmrmoon.ui.components.MoonArt
 import dev.asmrmoon.ui.navigation.Shell
 import dev.asmrmoon.ui.navigation.ShellState
 import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
+
+/** 详情、全屏和小窗共用解析结果，首帧到达时由实时尺寸接管。切换作品时丢弃上一次查询的结果。 */
+@Composable
+internal fun rememberVideoPresentation(
+    player: PlayerState, live: PlaybackState, item: MediaEntry?, owner: String?, visible: Boolean,
+): PlaybackState {
+    if (item == null || (item.kind != MediaType.VIDEO && item.kind != MediaType.HLS)) return live
+    var known by remember(item.path, owner) { mutableStateOf<Float?>(null) }
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    val probe = visible && !live.loading && !live.wantsPlay && live.error == null &&
+        live.controller?.playbackState == Player.STATE_IDLE
+    LaunchedEffect(item, owner, live.videoAspect, probe, lifecycle) {
+        // 1、迷你条出现就预读本机索引。短暂撤下视频轨时沿用同一作品已知的比例。
+        if (live.videoAspect != null) known = live.videoAspect
+        if (known == null) known = player.videoAspect(item, owner, probe = false)
+        if (known != null || !probe) return@LaunchedEffect
+        // 2、给封面加载一次复用数据的机会。收起、退后台、切歌或开始播放均取消补查。
+        lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
+            if (known == null) {
+                delay(500)
+                known = player.videoAspect(item, owner, probe = true)
+            }
+        }
+    }
+    return if (live.videoAspect == null && known != null) live.copy(videoAspect = known) else live
+}
 
 /** 提供系统进入小窗动画的起始矩形。 */
 internal fun Modifier.videoBounds(ui: ShellState) = onGloballyPositioned {
@@ -74,7 +103,7 @@ internal fun VideoTheatre(activity: MoonActivity, shell: Shell, pip: Boolean) {
             }
         }
     }
-    // 2、等待真实画幅，连续播放跨方向的视频时原位调整。小窗的方向由系统控制。
+    // 2、已知画幅即可确定方向，未知时等待取帧或播放器回报。小窗的方向由系统控制。
     val orientation = fullscreenOrientation(shell.playback.videoAspect)
     LaunchedEffect(activity, pip, orientation) {
         if (!pip && orientation != null && activity.requestedOrientation != orientation) {
