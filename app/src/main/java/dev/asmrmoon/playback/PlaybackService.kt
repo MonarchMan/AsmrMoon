@@ -4,7 +4,7 @@ import android.app.PendingIntent
 import android.content.Intent
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.HttpDataSource
-import androidx.media3.exoplayer.DefaultLoadControl
+import android.net.ConnectivityManager
 import android.os.SystemClock
 import androidx.media3.common.*
 import androidx.media3.common.util.UnstableApi
@@ -28,6 +28,7 @@ import kotlinx.coroutines.flow.collectLatest
 class PlaybackService : MediaSessionService(), Player.Listener {
     private lateinit var session: MediaSession
     private lateinit var player: ExoPlayer
+    private lateinit var loadControl: StreamLoadControl
     private val app get() = application as MoonApp
     private val memory get() = app.memory
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -76,8 +77,9 @@ class PlaybackService : MediaSessionService(), Player.Listener {
             val lastChoice = failedDecoder[mime]
             if (lastChoice == null) codecs else codecs.sortedBy { it.name == lastChoice }
         }
+        loadControl = StreamLoadControl(getSystemService(ConnectivityManager::class.java))
         player = ExoPlayer.Builder(this, renderers)
-            .setLoadControl(DefaultLoadControl.Builder().setBackBuffer(30_000, true).build())
+            .setLoadControl(loadControl)
             .setMediaSourceFactory(DefaultMediaSourceFactory(data))
             .setAudioAttributes(AudioAttributes.DEFAULT, true)
             .setHandleAudioBecomingNoisy(true)
@@ -95,11 +97,7 @@ class PlaybackService : MediaSessionService(), Player.Listener {
         updateCover()
         scope.launch {
             app.preferences.options.collect {
-                player.repeatMode = when (it.mode) {
-                    Mode.ONE -> Player.REPEAT_MODE_ONE
-                    Mode.ALL -> Player.REPEAT_MODE_ALL
-                    else -> Player.REPEAT_MODE_OFF
-                }
+                player.repeatMode = it.mode.mediaRepeatMode
                 player.shuffleModeEnabled = it.mode == Mode.RANDOM
                 player.setPlaybackSpeed(it.speed)
             }
@@ -209,6 +207,7 @@ class PlaybackService : MediaSessionService(), Player.Listener {
         player.removeListener(this)
         session.release()
         player.release()
+        loadControl.close()
         super.onDestroy()
     }
 }

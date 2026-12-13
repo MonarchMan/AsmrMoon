@@ -26,6 +26,13 @@ private val favoriteKey = stringPreferencesKey("favorite_destination")
 private val gridKey = booleanPreferencesKey("grid_enabled")
 private val oldAuthorGridKey = booleanPreferencesKey("grid_authors")
 
+/** 旧版列表循环并入顺序播放。显式保存的模式优先于更早版本遗留的单曲循环开关。 */
+internal fun Preferences.playbackMode(): Mode {
+    val saved = this[modeKey]
+    if (saved == "ALL") return Mode.ORDER
+    return Mode.entries.find { it.name == saved } ?: if (this[repeatKey] == true) Mode.ONE else Mode.ORDER
+}
+
 class AppPreferences(context: Context) {
     private val preferences = context.preferences
     val destination = preferences.data.map { prefs ->
@@ -44,13 +51,10 @@ class AppPreferences(context: Context) {
     suspend fun changeAppearance(value: Appearance) {
         preferences.edit { it[appearanceKey] = value.name }
     }
-    private fun Preferences.mode() = Mode.entries.find { it.name == this[modeKey] }
-        ?: if (this[repeatKey] == true) Mode.ONE else Mode.ORDER
-
-    val options = preferences.data.map { Options(it.mode(), it[speedKey] ?: 1f) }
+    val options = preferences.data.map { Options(it.playbackMode(), it[speedKey] ?: 1f) }
 
     suspend fun cycleMode() {
-        preferences.edit { it[modeKey] = it.mode().nextMode().name }
+        preferences.edit { it[modeKey] = it.playbackMode().nextMode().name }
     }
 
     suspend fun configure(options: Options) {

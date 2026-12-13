@@ -1,5 +1,6 @@
 package dev.asmrmoon.playback
 
+import androidx.media3.common.Player
 import dev.asmrmoon.model.MediaEntry
 import dev.asmrmoon.model.MediaType
 import dev.asmrmoon.model.Mode
@@ -9,8 +10,14 @@ import org.junit.Test
 
 class QueueTest {
     @Test fun modeCyclesOnceThroughEachSetting() {
-        val modes = generateSequence(Mode.ORDER) { it.nextMode() }.take(5).toList()
-        assertEquals(listOf(Mode.ORDER, Mode.ONE, Mode.ALL, Mode.RANDOM, Mode.ORDER), modes)
+        val modes = generateSequence(Mode.ORDER) { it.nextMode() }.take(4).toList()
+        assertEquals(listOf(Mode.ORDER, Mode.ONE, Mode.RANDOM, Mode.ORDER), modes)
+    }
+
+    @Test fun defaultOrderWrapsWithoutChangingRepeatOneOrShuffle() {
+        assertEquals(Player.REPEAT_MODE_ALL, Mode.ORDER.mediaRepeatMode)
+        assertEquals(Player.REPEAT_MODE_ONE, Mode.ONE.mediaRepeatMode)
+        assertEquals(Player.REPEAT_MODE_OFF, Mode.RANDOM.mediaRepeatMode)
     }
 
     @Test fun queueKeepsDisplayedOrderWithoutDuplicatePathsOrFolders() {

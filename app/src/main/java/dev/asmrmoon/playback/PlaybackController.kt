@@ -40,8 +40,9 @@ class PlaybackController(private val app: MoonApp) : Player.Listener {
             path = player.currentMediaItem?.mediaId,
             queue = if (rebuildQueue) List(player.mediaItemCount) { player.getMediaItemAt(it).mediaId } else mutable.value.queue,
             index = player.currentMediaItemIndex,
-            previous = player.previousMediaItemIndex,
-            next = player.nextMediaItemIndex,
+            // 单条队列仍可自动重播，但没有其他作品可手动切换，保留按钮禁用和滑动回弹。
+            previous = if (player.mediaItemCount > 1) player.previousMediaItemIndex else C.INDEX_UNSET,
+            next = if (player.mediaItemCount > 1) player.nextMediaItemIndex else C.INDEX_UNSET,
             wantsPlay = player.playWhenReady && player.playbackState != Player.STATE_ENDED && player.playerError == null,
             seekable = player.isCurrentMediaItemSeekable,
             aspect = player.videoSize.let { if (it.height > 0 && it.width > 0)

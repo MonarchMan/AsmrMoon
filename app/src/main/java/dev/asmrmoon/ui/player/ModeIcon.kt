@@ -9,6 +9,5 @@ internal val Mode.icon: ImageVector
     get() = when (this) {
         Mode.ORDER -> Icons.Rounded.FormatListNumbered
         Mode.ONE -> Icons.Rounded.RepeatOne
-        Mode.ALL -> Icons.Rounded.Repeat
         Mode.RANDOM -> Icons.Rounded.Shuffle
     }

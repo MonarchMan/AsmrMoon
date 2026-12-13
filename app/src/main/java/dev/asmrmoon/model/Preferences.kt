@@ -1,6 +1,7 @@
 package dev.asmrmoon.model
 
-enum class Mode(val title: String) { ORDER("顺序播放"), ONE("单曲循环"), ALL("列表循环"), RANDOM("随机播放") }
+/** 顺序播放按队列顺序首尾相接。枚举顺序同时决定播放器按钮和设置的展示顺序。 */
+enum class Mode(val title: String) { ORDER("顺序播放"), ONE("单曲循环"), RANDOM("随机播放") }
 
 fun Mode.nextMode() = Mode.entries[(ordinal + 1) % Mode.entries.size]
 
