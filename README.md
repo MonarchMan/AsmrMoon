@@ -1,6 +1,18 @@
-# AsmrMoon
+<p align="center">
+  <img src="assets/logo.svg" width="96" height="96" alt="AsmrMoon 应用图标">
+</p>
 
-面向 ASMR Moon 公开资源的 Android 客户端。最低 Android 8.0（API 26），编译及目标 SDK 为 37。应用 ID 为 `dev.asmrmoon`。
+<h1 align="center">AsmrMoon</h1>
+
+<p align="center">
+  在 Android 上浏览和播放 <a href="https://asmrmoon.com/">ASMR Moon</a> 的公开音视频。
+</p>
+
+[![观看 AsmrMoon 产品介绍，预览晨光和月夜两种主题](assets/preview.jpg)](assets/AsmrMoon-Preview-01.mp4)
+
+<p align="center">
+  <a href="assets/AsmrMoon-Preview-01.mp4">▶ 观看 18 秒产品介绍</a> · 1080p · 60 fps · <a href="assets/AsmrMoon-Preview-01.mp4?raw=true">下载 MP4</a>
+</p>
 
 ## Moonlight
 
@@ -43,6 +55,8 @@
 App 使用 Android 系统网络和 DNS。如果浏览器正常而客户端在连接阶段超时，请检查两者的分应用网络设置。客户端的包名是 `dev.asmrmoon`。恢复网络后刷新目录，客户端会重新尝试获取封面配置和已保存的登录身份。
 
 ## 本地开发
+
+最低支持 Android 8.0（API 26），编译及目标 SDK 为 37。应用 ID 为 `dev.asmrmoon`。
 
 用 Android Studio 打开仓库根目录，安装 Android SDK Platform 37.2，选择内置 JDK，等待 Gradle 同步后运行 `app`。命令行构建使用 Gradle Wrapper，SDK 位置来自 `ANDROID_HOME` 或未提交的 `local.properties`。当前工程使用 Android Gradle Plugin 9.5.3 内置的 Kotlin 支持。
 

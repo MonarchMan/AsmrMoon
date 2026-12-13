@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" width="96" height="96">
+  <title>AsmrMoon</title>
+  <rect width="48" height="48" rx="11" fill="#262344"/>
+  <path fill="#D3C7FF" d="M24,9a15,15 0,1 0,15,17A13,13 0,0 1,24,9Z"/>
+  <path fill="#86E4D1" d="M32,10L33.6,15.4L39,17L33.6,18.6L32,24L30.4,18.6L25,17L30.4,15.4Z"/>
+</svg>
