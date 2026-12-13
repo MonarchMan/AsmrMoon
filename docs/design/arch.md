@@ -63,7 +63,7 @@ MoonApp 负责进程级组装。播放服务无须依赖页面即可取流。部
 
 **资料和安全**　登录时在写入加密令牌的同一个偏好事务中写入设备标识摘要。轮换令牌保留摘要，注销时同步清除。恢复旧会话时允许读设备列表，找不到本机时禁止远程退出。退出设备前仓库重新获取会话列表核对目标。用户名和密码修改保留已有第三方绑定，成功后清除本地会话。图片选择器的 URI 在本机采样、转正并重新编码，用户确认后才上传。
 
-[MoonApp](../../app/src/main/java/dev/asmrmoon/MoonApp.kt) 在进程内延迟提供基础 HTTP 客户端、账号会话、媒体仓库、本地库和播放记忆。[MainActivity](../../app/src/main/java/dev/asmrmoon/MainActivity.kt) 负责边到边显示及 Compose 宿主。AppShell 接管导航、窗口适配、返回和覆盖层，服务可在没有前台页面时独立运行。
+[MoonApp](../../app/src/main/java/dev/asmrmoon/MoonApp.kt) 在进程内延迟提供基础 HTTP 客户端、账号会话、媒体仓库、本地库和播放记忆。[MainActivity](../../app/src/main/java/dev/asmrmoon/MainActivity.kt) 保留桌面和最近任务入口，仅转交支持的链接、分享和通知动作。[MoonActivity](../../app/src/main/java/dev/asmrmoon/MoonActivity.kt) 是应用内的 Compose 宿主，负责边到边显示和画中画。AppShell 接管导航、窗口适配、返回和覆盖层，服务可在没有前台页面时独立运行。
 
 | 生命周期 | 创建与持有 | 结束时的处理 |
 | --- | --- | --- |
@@ -102,7 +102,7 @@ MoonApp 负责进程级组装。播放服务无须依赖页面即可取流。部
 - **返回次序。** 输入法、临时确认或面板、视频全屏、完整播放器、栈内子页、非听听根页回听听根页，最后交给系统。草稿未提交时先确认。面板不相互堆叠，危险动作确认除外。
 - **恢复。** 仅保存路径、ID、查询与来源。中文、空格、井号和百分号按单独路由参数编码一次。不可访问的目的地退回最近可用上级。窗口变化只调整布局，不创建新队列。
 
-目录 NavHost 使用子返回分发器。播放器或独立详情覆盖目录时暂停该分发器，退场完成后恢复。播放器内的作品详情与播控由同一个 HorizontalPager 承载，切换标签不会压入目录栈。
+目录 NavHost 使用子返回分发器。播放器或独立详情覆盖目录时暂停该分发器，退场完成后恢复。播放器内的作品详情与播控由同一个 HorizontalPager 承载，切换标签不会压入目录栈。`PlayerLayout` 先测量底部控制区，再把剩余空间分给作品信息与画面。画幅变化只调整画面尺寸，只有作品信息超出可用高度时才启用局部滚动。
 
 每个目录导航条目分别持有浏览和搜索的 BrowseViewModel，两组列表独立保留分页与位置。点击搜索区外的空白和系统返回共用收起动作，恢复当前目录的列表位置。页内搜索以 `parent` 指定搜索起点，`scope` 指定条目类型。搜索缓存按账号、起点、类型和关键词隔离，仅驻留内存。
 
@@ -141,7 +141,7 @@ MoonApp 负责进程级组装。播放服务无须依赖页面即可取流。部
 
 [AsmrMoonApi](../../app/src/main/java/dev/asmrmoon/data/remote/AsmrMoonApi.kt) 声明站点接口。AccountRepository 派生带拦截器的客户端，[NetworkClient](../../app/src/main/java/dev/asmrmoon/data/remote/NetworkClient.kt) 为 [ChatApi](../../app/src/main/java/dev/asmrmoon/data/remote/ChatApi.kt) 从无站点凭据的基础客户端独立派生连接，均关闭自动重定向。媒体数据源使用基础客户端，Coil 独立取图。目标确保任意第三方域均不收到站点 Authorization。
 
-响应先判断传输与 HTTP 状态，再检查业务码和数据形态。读取详情要求非空 data，写操作成功时可能没有 data。标签查询的合法空结果按接口处理。错误保留所属服务、操作和可恢复性，禁止把解析失败显示成“暂无数据”。
+响应先判断传输与 HTTP 状态，再检查业务码和数据形态。读取详情要求非空 data，写操作成功时可能没有 data。世界根目录复用标签缓存，取前四个有效标签作为快捷入口。LibraryTarget 记录是否直接选中标签，LibraryPanel 据此将返回目标设为目录或标签全集。标签查询的合法空结果按接口处理。错误保留所属服务、操作和可恢复性，禁止把解析失败显示成“暂无数据”。
 
 ### 2.7 用户认证模块
 
@@ -165,13 +165,30 @@ MoonApp 负责进程级组装。播放服务无须依赖页面即可取流。部
 | [PlaybackMemory](../../app/src/main/java/dev/asmrmoon/playback/PlaybackMemory.kt) | 断点、队列、同步偏好、定时状态 | 进程共享，只有定时保留在内存 |
 | [ListeningTracker](../../app/src/main/java/dev/asmrmoon/playback/ListeningTracker.kt) | 计量真实播放、串行发送会话事件 | 统计错误不阻断解码 |
 
-[PlaybackQueue](../../app/src/main/java/dev/asmrmoon/playback/PlaybackQueue.kt) 提供队列筛选和完成位置规则，[SleepTimer](../../app/src/main/java/dev/asmrmoon/playback/SleepTimer.kt) 定义定时状态。播放顺序由 Media3 时间线管理，不另建并行队列。完整播放器点击模式按钮时，AppPreferences 在一次 DataStore 事务内切换到下一个模式。播放服务订阅同一份设置，不重建队列。目标将 PlayerBar 中分散的播放调用收敛到控制入口，保留视频渲染所需的 Player 绑定。
+[PlaybackQueue](../../app/src/main/java/dev/asmrmoon/playback/PlaybackQueue.kt) 提供队列筛选和完成位置规则，[SleepTimer](../../app/src/main/java/dev/asmrmoon/playback/SleepTimer.kt) 定义定时状态。播放顺序由 Media3 时间线管理，不另建并行队列。唱片外框与中心轴在绘制层缓存，只有封面图层随播放状态旋转。完整播放器点击模式按钮时，AppPreferences 在一次 DataStore 事务内切换到下一个模式。播放服务订阅同一份设置，不重建队列。目标将 PlayerBar 中分散的播放调用收敛到控制入口，保留视频渲染所需的 Player 绑定。
 
 播放器的普通视频、全屏和系统画中画共用一个 MediaController。AppShell 切换视频输出位置，Activity 管理画中画参数，全屏展示层管理系统栏和方向。PlaybackMemory 按逻辑路径保存画面偏好。PlaybackService 在存在受支持的音轨时按偏好停用视频轨道，恢复画面时重新启用。服务保留约 30 秒的回退缓冲，按关键帧边界回收。解码器初始化失败时 Media3 尝试后备解码器，运行中失败且存在候选时，每种 MIME 在同一服务内最多自动重新准备一次。PlaybackService 使用本地缓存帧生成带月亮角标的媒体元数据封面。
 
+[StreamLoadControl](../../app/src/main/java/dev/asmrmoon/playback/StreamLoadControl.kt) 根据实际选中的轨道与系统网络计费状态管理向前缓冲。非计费网络的视频目标为 90 秒，低于 60 秒时恢复补充，倍速播放时由 Media3 调整补充阈值。计费状态未知、计费网络、音频及仅听模式沿用 50 秒目标。达到内存阈值可提前停载，分片边界会带来少量偏差。切换网络时保留已读内容，起播和重新缓冲沿用 Media3 的门槛。
+
+**视频画幅恢复**
+
+1. `PlaybackController` 只采纳当前视频轨的显示尺寸。Media3 已处理旋转，按像素宽高比修正后直接用于展示。`PlaybackService` 在首帧或尺寸变化时异步记录真实比例，后台切歌也能更新。
+2. 迷你条恢复队列时优先读本地画幅索引。旧版未建立索引的作品可以从未裁切的本地缩略帧头部取得比例。站点封面可能经过裁切，不作为尺寸来源。
+3. 展开暂停视频且仍无画幅时，等待 500 ms 让已有取帧任务先行，再按需读取元数据。探测复用缩略帧的路径锁、鉴权和分段读取预算，得到尺寸即停止，不调用播放器的准备、播放或定位操作。收起、切歌或开始播放时取消等待。
+4. 播放详情、全屏与画中画共用解析结果。尺寸未知时，16∶9 只用于布局占位，保持当前全屏方向。媒体就绪后实测比例优先，退出全屏或进入画中画时恢复原方向策略。
+
+迷你条、播放详情和全屏通过 MediaController 的 `bufferedPosition` 读取当前作品的实际缓冲终点。播放或仍在加载时定期采样，暂停且预读停止后由会话事件唤醒。切换作品、拖动定位及总时长未知时，时间轴不推测已读范围，也不计入队列下一首的缓冲。
+
+进入画中画时，系统将栈顶 MoonActivity 移入小窗，主任务保留 MainActivity。从最近任务返回时，入口优先找回原有宿主，避免创建第二个播放器界面或重新准备媒体。根页返回将主任务移到后台，避免再次触发入口。
+
+1. 视频可见时，MoonActivity 将作品显示名交给入口绘制 [PlayerTaskPreview](../../app/src/main/java/dev/asmrmoon/ui/player/PlayerTaskPreview.kt)。Android 11 及以上允许下层预绘制，前景播放器仍完整覆盖底层。离开视频后关闭预绘制。
+2. 手动进入时，入口等待静态预览完成一帧再将主任务移到后台，避免桌面保存空窗口。预览只绘制本地山水图和作品信息，无需播放地址或第二个视频输出。
+3. Home 手势沿用系统画中画流程，桌面可选择保留切换前的播放页快照。系统最终决定最近任务显示的缩略图。
+
 ### 2.9 本地存储模块
 
-目录缓存保存服务端原序。用户指定名称或修改时间排序后，浏览页顺次加载当前目录其余分页，在后台排序直接条目，播放队列采用屏幕上的顺序。搜索、历史与站点收藏保留各自的顺序。
+目录缓存保存服务端原序。DirectorySort 把站点默认、名称和修改时间的双向排序组成一个循环。用户切换到名称或修改时间排序后，浏览页顺次加载当前目录其余分页，在后台排序直接条目，播放队列采用屏幕上的顺序。搜索、历史与站点收藏保留各自的顺序。
 
 Room 保存可查询的本地收藏，DataStore 保存收藏位置、模式与速度，SharedPreferences 保存轻量恢复快照和加密凭据。每份数据只经负责组件写入。页面可订阅变化，不直接拼接存储键。既有格式、清除范围和升级规则见第 4 章。
 
@@ -184,6 +201,7 @@ Room 保存可查询的本地收藏，DataStore 保存收藏位置、模式与�
 1. 先查本地帧。没有命中时尝试 HTTPS 缩略图和专属 WebP。站点未给出缩略图时，条目停留 90 ms 后即可并行取帧。有缩略图时给它 450 ms 的优先时间。图片先到或条目离屏会取消取帧任务。
 2. 相同路径复用结果。最多 4 项同时准备媒体地址与首块数据，最多 2 个解码器同时工作。HLS 从主清单和媒体清单各读最多 8 KiB 的开头，丢弃被截断的行，跳过加密、分片初始化段和字节范围清单。
 3. MPEG-TS 先用 256 KiB 的首块提取关键帧，失败时复用首块继续按需读取。MP4 可跳读尾部索引。每项媒体合计读取最多 1 MiB，失败保留视频图标。画面裁切仅在展示时进行。
+4. 取帧时先读取编码宽高与旋转标记，90° 和 270° 交换宽高。即使关键帧全黑，也可保留有效尺寸。[VideoAspectCache](../../app/src/main/java/dev/asmrmoon/data/cache/VideoAspectCache.kt) 使用会话与逻辑路径的组合摘要，最多保存 512 条，30 天内有效。播放器实测记录优先于取帧估算。密码目录不落盘，索引随视频缩略帧一起统计和清理。
 
 目标按控件显示尺寸解码，列表复用按逻辑路径绑定；旧请求晚到不得覆盖新作品。动态取色只对完整播放器进行，失败保留主题色。图片缓存可清理，不能影响收藏或断点。
 
@@ -443,7 +461,7 @@ sequenceDiagram
 1. 上一首和下一首采用播放器提供的真实索引，不能在随机模式下简单加减一。
 2. 定位其他曲目时读取其保存进度。
 3. 越界忽略。同曲已结束时从默认位置重新播放。
-4. 本首结束规则优先。否则由循环、随机和可用下一项决定继续、重播或结束。
+4. 「本首结束」定时优先暂停。顺序播放使用 Media3 的 `REPEAT_MODE_ALL`，播放到队尾后自动回到第一首，手动切歌也沿用时间线的首尾索引。仅有一首时仍自动重播，控制器禁用手动切歌。单曲循环使用 `REPEAT_MODE_ONE`，随机播放仅开启乱序。
 5. 手动换曲保留旧进度，自动完成时旧断点清零。
 6. 同路径自动重播由统计器识别为 replay，不重复新增历史行。
 7. 切换封面时按路径校验迟到结果。
@@ -849,7 +867,7 @@ DAO 返回收藏列表的 Flow。写入后观察者收到新列表，重复添�
 
 | 持有者 | 持久内容 | 默认值与恢复 |
 | --- | --- | --- |
-| AppPreferences · DataStore | `playback` 中的 `mode`、`speed`、`appearance`、`grid_enabled` | 默认顺序、1 倍速。无有效模式时兼容旧 `repeat_one` |
+| AppPreferences · DataStore | `playback` 中的 `mode`、`speed`、`appearance`、`grid_enabled` | 默认顺序、1 倍速。旧模式 `ALL` 按顺序播放读取，缺失或未知模式时兼容旧 `repeat_one` |
 | PlaybackMemory · SharedPreferences | `paths`、`current`、`position:<path>` | 队列按数组顺序恢复，当前路径必须在队列中，缺省位置为 0 毫秒 |
 | HistoryRepository 和 PlaybackMemory · SharedPreferences | `recent`、`sync` | 最近 150 条，最新在前。同步默认开启，实际发送另需有效身份与签名 |
 | AccountRepository · 私有存储 | 设备客户端标识、加密会话 | 客户端标识跨启动复用。令牌需解密并通过身份校验 |
@@ -1034,7 +1052,8 @@ stateDiagram-v2
 
 ```text
 app/src/main/java/dev/asmrmoon/
-  MainActivity.kt                  Compose 宿主
+  MainActivity.kt                  桌面、最近任务与外部路由入口
+  MoonActivity.kt                  Compose 宿主与画中画
   MoonApp.kt                       进程级组装
   data/
     remote/                        站点、社区接口和网络客户端
