@@ -45,8 +45,7 @@ class PlaybackController(private val app: MoonApp) : Player.Listener {
             next = if (player.mediaItemCount > 1) player.nextMediaItemIndex else C.INDEX_UNSET,
             wantsPlay = player.playWhenReady && player.playbackState != Player.STATE_ENDED && player.playerError == null,
             seekable = player.isCurrentMediaItemSeekable,
-            aspect = player.videoSize.let { if (it.height > 0 && it.width > 0)
-                it.width * it.pixelWidthHeightRatio / it.height else 16f / 9 },
+            videoAspect = player.videoSize.let { videoAspectRatio(it.width, it.height, it.pixelWidthHeightRatio) },
             audioAvailable = player.currentTracks.isTypeSupported(C.TRACK_TYPE_AUDIO),
             videoReady = player.currentTracks.isTypeSelected(C.TRACK_TYPE_VIDEO) && player.playbackState != Player.STATE_IDLE,
             playing = player.isPlaying,

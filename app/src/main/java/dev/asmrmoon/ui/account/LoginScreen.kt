@@ -18,7 +18,7 @@ import androidx.compose.foundation.text.input.TextObfuscationMode
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import dev.asmrmoon.ui.components.BackChevron
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -136,7 +136,7 @@ internal fun LoginScreen(shell: Shell, site: Boolean) {
     )
     Column(Modifier.fillMaxSize().padding(horizontal = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(Modifier.fillMaxWidth().heightIn(min = 52.dp), contentAlignment = Alignment.CenterStart) {
-            Glyph(Icons.AutoMirrored.Rounded.ArrowBack, "返回", action = shell::back)
+            BackChevron(shell::back)
         }
         dev.asmrmoon.ui.components.RefreshArea(settingsLoading && settings == null, { vm.fetchArtwork(force = true) }) {
             Column(Modifier.widthIn(max = 440.dp).fillMaxWidth().verticalScroll(scroll)

@@ -2,7 +2,10 @@ package dev.asmrmoon.ui.mine
 
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Group
 import androidx.compose.material.icons.automirrored.rounded.*
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
@@ -14,6 +17,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.asmrmoon.playback.SleepTimer
+import dev.asmrmoon.ui.components.GroupDivider
+import dev.asmrmoon.ui.components.NameText
+import dev.asmrmoon.ui.theme.PageLight
+import dev.asmrmoon.ui.theme.roseTint
+import dev.asmrmoon.ui.theme.skyTint
+import dev.asmrmoon.ui.theme.colors
 import dev.asmrmoon.ui.account.Avatar
 import dev.asmrmoon.ui.account.LevelRing
 import dev.asmrmoon.domain.levelInfo
@@ -53,9 +62,9 @@ internal fun MineScreen(shell: Shell) {
         catch (e: Exception) { shell.ui.message("资料暂时不可用，下拉重试") }
         finally { updating = false }
     }
-    PageList(shell, "我的", actions = {
+    PageList(shell, "我的", light = PageLight.Mine, actions = {
         if (user != null) dev.asmrmoon.ui.community.InboxBell(shell)
-        Glyph(Icons.Rounded.Settings, "设置") { shell.nav.navigate("settings") { launchSingleTop = true } } },
+        Glyph(Icons.Outlined.Settings, "设置") { shell.nav.navigate("settings") { launchSingleTop = true } } },
         refreshing = updating, refresh = if (user == null) null else ({ refresh++ })) {
         item {
             Row(Modifier.fillMaxWidth().clickable(enabled = !busy) { shell.account() }.padding(vertical = 16.dp),
@@ -63,28 +72,45 @@ internal fun MineScreen(shell: Shell) {
                 val level = remember(stats) { stats?.levelInfo() }
                 if (user == null) AccountMark(Modifier.size(56.dp)) else LevelRing(level?.progress) { Avatar(user, profile) }
                 Column(Modifier.weight(1f)) {
-                    Text(when { busy -> "正在验证账号"; user == "已保存的账号" -> "账号待验证"
+                    NameText(when { busy -> "正在验证账号"; user == "已保存的账号" -> "账号待验证"
                         else -> user ?: "登录 ASMR Moon" }, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
                     val info = stats
-                    Label(listOfNotNull(level?.let { "Lv.${it.level} ${it.name}" },
-                        (info?.actual_played_seconds ?: info?.played_seconds)?.let { "已听 " + duration(it.toLong()) })
-                        .joinToString(" · ").ifEmpty { if (busy) "请稍候" else if (user == null) "游客可收听并使用本地收藏" else "查看个人资料" }, lines = 2)
+                    FlowRow(Modifier.padding(top = 5.dp), verticalArrangement = Arrangement.spacedBy(3.dp),
+                        horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                        if (level != null) Text("Lv. ${level.level}  ${level.name}",
+                            Modifier.background(colors.surfaceVariant, RoundedCornerShape(7.dp)).padding(horizontal = 6.dp),
+                            color = colors.primary, style = MaterialTheme.typography.labelMedium)
+                        val seconds = info?.actual_played_seconds ?: info?.played_seconds
+                        Label(when {
+                            seconds != null -> "已听 " + duration(seconds.toLong())
+                            busy -> "请稍候"
+                            user == null -> "游客可收听并使用本地收藏"
+                            else -> "查看个人资料"
+                        }, lines = 2)
+                    }
                 }
                 Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null)
             }
             Group {
-                MenuRow(Icons.Rounded.FavoriteBorder, "本地收藏", shell.liked.size.toString()) { shell.nav.navigate("library/local") }
-                MenuRow(Icons.Rounded.CloudQueue, "站点收藏") {
+                MenuRow(Icons.Rounded.FavoriteBorder, "本地收藏", shell.liked.size.toString(), roseTint) { shell.nav.navigate("library/local") }
+                GroupDivider()
+                MenuRow(Icons.Rounded.CloudQueue, "站点收藏", tint = skyTint) {
                     if (user == null) shell.account(true) else shell.nav.navigate("library/site")
                 }
+                GroupDivider()
                 MenuRow(Icons.Rounded.History, "播放历史", recent.size.toString()) { shell.nav.navigate("library/history") }
-                if (user != null) MenuRow(Icons.Rounded.Groups, "我的社区", "评论与通知") { shell.ui.community = true }
+                if (user != null) {
+                    GroupDivider()
+                    MenuRow(Icons.Outlined.Group, "我的社区", "评论与通知", colors.secondary) { shell.ui.community = true }
+                }
             }
             Section("收听偏好")
             Group {
                 MenuRow(Icons.Rounded.Bedtime, "睡眠定时", if (timer == SleepTimer.Off) "未开启" else timerLabel(timer)) { shell.panel(Panel.Timer) }
-                MenuRow(Icons.Rounded.Speed, "播放倍速", speedLabel(options.speed)) { shell.panel(Panel.Speed) }
-                MenuRow(options.mode.icon, "播放模式", options.mode.title) { shell.panel(Panel.ModePicker) }
+                GroupDivider()
+                MenuRow(Icons.Rounded.Speed, "播放倍速", speedLabel(options.speed), skyTint) { shell.panel(Panel.Speed) }
+                GroupDivider()
+                MenuRow(options.mode.icon, "播放模式", options.mode.title, colors.secondary) { shell.panel(Panel.ModePicker) }
             }
         }
     }

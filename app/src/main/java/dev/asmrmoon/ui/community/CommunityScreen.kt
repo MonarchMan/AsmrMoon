@@ -8,6 +8,8 @@ import dev.asmrmoon.data.repository.notificationKinds
 import dev.asmrmoon.data.repository.validUser
 import dev.asmrmoon.domain.resourceUrl
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.verticalScroll
@@ -174,13 +176,18 @@ internal fun Community(chat: CommentRepository, inbox: InboxState, openInbox: ()
         }
     }) {
         Column {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(feed == Feed.MINE, { select(Feed.MINE) }, { Text("我的评论") }, enabled = !writing)
-                FilterChip(false, openInbox, { Text(unread?.takeIf { it > 0 }?.let { "消息通知 · $it" } ?: "消息通知") }, enabled = !writing)
+            FlowRow(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface, RoundedCornerShape(18.dp))
+                .padding(horizontal = 8.dp, vertical = 3.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                TextButton({ select(Feed.MINE) }, enabled = !writing, colors = ButtonDefaults.textButtonColors(
+                    containerColor = if (feed == Feed.MINE) MaterialTheme.colorScheme.surfaceVariant
+                        else MaterialTheme.colorScheme.surface)) { Text("我的评论") }
+                TextButton(openInbox, enabled = !writing) {
+                    Text(unread?.takeIf { it > 0 }?.let { "消息通知 · $it" } ?: "消息通知")
+                }
             }
             if (feed == Feed.MINE) OutlinedTextField(query, { query = it; reset() },
                 Modifier.fillMaxWidth().padding(vertical = 8.dp), singleLine = true, enabled = !writing,
-                placeholder = { Text("搜索我的评论") })
+                shape = RoundedCornerShape(16.dp), placeholder = { Text("搜索我的评论") })
             else Text(feed.title, Modifier.padding(vertical = 10.dp), style = MaterialTheme.typography.titleMedium)
             if (writing) LinearProgressIndicator(Modifier.fillMaxWidth())
             error?.let { RetryHint(it) }

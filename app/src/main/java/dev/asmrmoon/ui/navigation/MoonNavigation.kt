@@ -12,9 +12,9 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Explore
-import androidx.compose.material.icons.rounded.Headphones
-import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.outlined.Explore
+import androidx.compose.material.icons.outlined.Headphones
+import androidx.compose.material.icons.outlined.PersonOutline
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -28,9 +28,9 @@ import androidx.compose.ui.unit.sp
 import dev.asmrmoon.ui.theme.colors
 
 private val destinations = listOf(
-    "听听" to Icons.Rounded.Headphones,
-    "世界" to Icons.Rounded.Explore,
-    "我的" to Icons.Rounded.Person,
+    "听听" to Icons.Outlined.Headphones,
+    "世界" to Icons.Outlined.Explore,
+    "我的" to Icons.Outlined.PersonOutline,
 )
 
 @Composable

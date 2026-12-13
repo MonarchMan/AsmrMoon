@@ -5,6 +5,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import dev.asmrmoon.ui.components.Group
+import dev.asmrmoon.ui.components.GroupDivider
+import dev.asmrmoon.ui.theme.skyTint
 import dev.asmrmoon.ui.components.MenuRow
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -74,7 +76,8 @@ internal fun ProfileScreen(shell: Shell) {
                 error?.let { RetryHint(it) }
                 Group {
                     MenuRow(Icons.Rounded.ManageAccounts, "资料与安全") { shell.nav.navigate("security") }
-                    MenuRow(Icons.Rounded.Devices, "登录设备") { shell.nav.navigate("devices") }
+                    GroupDivider()
+                    MenuRow(Icons.Rounded.Devices, "登录设备", tint = skyTint) { shell.nav.navigate("devices") }
                 }
                 stats?.let { LevelCard(it) }
                 Row(verticalAlignment = Alignment.CenterVertically) {

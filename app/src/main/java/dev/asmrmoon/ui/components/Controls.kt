@@ -7,6 +7,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.*
 import androidx.compose.material.icons.rounded.*
@@ -14,6 +15,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -45,7 +47,7 @@ internal fun Header(title: String, back: (() -> Unit)? = null, compact: Boolean 
     val size by androidx.compose.animation.core.animateFloatAsState(if (large) 32f else 20f, label = "标题字号")
     Row(Modifier.fillMaxWidth().heightIn(min = height),
         verticalAlignment = Alignment.CenterVertically) {
-        if (back != null) Glyph(Icons.AutoMirrored.Rounded.ArrowBack, "返回", action = back)
+        if (back != null) BackChevron(back)
         NameText(title, Modifier.weight(1f), fontSize = size.sp,
             fontWeight = FontWeight.Bold)
         actions()
@@ -54,21 +56,34 @@ internal fun Header(title: String, back: (() -> Unit)? = null, compact: Boolean 
 
 @Composable
 internal fun Section(title: String, action: @Composable () -> Unit = {}) {
-    Row(Modifier.fillMaxWidth().padding(top = 14.dp).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(title, Modifier.weight(1f), fontWeight = FontWeight.SemiBold, fontSize = 19.sp)
+    Row(Modifier.fillMaxWidth().padding(top = 6.dp).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(title, Modifier.weight(1f), fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
         action()
     }
 }
 
 internal val MenuRowInset = 14.dp
 
+/** 共用单折线返回图标，保留系统方向镜像、读屏标签及 48 dp 热区。 */
 @Composable
-internal fun MenuRow(icon: ImageVector, title: String, value: String = "", onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).heightIn(min = 58.dp).padding(horizontal = MenuRowInset),
+internal fun BackChevron(back: () -> Unit) =
+    Glyph(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, "返回", action = back)
+
+/** 功能图标使用同色浅底，行内容不随图标着色。 */
+@Composable
+internal fun MenuIcon(icon: ImageVector, tint: Color = colors.primary) {
+    Box(Modifier.size(32.dp).background(tint.copy(alpha = .11f), RoundedCornerShape(10.dp)), Alignment.Center) {
+        Icon(icon, null, Modifier.size(20.dp), tint = tint)
+    }
+}
+
+@Composable
+internal fun MenuRow(icon: ImageVector, title: String, value: String = "", tint: Color = colors.primary, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).heightIn(min = 54.dp).padding(horizontal = MenuRowInset, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Icon(icon, null, tint = colors.primary)
-        Text(title, Modifier.weight(1f))
-        if (value.isNotBlank()) Label(value, Modifier.widthIn(max = 130.dp))
+        MenuIcon(icon, tint)
+        Text(title, Modifier.weight(1f), fontSize = 15.sp, lineHeight = 21.sp)
+        if (value.isNotBlank()) NameText(value, Modifier.widthIn(max = 112.dp), color = colors.onSurfaceVariant, fontSize = 13.sp)
         Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = colors.onSurfaceVariant, modifier = Modifier.size(18.dp))
     }
 }

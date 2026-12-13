@@ -19,6 +19,7 @@ import dev.asmrmoon.model.MediaType
 import dev.asmrmoon.model.title
 import dev.asmrmoon.ui.navigation.Shell
 import dev.asmrmoon.ui.theme.colors
+import dev.asmrmoon.ui.theme.selectedSurface
 import dev.asmrmoon.util.modifiedDate
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.*
@@ -64,18 +65,26 @@ internal fun ResourceMeta(entry: MediaEntry, shell: Shell) {
 }
 
 @Composable
-internal fun TrackRow(entry: MediaEntry, shell: Shell, source: List<MediaEntry>, subtitle: String? = null, cloud: Boolean = false, showAuthor: Boolean = true) {
+internal fun TrackRow(entry: MediaEntry, shell: Shell, source: List<MediaEntry>, subtitle: String? = null,
+    cloud: Boolean = false, showAuthor: Boolean = true, groupIndex: Int? = null, preview: Boolean = false) {
     val folder = entry.kind == MediaType.FOLDER
     val active = shell.playback.path == entry.path
     val author = authorOf(entry)
     val open = resourceOpen(entry, shell, source, cloud)
-    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable(onClick = open)
-        .heightIn(min = 72.dp), verticalAlignment = Alignment.CenterVertically) {
+    val grouped = groupIndex != null
+    val coverSize = if (grouped) 46.dp else 52.dp
+    val container = if (groupIndex == null) Modifier.clip(RoundedCornerShape(14.dp))
+        else Modifier.resourceGroup(groupIndex, if (preview) minOf(3, source.size) else source.size)
+    Row(Modifier.fillMaxWidth().then(container)
+        .then(if (active) Modifier.background(selectedSurface(if (grouped) colors.surface else colors.background)) else Modifier)
+        .clickable(onClick = open).then(if (grouped) Modifier.padding(start = 12.dp, end = 3.dp) else Modifier)
+        .heightIn(min = if (grouped) 66.dp else 72.dp), verticalAlignment = Alignment.CenterVertically) {
         if (folder && author == null) {
-            Box(Modifier.size(52.dp).clip(RoundedCornerShape(12.dp)).background(colors.surfaceVariant), Alignment.Center) {
-                Icon(Icons.Rounded.Folder, null, Modifier.size(32.dp), tint = colors.primary)
+            Box(Modifier.size(coverSize).clip(RoundedCornerShape(13.dp)).background(colors.surfaceVariant), Alignment.Center) {
+                Icon(if (grouped) Icons.Rounded.FolderOpen else Icons.Rounded.Folder, null,
+                    Modifier.size(if (grouped) 28.dp else 32.dp), tint = colors.primary)
             }
-        } else MoonArt(entry, Modifier.size(52.dp), author?.path == entry.path)
+        } else MoonArt(entry, Modifier.size(coverSize), author?.path == entry.path)
         Column(Modifier.weight(1f).padding(horizontal = 12.dp, vertical = 6.dp)) {
             NameText(entry.title, fontWeight = FontWeight.Medium,
                 color = if (active) colors.primary else colors.onSurface)
@@ -86,16 +95,16 @@ internal fun TrackRow(entry: MediaEntry, shell: Shell, source: List<MediaEntry>,
                         color = colors.onSurfaceVariant, fontSize = MaterialTheme.typography.bodySmall.fontSize)
                 } else Label(description)
             }
-            ResourceMeta(entry, shell)
+            if (!preview || entry.restriction != null || entry.unavailable) ResourceMeta(entry, shell)
         }
         val date = remember(entry.modified) { modifiedDate(entry.modified) }
         val inlineDate = folder && (author == null || author.path == entry.path)
-        if (inlineDate && date != null) UpdatedDate(date)
+        if (inlineDate && !preview && date != null) UpdatedDate(date)
         Column(horizontalAlignment = Alignment.End) {
-            if (!inlineDate && date != null) UpdatedDate(date, Modifier.padding(end = 10.dp))
+            if (!inlineDate && !preview && date != null) UpdatedDate(date, Modifier.padding(end = 10.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (active) Icon(Icons.Rounded.GraphicEq, "当前作品", tint = colors.primary)
-                if (!folder) FavoriteButton(shell, entry, cloud)
+                if (!folder && !preview) FavoriteButton(shell, entry, cloud)
                 ResourceMenu(shell, entry, source, cloud)
             }
         }

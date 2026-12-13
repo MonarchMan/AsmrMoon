@@ -18,10 +18,14 @@ import dev.asmrmoon.ui.components.describe
 import dev.asmrmoon.ui.navigation.Shell
 import kotlinx.coroutines.CancellationException
 
+/** 从根目录直达标签作品时，返回直接回到原目录；从标签全集进入时保留上一级。 */
+internal data class LibraryTarget(val mode: String, val label: SiteLabel? = null)
+
 @Composable
-internal fun LibraryPanel(mode: String, shell: Shell, close: () -> Unit) {
+internal fun LibraryPanel(target: LibraryTarget, shell: Shell, close: () -> Unit) {
+    val mode = target.mode
     val vm = shell.vm
-    var label by remember { mutableStateOf<SiteLabel?>(null) }
+    var label by remember(target) { mutableStateOf(target.label) }
     var labels by remember { mutableStateOf<List<SiteLabel>>(emptyList()) }
     var authors by remember { mutableStateOf<List<FavoriteAuthor>>(emptyList()) }
     var tagged by remember { mutableStateOf<List<MediaEntry>>(emptyList()) }
@@ -42,8 +46,9 @@ internal fun LibraryPanel(mode: String, shell: Shell, close: () -> Unit) {
             error = describe(e)
         } finally { loading = false }
     }
-    androidx.activity.compose.BackHandler(label != null && shell.ui.detail == null && shell.ui.actions == null) { label = null }
-    FullPage({ if (label == null) close() else label = null }, label?.name ?: mode) {
+    val nested = label != null && target.label == null
+    androidx.activity.compose.BackHandler(nested && shell.ui.detail == null && shell.ui.actions == null) { label = null }
+    FullPage({ if (nested) label = null else close() }, label?.name ?: mode) {
         RefreshArea(loading, { retry++ }) {
         LazyColumn(Modifier.fillMaxSize()) {
             error?.let { item { RetryHint(it) } }

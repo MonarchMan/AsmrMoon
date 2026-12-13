@@ -9,7 +9,18 @@ import java.time.ZoneOffset
 import java.util.Locale
 
 /** 默认保留站点顺序。两个可选字段均支持反向排列，未知时间始终排在同类末尾。 */
-internal enum class DirectoryOrder(val title: String) { ORIGINAL("站点默认"), NAME("名称"), MODIFIED("修改时间") }
+internal enum class DirectoryOrder { ORIGINAL, NAME, MODIFIED }
+
+/** 目录按钮的单击顺序。名称从 A 到 Z 开始，时间优先展示最近更新，默认顺序无需拉取剩余页。 */
+internal enum class DirectorySort(val field: DirectoryOrder, val descending: Boolean, val label: String) {
+    ORIGINAL(DirectoryOrder.ORIGINAL, false, "站点默认"),
+    NAME_ASC(DirectoryOrder.NAME, false, "名称升序"),
+    NAME_DESC(DirectoryOrder.NAME, true, "名称降序"),
+    NEWEST(DirectoryOrder.MODIFIED, true, "修改时间从新到旧"),
+    OLDEST(DirectoryOrder.MODIFIED, false, "修改时间从旧到新");
+
+    fun next(): DirectorySort = entries[(ordinal + 1) % entries.size]
+}
 
 private val parts = Regex("[0-9]+|[^0-9]+")
 

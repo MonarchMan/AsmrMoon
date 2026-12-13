@@ -12,7 +12,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.shadow
+import dev.asmrmoon.ui.components.compactHeader
+import dev.asmrmoon.ui.theme.PageLight
+import dev.asmrmoon.ui.theme.pageLight
+import dev.asmrmoon.ui.theme.colors
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -42,14 +47,16 @@ internal fun ListenScreen(shell: Shell, favorites: List<MediaEntry>, explore: ()
         (recent + listOfNotNull(active)).mapNotNull(::authorOf).distinctBy { it.path }
     }
     val list = rememberLazyListState()
-    val collapseThreshold = with(LocalDensity.current) { 48.dp.roundToPx() }
-    val compact by remember(list, collapseThreshold) {
-        derivedStateOf { list.firstVisibleItemIndex > 0 || list.firstVisibleItemScrollOffset > collapseThreshold }
-    }
+    val compact by compactHeader(list)
     LaunchedEffect(list) { shell.ui.scrollToTop.collect { list.animateScrollToItem(0) } }
-    Column(Modifier.padding(horizontal = 20.dp)) {
+    Column(Modifier.fillMaxSize().pageLight(PageLight.Listen, list).padding(horizontal = 19.dp)) {
         Header("听听", compact = compact) {
-            Glyph(Icons.Rounded.Bedtime, "睡眠定时") { shell.panel(Panel.Timer) }
+            Box(contentAlignment = Alignment.Center) {
+                Box(Modifier.size(40.dp).background(colors.surface.copy(alpha = .76f), CircleShape))
+                CompositionLocalProvider(LocalContentColor provides colors.primary) {
+                    Glyph(Icons.Rounded.Bedtime, "睡眠定时") { shell.panel(Panel.Timer) }
+                }
+            }
         }
         LazyColumn(state = list, contentPadding = PaddingValues(bottom = 24.dp)) {
             if (authors.isNotEmpty()) item("authors") {
@@ -61,7 +68,8 @@ internal fun ListenScreen(shell: Shell, favorites: List<MediaEntry>, explore: ()
                         authors.take(capacity).forEach { entry ->
                             Column(Modifier.width(tileWidth)
                                 .clickable { shell.folder(entry) }, horizontalAlignment = Alignment.CenterHorizontally) {
-                                MoonArt(entry, Modifier.size(64.dp), true)
+                                MoonArt(entry, Modifier.size(64.dp).shadow(2.dp, CircleShape)
+                                    .border(1.5.dp, colors.surface.copy(alpha = .68f), CircleShape), true)
                                 NameText(entry.name, Modifier.padding(top = 6.dp), fontSize = 13.sp)
                             }
                         }
@@ -77,23 +85,26 @@ internal fun ListenScreen(shell: Shell, favorites: List<MediaEntry>, explore: ()
                         if (queuePreview) shell.panel(Panel.Queue) else shell.nav.navigate("library/history")
                     }) { Text("全部 ›") }
                 }
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    items(tiles, key = { it.path }) { entry ->
-                        Column(Modifier.width(106.dp).clickable {
-                            if (queuePreview) {
-                                vm.player.jump(shell.playback.queue.indexOf(entry.path))
-                                shell.ui.expanded = true
-                            } else if (entry.path == active?.path) {
-                                // 打开当前作品时保留原队列和进度。
-                                shell.ui.expanded = true
-                            } else shell.start(entry, recent)
-                        }) {
-                            MoonArt(entry, Modifier.size(106.dp))
-                            Spacer(Modifier.height(7.dp))
-                            NameText(entry.title, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                            Label(authorOf(entry)?.name ?: entry.name.substringAfterLast('.'))
-                            val ms = vm.library.resumeAt(entry.path)
-                            if (ms > 0) Label("已听 " + clock(ms))
+                BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    val tileSize = ((maxWidth - 24.dp) / 3).coerceIn(82.dp, 124.dp)
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        items(tiles, key = { it.path }) { entry ->
+                            Column(Modifier.width(tileSize).clickable {
+                                if (queuePreview) {
+                                    vm.player.jump(shell.playback.queue.indexOf(entry.path))
+                                    shell.ui.expanded = true
+                                } else if (entry.path == active?.path) {
+                                    // 打开当前作品时保留原队列和进度。
+                                    shell.ui.expanded = true
+                                } else shell.start(entry, recent)
+                            }) {
+                                MoonArt(entry, Modifier.size(tileSize).clip(RoundedCornerShape(15.dp)))
+                                Spacer(Modifier.height(7.dp))
+                                NameText(entry.title, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                                Label(authorOf(entry)?.name ?: entry.name.substringAfterLast('.'))
+                                val ms = vm.library.resumeAt(entry.path)
+                                if (ms > 0) Label("已听 " + clock(ms))
+                            }
                         }
                     }
                 }
@@ -110,7 +121,9 @@ internal fun ListenScreen(shell: Shell, favorites: List<MediaEntry>, explore: ()
             }
             if (favorites.isNotEmpty()) {
                 item { Section("本地收藏") { TextButton({ shell.nav.navigate("library/local") }) { Text("全部 ›") } } }
-                items(favorites.take(3)) { TrackRow(it, shell, favorites) }
+                itemsIndexed(favorites.take(3), key = { _, item -> item.path }) { index, item ->
+                    TrackRow(item, shell, favorites, groupIndex = index, preview = true)
+                }
             }
         }
     }

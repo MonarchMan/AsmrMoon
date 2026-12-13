@@ -16,6 +16,7 @@ import androidx.compose.animation.core.LinearEasing
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.animation.core.tween
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
@@ -45,6 +46,7 @@ import dev.asmrmoon.ui.community.Comments
 import dev.asmrmoon.ui.community.Community
 import dev.asmrmoon.ui.detail.Details
 import dev.asmrmoon.ui.library.LibraryPanel
+import dev.asmrmoon.ui.library.LibraryTarget
 import dev.asmrmoon.ui.library.LibraryScreen
 import dev.asmrmoon.ui.library.SiteConfirmation
 import dev.asmrmoon.ui.listen.ListenScreen
@@ -52,11 +54,16 @@ import dev.asmrmoon.ui.mine.MineScreen
 import dev.asmrmoon.ui.player.FullPlayer
 import dev.asmrmoon.ui.player.MiniPlayer
 import dev.asmrmoon.ui.player.PlayerSheet
+import dev.asmrmoon.ui.theme.PlayerTheme
+import dev.asmrmoon.ui.theme.SystemBarAppearance
+import dev.asmrmoon.ui.theme.nightColors
+import dev.asmrmoon.ui.theme.navigationSurface
 import dev.asmrmoon.ui.settings.SettingsScreen
 import dev.asmrmoon.ui.theme.colors
 import dev.asmrmoon.ui.world.BrowseScreen
 import dev.asmrmoon.ui.world.Location
 import dev.asmrmoon.util.media
+import dev.asmrmoon.model.title
 import kotlinx.coroutines.launch
 
 internal enum class Panel(val title: String) {
@@ -121,14 +128,14 @@ internal class Shell(val vm: MoonViewModel, val nav: NavHostController, val play
 internal class ShellState(val playerTabs: PagerState, val selectPlayerTab: (Int) -> Unit, val message: (String) -> Unit) {
     var accessRequest by mutableStateOf<AccessRequest?>(null)
     var actions by mutableStateOf<Any?>(null)
-    var wideVideo by mutableStateOf(false)
+    var fullscreenVideo by mutableStateOf(false)
     var videoBounds by mutableStateOf<android.graphics.Rect?>(null)
     var expanded by mutableStateOf(false)
     var thumbnail by mutableStateOf<MediaEntry?>(null)
     var panel by mutableStateOf<Panel?>(null)
     var detail by mutableStateOf<DetailSource?>(null)
     var discussion by mutableStateOf<String?>(null)
-    var libraryPanel by mutableStateOf<String?>(null)
+    var libraryPanel by mutableStateOf<LibraryTarget?>(null)
     var community by mutableStateOf(false)
     var inbox by mutableStateOf(false)
     var commentId by mutableStateOf<Long?>(null)
@@ -188,7 +195,7 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, inboxRequest: B
     var switched by remember { mutableStateOf(false) }
     val pageAlpha = remember(tab) { Animatable(if (switched) .55f else 1f) }
     LaunchedEffect(tab) {
-        if (switched) pageAlpha.animateTo(1f, tween(160))
+        if (switched) pageAlpha.animateTo(1f, tween(220))
     }
     val entry by nav.currentBackStackEntryAsState()
     val root = entry?.destination?.route == "root"
@@ -266,7 +273,7 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, inboxRequest: B
         ?: ui.libraryPanel?.let(Overlay::Library)
         ?: Overlay.Inbox.takeIf { ui.inbox && username != null }
         ?: Overlay.Community.takeIf { ui.community && username != null }
-    val activity = androidx.activity.compose.LocalActivity.current as dev.asmrmoon.MainActivity
+    val activity = androidx.activity.compose.LocalActivity.current as dev.asmrmoon.MoonActivity
     val pip by activity.smallWindow
     val path = current?.path
     var preferAudio by remember(path) { mutableStateOf(path?.let(vm.player::audioOnly) ?: false) }
@@ -274,8 +281,11 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, inboxRequest: B
     val audioOnly = preferAudio && (!playback.videoReady || playback.audioAvailable)
     val visibleVideo = full && playerTabs.currentPage == 1 && ui.actions == null && overlay == null && ui.panel == null && playback.videoReady && !audioOnly
     val videoItem = current?.kind == MediaType.VIDEO || current?.kind == MediaType.HLS
-    val theatre = full && videoItem && !audioOnly && overlay == null && ui.wideVideo
-    LaunchedEffect(full, videoItem, audioOnly) { if (!full || !videoItem || audioOnly) ui.wideVideo = false }
+    val theatre = full && videoItem && !audioOnly && overlay == null && ui.fullscreenVideo
+    LaunchedEffect(activity, visibleVideo, current?.title, pip) {
+        if (!pip) activity.prepareTaskPreview(current?.title?.takeIf { visibleVideo })
+    }
+    LaunchedEffect(full, videoItem, audioOnly) { if (!full || !videoItem || audioOnly) ui.fullscreenVideo = false }
     DisposableEffect(activity, visibleVideo, playback.playing, playback.aspect, ui.videoBounds, pip) {
         if (!pip) activity.configurePip(visibleVideo && playback.playing, playback.aspect, ui.videoBounds)
         onDispose { }
@@ -299,7 +309,11 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, inboxRequest: B
     }
     val playerGesture = remember { Animatable(0f) }
     val openness = remember(playerOpen) { derivedStateOf { playerOpen.value * (1f - playerGesture.value) } }
-    Box(Modifier.fillMaxSize().background(colors.background)
+    val playerForeground = full && overlay == null
+    val backdrop by animateColorAsState(if (playerForeground) nightColors.background else colors.background,
+        tween(200), label = "播放页边缘")
+    SystemBarAppearance(backdrop.luminance() < .45f)
+    Box(Modifier.fillMaxSize().background(backdrop)
         .then(if (theatre || pip) Modifier else Modifier.safeDrawingPadding()).clipToBounds()) {
         CompositionLocalProvider(LocalContentColor provides colors.onBackground) {
             Box(Modifier.fillMaxSize().pageDepth(hideWhenCovered = true) { depth * (1f - maxOf(overlayBack.value, manualBack.value)) }
@@ -344,18 +358,24 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, inboxRequest: B
                             }
                         }
                     }
-                    if (current != null) MiniPlayer(shell, current)
-                    if (!WindowInsets.isImeVisible) MoonNavigation(tab, ::switch)
+                    Column(Modifier.fillMaxWidth().navigationSurface()) {
+                        if (current != null) MiniPlayer(shell, current)
+                        if (!WindowInsets.isImeVisible) MoonNavigation(tab, ::switch)
+                    }
                 }
                 playerMotion.AnimatedVisibility(visible = { it }, enter = EnterTransition.None, exit = ExitTransition.None) {
-                    if (current != null) FullPlayer(shell, current, openness, playerBack, audioOnly, theatre || pip) { enabled ->
-                        vm.player.setAudioOnly(current.path, enabled)
-                        preferAudio = enabled
+                    if (current != null) PlayerTheme {
+                        FullPlayer(shell, current, openness, playerBack, audioOnly, theatre || pip) { enabled ->
+                            vm.player.setAudioOnly(current.path, enabled)
+                            preferAudio = enabled
+                        }
                     }
                 }
                 LayerBackHandler(full && overlay == null && !theatre && !pip && ui.panel == null && ui.actions == null, playerGesture) { ui.expanded = false }
 
-                ui.panel?.let { PlayerSheet(shell, it) }
+                ui.panel?.let { panel ->
+                    if (full) PlayerTheme { PlayerSheet(shell, panel) } else PlayerSheet(shell, panel)
+                }
             }
             LayerBackHandler(overlay != null && ui.actions == null, overlayBack) {
                 when (overlay) {
@@ -404,7 +424,7 @@ private sealed interface Overlay {
     data object Inbox : Overlay
     data object Community : Overlay
     data class Discussion(val path: String) : Overlay
-    data class Library(val mode: String) : Overlay
+    data class Library(val target: LibraryTarget) : Overlay
     data class Detail(val source: DetailSource) : Overlay
 }
 
@@ -425,7 +445,7 @@ private fun OverlayContent(page: Overlay, shell: Shell, username: String?) {
         is Overlay.Discussion -> key(page.path, username) {
             Comments(vm.chat, page.path, username != null, ui.commentId, vm::commentImage) { ui.discussion = null; ui.commentId = null }
         }
-        is Overlay.Library -> LibraryPanel(page.mode, shell) { ui.libraryPanel = null }
+        is Overlay.Library -> LibraryPanel(page.target, shell) { ui.libraryPanel = null }
         is Overlay.Detail -> {
             val (item, rows, cloud) = page.source
             val site by vm.library.site.list.collectAsStateWithLifecycle()

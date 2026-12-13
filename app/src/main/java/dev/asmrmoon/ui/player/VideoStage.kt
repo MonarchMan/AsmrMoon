@@ -22,14 +22,16 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.Player
-import dev.asmrmoon.MainActivity
+import dev.asmrmoon.MoonActivity
 import dev.asmrmoon.ui.components.Glyph
+import dev.asmrmoon.ui.components.MoonArt
+import dev.asmrmoon.util.media
 import dev.asmrmoon.ui.navigation.Shell
 import kotlinx.coroutines.delay
 
-/** 详情与横屏共用视频控制层。小窗只附着画面，由系统提供操作。 */
+/** 详情与横竖全屏共用视频控制层。小窗只附着画面，由系统提供操作。 */
 @Composable
-internal fun VideoStage(shell: Shell, activity: MainActivity, modifier: Modifier, fullscreen: Boolean) {
+internal fun VideoStage(shell: Shell, activity: MoonActivity, modifier: Modifier, fullscreen: Boolean) {
     val state = shell.playback
     val player = state.controller ?: return
     var shown by remember(state.path, fullscreen) { mutableStateOf(true) }
@@ -56,10 +58,17 @@ internal fun VideoStage(shell: Shell, activity: MainActivity, modifier: Modifier
         skip = if (forward) "+15 秒" else "−15 秒"
         interaction++
     }
-    val videoColors = remember { darkColorScheme(primary = Color(0xffddd5ff), onSurfaceVariant = Color.White,
+    val videoColors = remember { darkColorScheme(primary = Color(0xffddd5ff), secondary = Color(0xff8cdbca), onSurfaceVariant = Color.White,
         outlineVariant = Color.White.copy(alpha = .28f)) }
     Box(modifier.background(Color.Black).videoBounds(shell.ui)) {
         VideoSurface(player, Modifier.matchParentSize(), crop = fullscreen && crop, playing = state.playing)
+        // 恢复队列时播放器尚未准备，先沿用作品封面。视频开始准备后让出整个画面。
+        if (!fullscreen && player.playbackState == Player.STATE_IDLE && !state.wantsPlay) {
+            state.path?.let { path ->
+                val item = shell.ui.thumbnail?.takeIf { it.path == path } ?: media(path)
+                MoonArt(item, Modifier.matchParentSize())
+            }
+        }
         Box(Modifier.matchParentSize().pointerInput(state.path, state.seekable) {
             detectTapGestures(onTap = { shown = !shown; interaction++ },
                 onDoubleTap = { seek(it.x >= size.width / 2f) })
@@ -74,7 +83,7 @@ internal fun VideoStage(shell: Shell, activity: MainActivity, modifier: Modifier
                         Row(Modifier.align(Alignment.TopCenter).fillMaxWidth().displayCutoutPadding()
                             .padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                             if (fullscreen) {
-                                Glyph(Icons.Rounded.FullscreenExit, "退出全屏") { shell.ui.wideVideo = false }
+                                Glyph(Icons.Rounded.FullscreenExit, "退出全屏") { shell.ui.fullscreenVideo = false }
                                 Text(state.path.orEmpty().substringAfterLast('/'), Modifier.weight(1f),
                                     maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
                                 Glyph(if (crop) Icons.Rounded.FitScreen else Icons.Rounded.CropFree,
@@ -83,7 +92,7 @@ internal fun VideoStage(shell: Shell, activity: MainActivity, modifier: Modifier
                             if (state.videoReady && activity.supportsPip) Glyph(Icons.Rounded.PictureInPictureAlt, "小窗播放") {
                                 if (!activity.enterVideoWindow()) shell.ui.message("请在系统设置中允许画中画")
                             }
-                            if (!fullscreen) Glyph(Icons.Rounded.Fullscreen, "全屏") { shell.ui.wideVideo = true }
+                            if (!fullscreen) Glyph(Icons.Rounded.Fullscreen, "全屏") { shell.ui.fullscreenVideo = true }
                         }
                         Row(Modifier.align(Alignment.Center), horizontalArrangement = Arrangement.spacedBy(16.dp),
                             verticalAlignment = Alignment.CenterVertically) {
@@ -98,6 +107,7 @@ internal fun VideoStage(shell: Shell, activity: MainActivity, modifier: Modifier
                             if (fullscreen && state.seekable) Glyph(Icons.Rounded.FastForward, "快进15秒") { seek(true) }
                         }
                         if (fullscreen) Column(Modifier.align(Alignment.BottomCenter).displayCutoutPadding()
+                            .windowInsetsPadding(WindowInsets.mandatorySystemGestures.only(WindowInsetsSides.Bottom))
                             .widthIn(max = 820.dp).fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)) {
                             state.error?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                             SeekBar(state, player) { scrub = it }

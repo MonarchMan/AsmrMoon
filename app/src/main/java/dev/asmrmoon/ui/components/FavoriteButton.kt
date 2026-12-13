@@ -3,11 +3,13 @@ package dev.asmrmoon.ui.components
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.runtime.*
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.asmrmoon.model.FavoriteDestination
 import dev.asmrmoon.model.MediaEntry
 import dev.asmrmoon.ui.navigation.Shell
+import dev.asmrmoon.ui.theme.roseTint
 
 /** 只在目标包含站点时查询可见资源的收藏状态，账号变化后重新检查。 */
 @Composable
@@ -27,6 +29,8 @@ internal fun favoriteChecked(shell: Shell, item: MediaEntry, knownSite: Boolean 
 @Composable
 internal fun FavoriteButton(shell: Shell, item: MediaEntry, knownSite: Boolean = false) {
     val saved = favoriteChecked(shell, item, knownSite)
-    Glyph(if (saved) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-        if (saved) "取消收藏" else "收藏") { shell.favorite(item, knownSite) }
+    CompositionLocalProvider(LocalContentColor provides if (saved) roseTint else LocalContentColor.current) {
+        Glyph(if (saved) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+            if (saved) "取消收藏" else "收藏") { shell.favorite(item, knownSite) }
+    }
 }

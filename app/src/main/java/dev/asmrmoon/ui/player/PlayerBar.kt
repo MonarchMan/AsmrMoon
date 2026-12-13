@@ -30,12 +30,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -54,6 +58,8 @@ import dev.asmrmoon.model.title
 import dev.asmrmoon.playback.PlaybackState
 import dev.asmrmoon.playback.SleepTimer
 import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import dev.asmrmoon.ui.components.FavoriteButton
@@ -66,6 +72,7 @@ import dev.asmrmoon.ui.navigation.Panel
 import dev.asmrmoon.ui.navigation.pageSurface
 import dev.asmrmoon.ui.navigation.Shell
 import dev.asmrmoon.ui.theme.colors
+import dev.asmrmoon.ui.theme.miniSurface
 import dev.asmrmoon.util.clock
 import dev.asmrmoon.util.media
 import kotlinx.coroutines.delay
@@ -85,15 +92,14 @@ internal fun timerLabel(timer: SleepTimer): String = when (timer) {
     }
 }
 
-/** 暂停时依靠会话事件更新进度；只有播放或缓冲期间才定期采样。 */
-private data class Timeline(val position: Long, val duration: Long, val buffered: Long)
-
+/** 从同一会话读取实际缓冲终点。暂停后仍可能预读，加载停止后只靠事件唤醒。 */
 @Composable
-private fun position(state: PlaybackState): Timeline {
-    val player = state.controller ?: return Timeline(0, 0, 0)
+private fun position(state: PlaybackState): PlaybackTimeline {
+    val player = state.controller ?: return PlaybackTimeline(0, 0, 0)
     val owner = LocalLifecycleOwner.current
-    fun read() = Timeline(player.currentPosition.coerceAtLeast(0), player.duration.coerceAtLeast(0),
-        player.bufferedPosition.coerceAtLeast(0))
+    fun read() = if (player.currentMediaItem?.mediaId == state.path)
+        PlaybackTimeline(player.currentPosition, player.duration, player.bufferedPosition)
+    else PlaybackTimeline(0, 0, 0)
     var time by remember(player, state.path) { mutableStateOf(read()) }
     LaunchedEffect(owner, player, state.path) {
         owner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -105,7 +111,7 @@ private fun position(state: PlaybackState): Timeline {
             try {
                 while (true) {
                     time = read()
-                    if (player.isPlaying || player.playbackState == Player.STATE_BUFFERING) {
+                    if (player.isPlaying || player.isLoading || player.playbackState == Player.STATE_BUFFERING) {
                         kotlinx.coroutines.withTimeoutOrNull(450) { wake.receive() }
                     } else wake.receive()
                 }
@@ -117,10 +123,26 @@ private fun position(state: PlaybackState): Timeline {
 
 @Composable
 private fun ThinProgress(state: PlaybackState, tint: Color) {
-    val (pos, total) = position(state)
-    if (state.loading) LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp), color = tint)
-    else if (total > 0) Box(Modifier.fillMaxWidth().height(2.dp).background(tint.copy(alpha = .2f))) {
-        Box(Modifier.fillMaxHeight().fillMaxWidth((pos.toFloat() / total).coerceIn(0f, 1f)).background(tint))
+    val time = position(state)
+    if (time.duration > 0) ProgressTrack(time, time.position, Modifier.fillMaxWidth().height(2.dp))
+    else if (state.loading) LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp), color = tint)
+}
+
+/** 迷你条、播放页与全屏共用三段轨道。拖动只预览定位，不能把回退区间画成已预读。 */
+@Composable
+private fun ProgressTrack(time: PlaybackTimeline, shown: Long, modifier: Modifier) {
+    val played = colors.primary
+    val loaded = colors.onSurfaceVariant.copy(alpha = .54f)
+    Canvas(modifier.clip(CircleShape).background(colors.outlineVariant)) {
+        fun segment(start: Long, end: Long, color: Color) {
+            val left = time.fraction(start)
+            val right = time.fraction(end)
+            if (right <= left) return
+            val origin = if (layoutDirection == LayoutDirection.Rtl) 1f - right else left
+            drawRect(color, Offset(origin * size.width, 0f), Size((right - left) * size.width, size.height))
+        }
+        if (time.hasBuffer) segment(time.position, time.buffered, loaded)
+        segment(0, shown, played)
     }
 }
 
@@ -144,7 +166,15 @@ private fun PlayButton(shell: Shell, large: Boolean = false) {
                 Icon(it, if (it == icon) label else null, Modifier.size(36.dp))
             }
         }
-    } else Glyph(icon, label, action = shell::toggle)
+    } else {
+        IconButton(onClick = shell::toggle) {
+            Box(Modifier.size(36.dp).background(colors.onBackground, CircleShape), Alignment.Center) {
+                Crossfade(icon, animationSpec = tween(120), label = "迷你播放状态") {
+                    Icon(it, if (it == icon) label else null, Modifier.size(23.dp), tint = colors.background)
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -153,7 +183,7 @@ internal fun MiniPlayer(shell: Shell, item: MediaEntry) {
     var displacement by remember { mutableFloatStateOf(0f) }
     val translation by animateFloatAsState(displacement,
         if (displacement == 0f) spring(dampingRatio = .84f, stiffness = 460f) else snap(), label = "迷你条回弹")
-    Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)
+    Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(top = 8.dp, bottom = 6.dp)
         .semantics {
             customActions = buildList {
                 if (state.previous >= 0) add(CustomAccessibilityAction("上一首") { shell.vm.player.jump(state.previous); true })
@@ -183,12 +213,12 @@ internal fun MiniPlayer(shell: Shell, item: MediaEntry) {
                 }
             } finally { displacement = 0f }
         }.graphicsLayer { translationX = translation }
-        .clip(RoundedCornerShape(16.dp)).background(colors.surfaceVariant)) {
-        Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        .miniSurface(state.playing)) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(start = 10.dp, end = 3.dp), verticalAlignment = Alignment.CenterVertically) {
             Row(Modifier.weight(1f).clickable { shell.ui.expanded = true }.padding(vertical = 9.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Crossfade(item, Modifier.size(44.dp), animationSpec = tween(180), label = "迷你封面") {
-                    MoonArt(it, Modifier.fillMaxSize())
+                    MoonArt(it.takeUnless { track -> track.kind == MediaType.AUDIO }, Modifier.fillMaxSize())
                 }
                 Column(Modifier.weight(1f)) {
                     Crossfade(item.title, animationSpec = tween(160), label = "迷你标题") {
@@ -208,11 +238,12 @@ internal fun MiniPlayer(shell: Shell, item: MediaEntry) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun SeekBar(state: PlaybackState, player: Player, onScrub: (Boolean) -> Unit = {}) {
-    val (pos, total, buffered) = position(state)
+    val time = position(state)
+    val total = time.duration
     var scrub by remember(state.path) { mutableStateOf<Float?>(null) }
     var remaining by rememberSaveable { mutableStateOf(true) }
     LaunchedEffect(scrub != null) { onScrub(scrub != null) }
-    val shown = scrub?.toLong() ?: pos
+    val shown = scrub?.toLong() ?: time.position
     val focus by animateFloatAsState(if (scrub != null) 1f else 0f, tween(120), label = "拖动进度")
     Column {
         val interaction = remember(state.path) { androidx.compose.foundation.interaction.MutableInteractionSource() }
@@ -224,16 +255,13 @@ internal fun SeekBar(state: PlaybackState, player: Player, onScrub: (Boolean) ->
         }
         slider.value = shown.coerceIn(0L, total.coerceAtLeast(0L)).toFloat()
         Slider(state = slider, interactionSource = interaction, thumb = {
-            Box(Modifier.size(16.dp).graphicsLayer { scaleX = .75f + .25f * focus; scaleY = scaleX }.clip(CircleShape)
-                .background(if (state.seekable && total > 0) colors.primary else colors.outlineVariant))
-        }, track = {
-            Box(Modifier.fillMaxWidth().height(6.dp).graphicsLayer { scaleY = (2f + focus) / 3f }
-                .clip(CircleShape).background(colors.outlineVariant)) {
-                if (total > 0) Box(Modifier.fillMaxHeight().fillMaxWidth((buffered.toFloat() / total).coerceIn(0f, 1f))
-                    .background(colors.primary.copy(alpha = .28f)))
-                if (total > 0) Box(Modifier.fillMaxHeight().fillMaxWidth((shown.toFloat() / total).coerceIn(0f, 1f))
-                    .background(colors.primary))
+            // 长视频的一分钟可能只占几像素。静止时使用窄游标，按下时展开，保持原有拖动范围。
+            Box(Modifier.size(16.dp), contentAlignment = Alignment.Center) {
+                Box(Modifier.size((4 + 12 * focus).dp, (12 + 4 * focus).dp).clip(CircleShape)
+                    .background(if (state.seekable && total > 0) colors.primary else colors.outlineVariant))
             }
+        }, track = {
+            ProgressTrack(time, shown, Modifier.fillMaxWidth().height(6.dp).graphicsLayer { scaleY = (2f + focus) / 3f })
         },
             enabled = total > 0 && state.seekable, onValueChange = { scrub = it },
             onValueChangeFinished = {
@@ -268,18 +296,17 @@ internal fun FullPlayer(shell: Shell, item: MediaEntry, progress: State<Float>, 
     }
     DisposableEffect(Unit) { onDispose { dragFraction.floatValue = 0f } }
     LaunchedEffect(shell.ui.expanded) { if (shell.ui.expanded) drag = 0f }
-    val activity = androidx.activity.compose.LocalActivity.current as dev.asmrmoon.MainActivity
+    val activity = androidx.activity.compose.LocalActivity.current as dev.asmrmoon.MoonActivity
     var loading by remember(state.path) { mutableStateOf(false) }
     LaunchedEffect(state.loading) { if (state.loading) delay(300); loading = state.loading }
     fun close() { shell.ui.expanded = false }
 
     val density = LocalDensity.current.density
-    val scroll = rememberScrollState()
     fun settle(velocity: Float) {
         if (shouldDismissPlayer(drag / density, velocity / density)) close() else drag = 0f
     }
-    // 内容可滚动时，先回到顶部，再把剩余的下拉距离交给播放器。
-    val handoff = remember(scroll, density) {
+    // 作品详情和极小窗口中的说明区先回到顶部，再把多余的下拉距离交给播放器。
+    val handoff = remember(density) {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
                 if (source != NestedScrollSource.UserInput || drag <= 0f) return Offset.Zero
@@ -310,15 +337,12 @@ internal fun FullPlayer(shell: Shell, item: MediaEntry, progress: State<Float>, 
         }
         .padding(horizontal = 5.dp, vertical = 4.dp)
         .pageSurface(player = true) { 1f - openness + offset / (320f * density) }
-        .background(Brush.verticalGradient(listOf(colors.primary.copy(alpha = .14f), Color.Transparent)))
     ) {
+        PlayerBackdrop(Modifier.matchParentSize())
         val landscape = maxWidth > maxHeight && maxWidth >= 600.dp
-        val artSize = minOf(400.dp, maxWidth - 56.dp, (maxHeight - if (video && state.videoReady) 435.dp else 378.dp).coerceAtLeast(148.dp))
         val showVideo = video && !audioOnly && (state.videoReady || state.loading || state.error != null || player.playbackState == Player.STATE_IDLE)
-        val videoHeight = ((maxWidth - 44.dp) / state.aspect.coerceIn(.4f, 3f))
-            .coerceIn(150.dp, (maxHeight * .46f).coerceAtLeast(150.dp))
         val frame: @Composable (Modifier) -> Unit = { modifier ->
-            Box(modifier.clip(RoundedCornerShape(22.dp)), contentAlignment = Alignment.Center) {
+            Box(if (showVideo) modifier.clip(RoundedCornerShape(22.dp)) else modifier, contentAlignment = Alignment.Center) {
                 if (showVideo && !detached) {
                     VideoStage(shell, activity, Modifier.fillMaxSize(), fullscreen = false)
                 } else if (!detached) DiscCover(item, state.playing && !state.loading, Modifier.fillMaxSize())
@@ -334,44 +358,47 @@ internal fun FullPlayer(shell: Shell, item: MediaEntry, progress: State<Float>, 
             Row(Modifier.fillMaxWidth().heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween) {
                 Glyph(Icons.Rounded.KeyboardArrowDown, "收起播放器", action = ::close)
-                SegmentedPicker(listOf("作品详情", "正在播放"), shell.ui.playerTabs.currentPage, shell.ui.selectPlayerTab)
+                SegmentedPicker(listOf("作品详情", "正在播放"), shell.ui.playerTabs.currentPage,
+                    onSelect = shell.ui.selectPlayerTab, glass = true)
                 ResourceMenu(shell, item, state.queue.mapNotNull(::media), player = true)
             }
             HorizontalPager(shell.ui.playerTabs, Modifier.weight(1f).fillMaxWidth()) { page ->
                 if (page == 0) {
                     key(item.path) {
-                        DetailContent(item, shell, shell::folder, comments = { shell.ui.discussion = item.path })
+                        DetailContent(item, shell, shell::folder, comments = { shell.ui.discussion = item.path },
+                            squareCover = true)
                     }
-                } else Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
-                    if (landscape) frame(Modifier.weight(1f).padding(end = 12.dp).aspectRatio(if (showVideo) state.aspect.coerceIn(.4f, 3f) else 1f))
-                    Column(Modifier.weight(1f).fillMaxHeight().verticalScroll(scroll, enabled = scroll.maxValue > 0).padding(horizontal = 6.dp, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
-                        horizontalAlignment = Alignment.CenterHorizontally) {
-                        if (!landscape) frame(if (showVideo) Modifier.fillMaxWidth().height(videoHeight) else Modifier.size(artSize))
-                        if (video && (state.videoReady && state.audioAvailable || audioOnly)) VideoToggle(audioOnly) { setAudioOnly(!audioOnly) }
+                } else {
+                    PlayerLayout(landscape, if (showVideo) state.aspect else null, frame, metadata = {
+                        // 未准备时可以预选仅听。轨道就绪后，继续由真实音轨能力决定是否显示开关。
+                        if (video && (player.playbackState == Player.STATE_IDLE || state.audioAvailable || audioOnly)) {
+                            VideoToggle(audioOnly) { setAudioOnly(!audioOnly) }
+                        }
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
                                 NameText(item.title, Modifier.clickable { shell.ui.selectPlayerTab(0) },
                                     fontSize = 24.sp, lineHeight = 30.sp, fontWeight = FontWeight.Bold)
-                                if (author != null) Text(author.name + " ›", Modifier.clickable { shell.folder(author) }.padding(vertical = 6.dp),
+                                if (author != null) NameText(author.name + " ›", Modifier.clickable { shell.folder(author) }.padding(vertical = 6.dp),
                                     color = colors.onSurfaceVariant)
                             }
                             FavoriteButton(shell, item)
                         }
                         state.error?.let { Text(it, color = colors.error) }
+                    }) {
                         if (!detached) SeekBar(state, player)
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             Glyph(Icons.Rounded.SkipPrevious, "上一首", state.previous >= 0) { shell.vm.player.jump(state.previous) }
-                            if (state.seekable && player.duration > 0) TextButton(modifier = Modifier.width(48.dp), contentPadding = PaddingValues(0.dp), onClick = {
+                            if (state.seekable && player.duration > 0) SeekInterval(forward = false) {
                                 player.seekTo((player.currentPosition - 15000).coerceAtLeast(0))
-                            }) { Text("−15") }
+                            }
                             PlayButton(shell, true)
-                            if (state.seekable && player.duration > 0) TextButton(modifier = Modifier.width(48.dp), contentPadding = PaddingValues(0.dp), onClick = {
+                            if (state.seekable && player.duration > 0) SeekInterval(forward = true) {
                                 player.seekTo((player.currentPosition + 15000).coerceAtMost(player.duration.coerceAtLeast(0)))
-                            }) { Text("+15") }
+                            }
                             Glyph(Icons.Rounded.SkipNext, "下一首", state.next >= 0) { shell.vm.player.jump(state.next) }
                         }
-                        Row(Modifier.fillMaxWidth().padding(top = 6.dp)) {
+                        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp))
+                            .background(Color.White.copy(alpha = .075f)).padding(vertical = 6.dp)) {
                             Tool(options.mode.icon, options.mode.title) { shell.vm.player.cycleMode() }
                             Tool(Icons.Rounded.Speed, speedLabel(options.speed)) { shell.panel(Panel.Speed) }
                             Tool(Icons.Rounded.Bedtime, timerLabel(timer), timer != SleepTimer.Off) { shell.panel(Panel.Timer) }
@@ -388,6 +415,30 @@ internal fun FullPlayer(shell: Shell, item: MediaEntry, progress: State<Float>, 
 internal fun shouldDismissPlayer(distance: Float, velocity: Float): Boolean =
     distance >= 64f || (distance >= 18f && velocity >= 600f)
 
+/** 与双击视频相同的十五秒步长。数字和回转箭头组成一个可读屏的按钮。 */
+@Composable
+private fun SeekInterval(forward: Boolean, seek: () -> Unit) {
+    IconButton(onClick = seek, modifier = Modifier.semantics {
+        contentDescription = if (forward) "前进 15 秒" else "后退 15 秒"
+    }) {
+        val tint = LocalContentColor.current
+        Box(Modifier.size(30.dp).clearAndSetSemantics { }, contentAlignment = Alignment.Center) {
+            Canvas(Modifier.fillMaxSize()) {
+                val pen = 1.8.dp.toPx()
+                val pad = 3.dp.toPx()
+                scale(if (forward) 1f else -1f, 1f) {
+                    drawArc(tint, -5f, 318f, false, Offset(pad, pad), Size(size.width - 2 * pad, size.height - 2 * pad),
+                        style = Stroke(pen, cap = StrokeCap.Round))
+                    val tip = Offset(23.dp.toPx(), 6.dp.toPx())
+                    drawLine(tint, tip, tip - Offset(5.dp.toPx(), 0f), pen, StrokeCap.Round)
+                    drawLine(tint, tip, tip - Offset(0f, 5.dp.toPx()), pen, StrokeCap.Round)
+                }
+            }
+            Text("15", fontSize = 11.sp, lineHeight = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+        }
+    }
+}
+
 @Composable
 private fun VideoToggle(audioOnly: Boolean, toggle: () -> Unit) {
     TextButton(onClick = toggle) {
@@ -401,11 +452,11 @@ private fun VideoToggle(audioOnly: Boolean, toggle: () -> Unit) {
 
 @Composable
 private fun RowScope.Tool(icon: ImageVector, name: String, active: Boolean = false, action: () -> Unit) {
-    val color = if (active) colors.secondary else colors.onSurfaceVariant
+    val color = if (active) colors.secondary else colors.onSurface
     Column(Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).clickable(onClick = action)
         .heightIn(min = 48.dp).padding(vertical = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Crossfade(icon, animationSpec = tween(140), label = "工具状态") { Icon(it, null, tint = color) }
-        Text(name, color = color, fontSize = 12.sp)
+        NameText(name, color = color, fontSize = 12.sp, lineHeight = 18.sp)
     }
 }
 

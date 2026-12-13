@@ -1,7 +1,8 @@
 package dev.asmrmoon.ui.search
 
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import dev.asmrmoon.ui.theme.colors
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -28,7 +29,9 @@ internal fun SearchField(
     onFocus: (Boolean) -> Unit, submit: () -> Unit, modifier: Modifier,
 ) {
     OutlinedTextField(field, update, modifier.fillMaxWidth().focusRequester(requester)
-        .onFocusChanged { onFocus(it.isFocused) }, singleLine = true, shape = CircleShape,
+        .onFocusChanged { onFocus(it.isFocused) }, singleLine = true, shape = RoundedCornerShape(16.dp),
+        colors = OutlinedTextFieldDefaults.colors(focusedContainerColor = colors.surface,
+            unfocusedContainerColor = colors.surface, unfocusedBorderColor = colors.outlineVariant),
         placeholder = { Text("输入作品或目录名", maxLines = 1) },
         leadingIcon = {
             if (field.text.isEmpty()) Icon(Icons.Rounded.Search, null)

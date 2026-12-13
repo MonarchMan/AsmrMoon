@@ -19,6 +19,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.asmrmoon.model.Appearance
 import dev.asmrmoon.model.FavoriteDestination
 import dev.asmrmoon.ui.components.Group
+import dev.asmrmoon.ui.components.GroupDivider
+import dev.asmrmoon.ui.components.MenuIcon
 import dev.asmrmoon.ui.components.MenuRow
 import dev.asmrmoon.ui.components.PageList
 import dev.asmrmoon.ui.components.Section
@@ -40,7 +42,8 @@ internal fun SettingsScreen(shell: Shell) {
             Group {
                 SettingsChoice(Icons.Rounded.Palette, "外观", Appearance.entries, appearance, Appearance::title,
                     vm.settings::changeAppearance)
-                SettingsToggle("网格视图", grid, vm.settings::setGrid, "适用于子目录、搜索、收藏和历史。世界首页始终使用列表。")
+                GroupDivider()
+                SettingsToggle(Icons.Rounded.GridView, "网格视图", grid, vm.settings::setGrid, "适用于子目录、搜索、收藏和历史。世界首页始终使用列表。")
             }
         }
         item {
@@ -55,7 +58,9 @@ internal fun SettingsScreen(shell: Shell) {
                 val destination by vm.settings.destination.collectAsStateWithLifecycle()
                 SettingsChoice(Icons.Rounded.FavoriteBorder, "收藏位置", FavoriteDestination.entries,
                     destination, FavoriteDestination::title, vm.settings::setDestination)
-                SettingsToggle("同步听音时长到站点", sync, vm.settings::enableSync)
+                GroupDivider()
+                SettingsToggle(Icons.Rounded.Sync, "同步听音时长到站点", sync, vm.settings::enableSync)
+                GroupDivider()
                 MenuRow(Icons.Rounded.Storage, "缓存管理") { shell.panel(Panel.Cache) }
             }
         }
@@ -63,6 +68,7 @@ internal fun SettingsScreen(shell: Shell) {
             Section("支持")
             Group {
                 MenuRow(Icons.Rounded.Wifi, "网络帮助") { shell.panel(Panel.Help) }
+                GroupDivider()
                 MenuRow(Icons.Rounded.Info, "关于") { shell.panel(Panel.About) }
             }
         }
@@ -85,7 +91,7 @@ private fun AlertToggle(shell: Shell, user: String) {
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) enable() else shell.ui.message("未开启系统通知，仍可在应用内查看消息")
     }
-    SettingsToggle("社区消息提醒", enabled, { requested ->
+    SettingsToggle(Icons.Rounded.NotificationsNone, "社区消息提醒", enabled, { requested ->
         if (!requested) { alerts.disable(); enabled = false }
         else if (Build.VERSION.SDK_INT >= 33 && !alerts.allowed()) permission.launch(Manifest.permission.POST_NOTIFICATIONS)
         else enable()
@@ -93,11 +99,14 @@ private fun AlertToggle(shell: Shell, user: String) {
 }
 
 @Composable
-private fun SettingsToggle(title: String, checked: Boolean, change: (Boolean) -> Unit, hint: String? = null) {
+private fun SettingsToggle(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String,
+    checked: Boolean, change: (Boolean) -> Unit, hint: String? = null) {
     Row(Modifier.fillMaxWidth().toggleable(checked, role = androidx.compose.ui.semantics.Role.Switch,
         onValueChange = change).padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        MenuIcon(icon)
+        Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f).padding(end = 10.dp)) {
-            Text(title)
+            Text(title, fontSize = 15.sp)
             if (hint != null) Text(hint, fontSize = 12.sp, lineHeight = 17.sp, color = colors.onSurfaceVariant)
         }
         Switch(checked, null)

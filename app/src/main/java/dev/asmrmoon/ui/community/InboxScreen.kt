@@ -145,7 +145,10 @@ private fun NoticeRow(item: Notice, enabled: Boolean, click: () -> Unit) {
         "moderation" -> "审核通知" to Icons.Rounded.VerifiedUser
         else -> "系统通知" to Icons.Rounded.NotificationsNone
     }
-    Surface(shape = MaterialTheme.shapes.large, color = if (item.read) colors.surface else colors.primary.copy(alpha = .08f)) {
+    val tint by androidx.compose.animation.animateColorAsState(
+        if (item.read) colors.surface else dev.asmrmoon.ui.theme.selectedSurface(colors.surface),
+        androidx.compose.animation.core.tween(200), label = "消息已读")
+    Surface(shape = MaterialTheme.shapes.large, color = tint) {
         Row(Modifier.fillMaxWidth().clickable(enabled = enabled && (!item.read || item.path != null), onClick = click)
             .padding(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Icon(icon, null, tint = colors.primary)

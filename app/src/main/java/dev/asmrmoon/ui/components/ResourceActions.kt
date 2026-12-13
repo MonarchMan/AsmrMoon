@@ -36,7 +36,7 @@ internal fun ResourceMenu(shell: Shell, item: MediaEntry, rows: List<MediaEntry>
     Box {
         val open = { beforeOpen(); ui.actions = anchor }
         when (placement) {
-            MenuPlacement.BUTTON -> Glyph(if (player) Icons.Rounded.MoreHoriz else Icons.Rounded.MoreVert,
+            MenuPlacement.BUTTON -> Glyph(Icons.Rounded.MoreHoriz,
                 "更多操作", action = open)
             // 只移动可见角标，保留 48 dp 触控区，圆形裁剪让格子中央仍可点按播放。
             MenuPlacement.CORNER -> Box(Modifier.size(48.dp).clip(CircleShape)

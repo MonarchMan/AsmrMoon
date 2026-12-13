@@ -4,6 +4,7 @@ import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
@@ -49,7 +50,9 @@ internal fun LevelCard(stats: Listening) {
     val info = remember(stats) { stats.levelInfo() }
     var open by rememberSaveable { mutableStateOf(false) }
     Surface(shape = MaterialTheme.shapes.extraLarge, color = colors.surface) {
-        Column(Modifier.fillMaxWidth().animateContentSize().padding(20.dp),
+        Column(Modifier.fillMaxWidth().animateContentSize()
+            .background(Brush.verticalGradient(listOf(colors.primary.copy(alpha = .09f),
+                colors.secondary.copy(alpha = .04f), colors.surface))).padding(20.dp),
             horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
             if (info != null) {
                 LevelRing(info.progress, true) {

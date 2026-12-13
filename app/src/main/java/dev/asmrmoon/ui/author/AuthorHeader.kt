@@ -18,6 +18,7 @@ import dev.asmrmoon.model.MediaEntry
 import dev.asmrmoon.ui.components.MoonArt
 import dev.asmrmoon.ui.components.NameText
 import dev.asmrmoon.ui.components.Cover
+import dev.asmrmoon.ui.theme.colors
 
 @Composable
 internal fun AuthorHeader(folder: MediaEntry, onClick: () -> Unit) {
@@ -25,11 +26,13 @@ internal fun AuthorHeader(folder: MediaEntry, onClick: () -> Unit) {
         .clickable(onClick = onClick)) {
         // 主页横幅统一使用落日山水，站点头像只展示在独立头像位。
         MoonArt(null, Modifier.matchParentSize())
-        Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xe6101124)))))
+        val base = colors.background
+        Box(Modifier.matchParentSize().background(Brush.verticalGradient(
+            0f to Color.Transparent, .32f to base.copy(alpha = .06f), .71f to base.copy(alpha = .90f), 1f to base)))
         Column(Modifier.align(Alignment.BottomStart).padding(18.dp)) {
             Cover(folder, Modifier.size(64.dp).clip(CircleShape))
-            NameText(folder.name, color = Color.White, fontSize = 25.sp, lineHeight = 32.sp, fontWeight = FontWeight.Bold)
-            Text("查看介绍 ›", color = Color.White, fontSize = 13.sp)
+            NameText(folder.name, color = colors.onBackground, fontSize = 25.sp, lineHeight = 32.sp, fontWeight = FontWeight.Bold)
+            Text("查看介绍 ›", color = colors.onSurfaceVariant, fontSize = 13.sp)
         }
     }
 }

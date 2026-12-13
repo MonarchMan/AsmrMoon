@@ -15,6 +15,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.unit.dp
 import dev.asmrmoon.domain.authorOf
 import dev.asmrmoon.model.MediaEntry
@@ -39,32 +40,35 @@ internal fun MoonArt(entry: MediaEntry?, modifier: Modifier, round: Boolean = fa
                     Modifier.offset(x = maxWidth * .36f, y = -maxHeight * .32f) else Modifier), tint = colors.primary)
             }
             Cover(entry, Modifier.matchParentSize())
-        } else Canvas(Modifier.matchParentSize()) {
-            val w = size.width
-            val h = size.height
-            val tint = Color(0xff8e77ad)
-            drawRect(Brush.verticalGradient(0f to Color(0xff26254f), .5f to tint,
-                .68f to Color(0xfff2bca9), 1f to Color(0xff38385b)))
-            val random = kotlin.random.Random(0)
-            repeat(60) {
-                drawCircle(Color.White.copy(alpha = random.nextFloat() * .7f), w * .002f,
-                    Offset(w * random.nextFloat(), h * .5f * random.nextFloat()))
+        } else Canvas(Modifier.matchParentSize()) { drawSunset() }
+    }
+}
+
+/** 作者头图、唱片和播放背景共用一幅落日山水。固定随机种子使山脊与星空保持静止。 */
+internal fun DrawScope.drawSunset() {
+    val w = size.width
+    val h = size.height
+    val tint = Color(0xff8e77ad)
+    drawRect(Brush.verticalGradient(0f to Color(0xff26254f), .5f to tint,
+        .68f to Color(0xfff2bca9), 1f to Color(0xff38385b)))
+    val random = kotlin.random.Random(0)
+    repeat(60) {
+        drawCircle(Color.White.copy(alpha = random.nextFloat() * .7f), w * .002f,
+            Offset(w * random.nextFloat(), h * .5f * random.nextFloat()))
+    }
+    val center = Offset(w * .72f, h * .31f)
+    drawCircle(Brush.radialGradient(listOf(Color(0x66fff3d4), Color.Transparent), center, h * .3f), h * .3f, center)
+    drawCircle(Color(0xfffff0ce), size.minDimension * .117f, center)
+    repeat(3) { layer ->
+        val ridge = Path().apply {
+            moveTo(0f, h)
+            for (j in 0..100) {
+                val y = .6f + .085f * layer + .065f * sin(j * .086f + layer) + random.nextFloat() * .016f
+                lineTo(j * w / 100, y * h)
             }
-            val center = Offset(w * .72f, h * .31f)
-            drawCircle(Brush.radialGradient(listOf(Color(0x66fff3d4), Color.Transparent), center, h * .3f), h * .3f, center)
-            drawCircle(Color(0xfffff0ce), size.minDimension * .117f, center)
-            repeat(3) { layer ->
-                val ridge = Path().apply {
-                    moveTo(0f, h)
-                    for (j in 0..100) {
-                        val y = .6f + .085f * layer + .065f * sin(j * .086f + layer) + random.nextFloat() * .016f
-                        lineTo(j * w / 100, y * h)
-                    }
-                    lineTo(w, h)
-                    close()
-                }
-                drawPath(ridge, Color(0xff191b3e).copy(alpha = .28f + .18f * layer))
-            }
+            lineTo(w, h)
+            close()
         }
+        drawPath(ridge, Color(0xff191b3e).copy(alpha = .28f + .18f * layer))
     }
 }

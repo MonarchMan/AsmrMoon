@@ -8,6 +8,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
@@ -66,6 +67,7 @@ internal fun Details(
 @Composable
 internal fun DetailContent(
     item: MediaEntry, shell: Shell, open: (MediaEntry) -> Unit, comments: () -> Unit,
+    squareCover: Boolean = false,
     actions: @Composable (MediaEntry) -> Unit = {},
 ) {
     var file by remember(item) { mutableStateOf<RemoteFile?>(null) }
@@ -94,7 +96,10 @@ internal fun DetailContent(
     RefreshArea(refreshing, { attempt++ }) {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            MoonArt(null, Modifier.fillMaxWidth().height(208.dp).clip(RoundedCornerShape(22.dp)))
+            // 播放器内按原封面可用宽度的四分之三居中展示正方形，独立详情和目录保留横幅比例。
+            val cover = if (squareCover) Modifier.align(Alignment.CenterHorizontally)
+                .widthIn(max = 400.dp).fillMaxWidth(.75f).aspectRatio(1f) else Modifier.fillMaxWidth().height(208.dp)
+            MoonArt(null, cover.clip(RoundedCornerShape(22.dp)))
             Text(item.title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
             val labels = file?.label_list.names() ?: item.labels
             if (!labels.isNullOrEmpty()) Text(labels.joinToString("  ·  "), color = colors.primary)

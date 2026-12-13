@@ -11,6 +11,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import dev.asmrmoon.ui.theme.selectedSurface
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -124,7 +126,9 @@ private fun QueueContent(shell: Shell, close: () -> Unit) {
         itemsIndexed(state.queue, key = { _, path -> path }) { index, path ->
             val entry = media(path) ?: return@itemsIndexed
             val current = index == state.index
-            Row(Modifier.animateItem().fillMaxWidth().clickable { shell.vm.player.jump(index); close() }.heightIn(min = 64.dp),
+            Row(Modifier.animateItem().fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                .then(if (current) Modifier.background(selectedSurface(colors.surface)) else Modifier)
+                .clickable { shell.vm.player.jump(index); close() }.heightIn(min = 64.dp).padding(start = 8.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 MoonArt(entry, Modifier.size(44.dp))
                 Column(Modifier.weight(1f)) {

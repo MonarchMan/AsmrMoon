@@ -17,6 +17,10 @@ import dev.asmrmoon.playback.PlaybackMemory
 import okhttp3.Dispatcher
 
 class MoonApp : Application(), ImageLoaderFactory {
+    /** 仅主线程读写。记录手动进入小窗时，需要退到后台的原任务。 */
+    internal var manualPipTask: Int? = null
+    /** 最近任务只需要当前作品显示名。不要把播放地址、画面或会话交给任务入口。 */
+    internal val pipTitle = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
     internal val downloadNotices = kotlinx.coroutines.flow.MutableSharedFlow<String>(extraBufferCapacity = 4)
     val http by lazy { NetworkClient.publicClient() }
     /** 图片复用公开连接池，独立排队。首屏头像并发加载不占用站点接口的调度名额，也不携带账号头。 */

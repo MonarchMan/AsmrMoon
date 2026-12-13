@@ -4,6 +4,12 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Tag
+import androidx.compose.foundation.shape.RoundedCornerShape
+import dev.asmrmoon.data.remote.dto.SiteLabel
+import dev.asmrmoon.ui.components.NameText
+import dev.asmrmoon.ui.library.LibraryTarget
+import dev.asmrmoon.ui.theme.colors
 import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
@@ -34,7 +40,7 @@ import dev.asmrmoon.ui.navigation.Shell
 internal fun BrowseResources(
     shell: Shell, folder: MediaEntry, model: BrowseViewModel, list: LazyListState,
     search: Boolean, pending: Boolean, filter: Int, setFilter: (Int) -> Unit,
-    order: DirectoryOrder, descending: Boolean, modifier: Modifier, refresh: () -> Unit,
+    order: DirectoryOrder, descending: Boolean, labels: List<SiteLabel>, modifier: Modifier, refresh: () -> Unit,
 ) {
     val state = model.state
     val unlocked by shell.vm.unlocked.collectAsStateWithLifecycle()
@@ -93,8 +99,8 @@ internal fun BrowseResources(
                         val labels = filters.map { listOf("全部", "音频", "视频")[it] }
                         SegmentedPicker(labels, filters.indexOf(filter).coerceAtLeast(0)) { setFilter(filters[it]) }
                     }
-                } else if (root && rows.isNotEmpty()) item { Section("分类") }
-                resources(rows, shell, columns, showAuthor = !author) { row -> if (search) row.path.substringBeforeLast('/') else null }
+                } else if (root && rows.isNotEmpty()) item { Section("资源目录") }
+                resources(rows, shell, columns, showAuthor = !author, grouped = root) { row -> if (search) row.path.substringBeforeLast('/') else null }
                 item {
                     when {
                         state.loading || pending -> LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -116,6 +122,22 @@ internal fun BrowseResources(
                         rows.isEmpty() -> {
                             Text(if (search) "没有找到相关作品" else "暂无可播放的作品", Modifier.padding(vertical = 20.dp))
                             if (filter != 0) TextButton({ setFilter(0) }) { Text("清除筛选") }
+                        }
+                    }
+                }
+                if (root && labels.isNotEmpty() && !state.hasMore) item("site-labels") {
+                    Section("标签") {
+                        TextButton({ shell.ui.libraryPanel = LibraryTarget("标签") }) { Text("全部 ›") }
+                    }
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        labels.take(4).forEach { label ->
+                            TextButton({ shell.ui.libraryPanel = LibraryTarget("标签", label) },
+                                shape = RoundedCornerShape(14.dp), contentPadding = PaddingValues(horizontal = 12.dp),
+                                colors = ButtonDefaults.textButtonColors(containerColor = colors.surface)) {
+                                Icon(Icons.Rounded.Tag, null, Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                NameText(label.name.orEmpty(), Modifier.widthIn(max = 132.dp), color = colors.onSurfaceVariant)
+                            }
                         }
                     }
                 }

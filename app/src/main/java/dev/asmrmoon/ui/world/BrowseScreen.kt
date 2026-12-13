@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -34,13 +33,19 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import dev.asmrmoon.domain.DirectoryOrder
+import dev.asmrmoon.domain.DirectorySort
 import dev.asmrmoon.domain.authorOf
 import dev.asmrmoon.domain.filterEntries
 import dev.asmrmoon.model.SearchKind
 import dev.asmrmoon.model.MediaEntry
 import dev.asmrmoon.model.MediaType
 import dev.asmrmoon.ui.components.Glyph
+import dev.asmrmoon.ui.components.compactHeader
+import dev.asmrmoon.ui.library.LibraryTarget
+import dev.asmrmoon.data.remote.dto.SiteLabel
+import dev.asmrmoon.ui.theme.PageLight
+import dev.asmrmoon.ui.theme.pageLight
+import dev.asmrmoon.ui.theme.LocalNight
 import dev.asmrmoon.ui.components.ResourceMenu
 import dev.asmrmoon.ui.components.Header
 import dev.asmrmoon.ui.navigation.Shell
@@ -67,13 +72,11 @@ internal fun BrowseScreen(shell: Shell, location: Location, directory: BrowseVie
     var kind by rememberSaveable { mutableStateOf(SearchKind.ALL) }
     var focused by remember { mutableStateOf(false) }
     var requestFocus by remember { mutableStateOf(false) }
-    var order by rememberSaveable(location.path) { mutableStateOf(DirectoryOrder.ORIGINAL) }
-    var descending by rememberSaveable(location.path) { mutableStateOf(false) }
-    var sortMenu by remember { mutableStateOf(false) }
+    var sort by rememberSaveable(location.path) { mutableStateOf(DirectorySort.ORIGINAL) }
     var directoryFilter by rememberSaveable { mutableIntStateOf(0) }
     var resultFilter by rememberSaveable { mutableIntStateOf(0) }
     var crumbs by remember { mutableStateOf(false) }
-    var labels by remember { mutableStateOf(false) }
+    var labels by remember(user) { mutableStateOf<List<SiteLabel>?>(emptyList()) }
     val query = field.text.trim()
     val search = expanded && query.isNotEmpty()
     val target = Location(if (siteWide) "/" else location.path, query, kind)
@@ -126,11 +129,15 @@ internal fun BrowseScreen(shell: Shell, location: Location, directory: BrowseVie
         results.open(target, user)
     }
     var labelRefresh by remember { mutableIntStateOf(0) }
-    LaunchedEffect(labelRefresh) {
-        if (root) try { labels = shell.vm.catalog.labels(labelRefresh > 0).isNotEmpty() }
-        catch (e: CancellationException) { throw e } catch (_: Exception) { labels = true }
+    LaunchedEffect(user, root, labelRefresh) {
+        // 读取失败时保留已有标签；首屏没有缓存则留下可进入的重试入口。
+        if (root) try {
+            labels = shell.vm.catalog.labels(labelRefresh > 0).filterNot { it.name.isNullOrBlank() }
+        } catch (e: CancellationException) { throw e } catch (_: Exception) {
+            if (labels.isNullOrEmpty()) labels = null
+        }
     }
-    val compact by remember(list) { derivedStateOf { list.firstVisibleItemIndex > 0 || list.firstVisibleItemScrollOffset > 90 } }
+    val compact by compactHeader(list)
     val title = when { root -> "世界"; author -> if (compact) folder.name else ""; else -> folder.name }
     var pageLayout by remember { mutableStateOf<LayoutCoordinates?>(null) }
     var inputLayout by remember { mutableStateOf<LayoutCoordinates?>(null) }
@@ -155,28 +162,14 @@ internal fun BrowseScreen(shell: Shell, location: Location, directory: BrowseVie
         }
     }.semantics { dismiss { closeSearch(); true } }
     Box(Modifier.fillMaxSize().onGloballyPositioned { pageLayout = it }.then(dismissOnBlank)) {
-        Column(Modifier.padding(horizontal = 16.dp)) {
+        Column(Modifier.fillMaxSize().then(if (root) Modifier.pageLight(PageLight.World, list) else Modifier)
+            .padding(horizontal = if (root) 19.dp else 16.dp)) {
             Header(title, if (root) null else if (expanded) ::closeSearch else shell::back, compact) {
-                if (!expanded) Box {
-                    Glyph(Icons.AutoMirrored.Rounded.Sort, "目录排序") { sortMenu = true }
-                    DropdownMenu(sortMenu, { sortMenu = false }) {
-                        DirectoryOrder.entries.forEach { field ->
-                            DropdownMenuItem(text = { Text(field.title) }, trailingIcon = {
-                                if (field == order) Icon(when {
-                                    field == DirectoryOrder.ORIGINAL -> Icons.Rounded.Check
-                                    descending -> Icons.Rounded.ArrowDownward
-                                    else -> Icons.Rounded.ArrowUpward
-                                }, if (field == DirectoryOrder.ORIGINAL) "已选" else if (descending) "降序" else "升序")
-                            }, onClick = {
-                                descending = field == order && field != DirectoryOrder.ORIGINAL && !descending
-                                order = field
-                                sortMenu = false
-                                directoryList.requestScrollToItem(0)
-                            })
-                        }
-                    }
+                if (!expanded) DirectorySortButton(sort) {
+                    sort = sort.next()
+                    directoryList.requestScrollToItem(0)
                 }
-                if (root && labels) TextButton({ closeSearch(); shell.ui.libraryPanel = "标签" }) { Text("标签") }
+                if (root && labels == null) TextButton({ closeSearch(); shell.ui.libraryPanel = LibraryTarget("标签") }) { Text("标签") }
                 if (!root) {
                     if (!expanded) Glyph(Icons.Rounded.Search, "搜索当前目录") { expanded = true; requestFocus = true }
                     Box {
@@ -195,8 +188,10 @@ internal fun BrowseScreen(shell: Shell, location: Location, directory: BrowseVie
                 }
             }
             Column(Modifier.fillMaxWidth().animateContentSize(tween(160))) {
-                if (root && !expanded) Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(colors.surfaceVariant)
-                    .clickable { expanded = true; requestFocus = true }.padding(14.dp), verticalAlignment = Alignment.CenterVertically,
+                if (root && !expanded) Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+                    .background(if (LocalNight.current) colors.onSurface.copy(alpha = .06f) else colors.surface.copy(alpha = .78f))
+                    .border(.7.dp, colors.onSurface.copy(alpha = .09f), RoundedCornerShape(16.dp))
+                    .clickable { expanded = true; requestFocus = true }.padding(horizontal = 14.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Icon(Icons.Rounded.Search, null, tint = colors.onSurfaceVariant)
                     Text("搜索作品或作者", color = colors.onSurfaceVariant)
@@ -205,14 +200,25 @@ internal fun BrowseScreen(shell: Shell, location: Location, directory: BrowseVie
                     { focused = it }, { focus.clearFocus(); submit() }, Modifier.onGloballyPositioned { inputLayout = it })
             }
 
-            // 3、虚化时首次点击结果只恢复清晰。空白和空查询下的原目录均可收起搜索。
-            val radius by animateDpAsState(if (focused) 8.dp else 0.dp, tween(140), label = "搜索景深")
-            val covered = focused || (expanded && !search)
+            // 3、只遮住空查询下的原目录。输入有效关键词后立即移除遮罩，首击即可操作结果。
+            val covered = expanded && !search
+            val radius by animateDpAsState(if (covered && focused) 8.dp else 0.dp, tween(140), label = "搜索景深")
+            val activeSort = if (search) DirectorySort.ORIGINAL else sort
             Box(Modifier.fillMaxSize().onGloballyPositioned { listLayout = it }) {
                 key(search) {
+                    val interaction = when {
+                        covered -> Modifier.blur(radius).clearAndSetSemantics { }
+                        search -> Modifier.pointerInput(Unit) {
+                            // 先收起键盘，不消费点击、长按或滚动，保留当前搜索和结果位置。
+                            awaitEachGesture {
+                                awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                                if (focused) focus.clearFocus()
+                            }
+                        }
+                        else -> Modifier
+                    }
                     BrowseResources(shell, folder, model, list, search, search && state.location != target, filter, ::setFilter,
-                        if (search) DirectoryOrder.ORIGINAL else order, descending,
-                        Modifier.fillMaxSize().blur(radius).then(if (covered) Modifier.clearAndSetSemantics { } else Modifier)) {
+                        activeSort.field, activeSort.descending, labels.orEmpty(), Modifier.fillMaxSize().then(interaction)) {
                         if (root && !search) labelRefresh++
                         shell.vm.fetchArtwork(true)
                         submit(true)
