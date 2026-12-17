@@ -33,6 +33,9 @@ import dev.asmrmoon.ui.settings.CachePanel
 import dev.asmrmoon.ui.theme.colors
 import dev.asmrmoon.util.media
 
+/** 全屏快捷菜单和常规倍速面板共用同一组选项。 */
+internal val playbackSpeeds = listOf(.5f, .75f, 1f, 1.25f, 1.5f, 2f)
+
 @Composable
 private fun Choice(title: String, selected: Boolean, icon: ImageVector? = null, action: () -> Unit) {
     Row(Modifier.fillMaxWidth().clickable(onClick = action).heightIn(min = 54.dp),
@@ -75,7 +78,7 @@ internal fun PlayerSheet(shell: Shell, panel: Panel) {
                     Panel.ModePicker -> Mode.entries.forEach { value ->
                         Choice(value.title, options.mode == value, value.icon) { vm.player.configure(options.copy(mode = value)); close() }
                     }
-                    Panel.Speed -> listOf(.5f, .75f, 1f, 1.25f, 1.5f, 2f).forEach { speed ->
+                    Panel.Speed -> playbackSpeeds.forEach { speed ->
                         Choice(speedLabel(speed), options.speed == speed) { vm.player.configure(options.copy(speed = speed)); close() }
                     }
                     Panel.Timer -> {

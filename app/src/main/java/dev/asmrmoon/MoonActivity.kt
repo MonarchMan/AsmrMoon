@@ -33,7 +33,6 @@ class MoonActivity : ComponentActivity() {
     }
 
     val smallWindow = mutableStateOf(false)
-    private var autoPip = false
     private var previewVisible = false
     val supportsPip get() = packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE)
 
@@ -48,32 +47,25 @@ class MoonActivity : ComponentActivity() {
         }
     }
 
-    /** 仅当播放详情中确实显示正在播放的视频时，允许 Home 手势自动进入小窗。 */
-    fun configurePip(playingVideo: Boolean, ratio: Float, source: android.graphics.Rect? = null) {
-        autoPip = playingVideo
-        if (!supportsPip) return
+    /** 仅响应小窗按钮，点击时读取最新画幅和视频区域。回桌面时保留后台播放。 */
+    fun enterVideoWindow(ratio: Float, source: android.graphics.Rect?): Boolean {
+        if (!supportsPip || isFinishing || isInPictureInPictureMode) return false
         val aspect = ratio.takeIf { it.isFinite() && it > 0 }?.coerceIn(.42f, 2.38f) ?: (16f / 9)
         val params = android.app.PictureInPictureParams.Builder()
             .setAspectRatio(android.util.Rational((aspect * 1000).toInt(), 1000))
             .setSourceRectHint(source)
-        if (android.os.Build.VERSION.SDK_INT >= 31) params.setAutoEnterEnabled(playingVideo)
-        setPictureInPictureParams(params.build())
-    }
-
-    /** 手动进入时下层入口会短暂恢复，只退后台一次。Home 手势本身已将任务移到后台。 */
-    fun enterVideoWindow(manual: Boolean = true): Boolean {
-        if (!supportsPip || isFinishing || isInPictureInPictureMode) return false
+            .apply {
+                // 手动小窗展开后再次回桌面，也不允许系统自动进入小窗。
+                if (android.os.Build.VERSION.SDK_INT >= 31) setAutoEnterEnabled(false)
+            }
+            .build()
+        // 进入小窗后宿主会被系统移出原任务，提前记录入口所在的任务。
         val parentTask = taskId
         val entered = runCatching {
-            enterPictureInPictureMode(android.app.PictureInPictureParams.Builder().build())
+            enterPictureInPictureMode(params)
         }.getOrDefault(false)
-        if (entered && manual) (application as MoonApp).manualPipTask = parentTask
+        if (entered) (application as MoonApp).manualPipTask = parentTask
         return entered
-    }
-
-    override fun onUserLeaveHint() {
-        super.onUserLeaveHint()
-        if (android.os.Build.VERSION.SDK_INT < 31 && autoPip) enterVideoWindow(manual = false)
     }
 
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: android.content.res.Configuration) {

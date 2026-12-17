@@ -9,6 +9,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -21,6 +22,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.Player
 import dev.asmrmoon.MoonActivity
 import dev.asmrmoon.ui.components.Glyph
@@ -28,6 +30,7 @@ import androidx.compose.ui.layout.ContentScale
 import dev.asmrmoon.ui.components.Cover
 import dev.asmrmoon.util.media
 import dev.asmrmoon.ui.navigation.Shell
+import dev.asmrmoon.ui.navigation.Panel
 import kotlinx.coroutines.delay
 
 /** 详情与横竖全屏共用视频控制层。小窗只附着画面，由系统提供操作。 */
@@ -47,7 +50,18 @@ internal fun VideoStage(shell: Shell, activity: MoonActivity, modifier: Modifier
         manager.addTouchExplorationStateChangeListener(listener)
         onDispose { manager.removeTouchExplorationStateChangeListener(listener) }
     }
-    val pinned = !state.playing || exploring || scrub
+    var speedMenu by remember(state.path, fullscreen) { mutableStateOf(false) }
+    val pinned = !state.playing || exploring || scrub || speedMenu || (fullscreen && shell.ui.panel != null)
+    val toggleIcon = when {
+        state.error != null -> Icons.Rounded.Refresh
+        state.wantsPlay -> Icons.Rounded.Pause
+        else -> Icons.Rounded.PlayArrow
+    }
+    val toggleLabel = when {
+        state.error != null -> "重试视频"
+        state.wantsPlay -> "暂停视频"
+        else -> "播放视频"
+    }
     LaunchedEffect(state.path, pinned, shown, interaction) {
         if (pinned) shown = true else if (shown) { delay(3200); shown = false }
     }
@@ -91,7 +105,9 @@ internal fun VideoStage(shell: Shell, activity: MoonActivity, modifier: Modifier
                                     if (crop) "适应画面" else "铺满画面") { crop = !crop; interaction++ }
                             } else Spacer(Modifier.weight(1f))
                             if (state.videoReady && activity.supportsPip) Glyph(Icons.Rounded.PictureInPictureAlt, "小窗播放") {
-                                if (!activity.enterVideoWindow()) shell.ui.message("请在系统设置中允许画中画")
+                                if (!activity.enterVideoWindow(state.aspect, shell.ui.videoBounds)) {
+                                    shell.ui.message("请在系统设置中允许画中画")
+                                }
                             }
                             if (!fullscreen) Glyph(Icons.Rounded.Fullscreen, "全屏") { shell.ui.fullscreenVideo = true }
                         }
@@ -101,17 +117,28 @@ internal fun VideoStage(shell: Shell, activity: MoonActivity, modifier: Modifier
                             FilledIconButton(shell::toggle, modifier = Modifier.size(if (fullscreen) 60.dp else 50.dp),
                                 colors = IconButtonDefaults.filledIconButtonColors(containerColor = Color.Black.copy(alpha = .62f),
                                     contentColor = Color.White)) {
-                                Icon(when { state.error != null -> Icons.Rounded.Refresh; state.wantsPlay -> Icons.Rounded.Pause
-                                    else -> Icons.Rounded.PlayArrow }, when { state.error != null -> "重试视频"; state.wantsPlay -> "暂停视频"
-                                    else -> "播放视频" }, Modifier.size(30.dp))
+                                Icon(toggleIcon, toggleLabel, Modifier.size(30.dp))
                             }
                             if (fullscreen && state.seekable) Glyph(Icons.Rounded.FastForward, "快进15秒") { seek(true) }
                         }
                         if (fullscreen) Column(Modifier.align(Alignment.BottomCenter).displayCutoutPadding()
                             .windowInsetsPadding(WindowInsets.mandatorySystemGestures.only(WindowInsetsSides.Bottom))
-                            .widthIn(max = 820.dp).fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)) {
-                            state.error?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-                            SeekBar(state, player) { scrub = it }
+                            .fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally) {
+                            Column(Modifier.widthIn(max = 820.dp).padding(horizontal = 8.dp)) {
+                                state.error?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                                SeekBar(state, player, inlineTime = true) { scrub = it }
+                            }
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Glyph(toggleIcon, toggleLabel, action = shell::toggle)
+                                Glyph(Icons.Rounded.SkipNext, "下一个", state.next >= 0) {
+                                    interaction++
+                                    shell.vm.player.jump(state.next)
+                                }
+                                Spacer(Modifier.weight(1f))
+                                FullscreenSpeed(shell, speedMenu) { speedMenu = it }
+                                Glyph(Icons.AutoMirrored.Rounded.QueueMusic, "播放队列") { shell.panel(Panel.Queue) }
+                            }
                         }
                     }
                 }
@@ -125,6 +152,31 @@ internal fun VideoStage(shell: Shell, activity: MoonActivity, modifier: Modifier
                 LaunchedEffect(state.loading) { if (state.loading) delay(300); buffering = state.loading }
                 if (buffering) CircularProgressIndicator(Modifier.align(Alignment.Center)
                     .size(if (fullscreen) 64.dp else 54.dp), color = Color.White, strokeWidth = 2.dp)
+            }
+        }
+    }
+}
+
+/** 倍速菜单锚定在当前数值上，展开时由控制层暂停自动隐藏计时。 */
+@Composable
+private fun FullscreenSpeed(shell: Shell, expanded: Boolean, onExpanded: (Boolean) -> Unit) {
+    val options by shell.vm.player.options.collectAsStateWithLifecycle()
+    Box {
+        TextButton(onClick = { onExpanded(true) }, modifier = Modifier.semantics {
+            contentDescription = "播放倍速"
+        }, colors = ButtonDefaults.textButtonColors(contentColor = Color.White)) {
+            Text(speedLabel(options.speed), maxLines = 1)
+        }
+        DropdownMenu(expanded, onDismissRequest = { onExpanded(false) }) {
+            playbackSpeeds.forEach { speed ->
+                val current = speed == options.speed
+                DropdownMenuItem(text = { Text(speedLabel(speed)) },
+                    modifier = Modifier.semantics { selected = current },
+                    trailingIcon = { if (current) Icon(Icons.Rounded.Check, null) },
+                    onClick = {
+                        onExpanded(false)
+                        if (!current) shell.vm.player.configure(options.copy(speed = speed))
+                    })
             }
         }
     }

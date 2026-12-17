@@ -103,6 +103,11 @@ internal fun BrowseScreen(shell: Shell, location: Location, directory: BrowseVie
         if (expanded && requestFocus) { requester.requestFocus(); requestFocus = false }
     }
     val imeVisible = WindowInsets.isImeVisible
+    // 搜索框离开当前目录时一并释放标记，避免导航后迷你条一直隐藏。
+    if (expanded && focused) DisposableEffect(shell.ui) {
+        shell.ui.searchFocused = true
+        onDispose { shell.ui.searchFocused = false }
+    }
     var hadIme by remember { mutableStateOf(false) }
     LaunchedEffect(imeVisible, focused) {
         // 系统可能先把返回手势交给输入法。主动提交会先释放焦点，保留搜索结果。

@@ -235,9 +235,10 @@ internal fun MiniPlayer(shell: Shell, item: MediaEntry) {
     }
 }
 
+/** 全屏将时间放在轨道两端，普通详情放在下方。两种布局共用拖动预览和定位逻辑。 */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun SeekBar(state: PlaybackState, player: Player, onScrub: (Boolean) -> Unit = {}) {
+internal fun SeekBar(state: PlaybackState, player: Player, inlineTime: Boolean = false, onScrub: (Boolean) -> Unit = {}) {
     val time = position(state)
     val total = time.duration
     var scrub by remember(state.path) { mutableStateOf<Float?>(null) }
@@ -245,7 +246,7 @@ internal fun SeekBar(state: PlaybackState, player: Player, onScrub: (Boolean) ->
     LaunchedEffect(scrub != null) { onScrub(scrub != null) }
     val shown = scrub?.toLong() ?: time.position
     val focus by animateFloatAsState(if (scrub != null) 1f else 0f, tween(120), label = "拖动进度")
-    Column {
+    val track: @Composable (Modifier) -> Unit = { modifier ->
         val interaction = remember(state.path) { androidx.compose.foundation.interaction.MutableInteractionSource() }
         LaunchedEffect(interaction) {
             interaction.interactions.collect { if (it is androidx.compose.foundation.interaction.DragInteraction.Cancel) scrub = null }
@@ -254,7 +255,7 @@ internal fun SeekBar(state: PlaybackState, player: Player, onScrub: (Boolean) ->
             SliderState(0f, 0, 0f..total.coerceAtLeast(1).toFloat())
         }
         slider.value = shown.coerceIn(0L, total.coerceAtLeast(0L)).toFloat()
-        Slider(state = slider, interactionSource = interaction, thumb = {
+        Slider(state = slider, modifier = modifier, interactionSource = interaction, thumb = {
             // 长视频的一分钟可能只占几像素。静止时使用窄游标，按下时展开，保持原有拖动范围。
             Box(Modifier.size(16.dp), contentAlignment = Alignment.Center) {
                 Box(Modifier.size((4 + 12 * focus).dp, (12 + 4 * focus).dp).clip(CircleShape)
@@ -268,10 +269,26 @@ internal fun SeekBar(state: PlaybackState, player: Player, onScrub: (Boolean) ->
                 if (player.currentMediaItem?.mediaId == state.path) scrub?.let { player.seekTo(it.toLong()) }
                 scrub = null
             })
+    }
+    val end = when {
+        total <= 0 -> "--:--"
+        remaining -> "−" + clock((total - shown).coerceAtLeast(0))
+        else -> clock(total)
+    }
+    val toggleTime = Modifier.clickable { remaining = !remaining }
+    if (inlineTime) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Label(clock(shown))
+            track(Modifier.weight(1f).padding(horizontal = 4.dp))
+            Box(toggleTime.sizeIn(minWidth = 48.dp, minHeight = 48.dp), contentAlignment = Alignment.CenterEnd) {
+                Label(end)
+            }
+        }
+    } else Column {
+        track(Modifier)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Label(clock(shown))
-            Label(when { total <= 0 -> "--:--"; remaining -> "−" + clock((total - shown).coerceAtLeast(0)); else -> clock(total) },
-                Modifier.clickable { remaining = !remaining })
+            Label(end, toggleTime)
         }
     }
 }

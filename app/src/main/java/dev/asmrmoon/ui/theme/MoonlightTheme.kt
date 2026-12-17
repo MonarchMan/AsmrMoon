@@ -1,11 +1,13 @@
 package dev.asmrmoon.ui.theme
 
-import android.app.Activity
+import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalView
+import androidx.core.view.doOnPreDraw
 import androidx.core.view.WindowCompat
 import dev.asmrmoon.model.Appearance
 
@@ -50,14 +52,21 @@ internal fun MoonlightTheme(appearance: Appearance, content: @Composable () -> U
 
 /** 系统栏跟随最上层页面。完整播放器可在晨光主题下单独使用浅色图标。 */
 @Composable
-internal fun SystemBarAppearance(dark: Boolean) {
+internal fun SystemBarAppearance(dark: Boolean, fullscreen: Boolean) {
+    val window = LocalActivity.current?.window ?: return
     val view = LocalView.current
-    SideEffect {
-        (view.context as? Activity)?.window?.let {
-            WindowCompat.getInsetsController(it, view).apply {
+    val orientation = LocalConfiguration.current.orientation
+    // 横竖屏切换会按系统主题重设边到边窗口。即使播放页底色未变，也要恢复图标对比度。
+    DisposableEffect(window, view, dark, fullscreen, orientation) {
+        fun applyAppearance() {
+            WindowCompat.getInsetsController(window, view).apply {
                 isAppearanceLightStatusBars = !dark
                 isAppearanceLightNavigationBars = !dark
             }
         }
+        applyAppearance()
+        // 等全屏层完成系统栏显隐后再校准一次，切页时撤销旧页面尚未执行的回调。
+        val pending = view.doOnPreDraw { applyAppearance() }
+        onDispose { pending.removeListener() }
     }
 }

@@ -130,6 +130,7 @@ internal class ShellState(val playerTabs: PagerState, val selectPlayerTab: (Int)
     var accessRequest by mutableStateOf<AccessRequest?>(null)
     var actions by mutableStateOf<Any?>(null)
     var fullscreenVideo by mutableStateOf(false)
+    var searchFocused by mutableStateOf(false)
     var videoBounds by mutableStateOf<android.graphics.Rect?>(null)
     var expanded by mutableStateOf(false)
     var thumbnail by mutableStateOf<MediaEntry?>(null)
@@ -270,7 +271,10 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, inboxRequest: B
         }
         signedIn = username != null
     }
-    LaunchedEffect(full) { if (!full) playerTabs.scrollToPage(1) }
+    LaunchedEffect(full) {
+        // 从搜索结果或通知直接展开播放器时，也要结束输入。
+        if (full) focus.clearFocus() else playerTabs.scrollToPage(1)
+    }
     val playerMotion = updateTransition(full, label = "播放层")
     val playerOpen = playerMotion.animateFloat({
         if (targetState) tween(320, easing = LinearOutSlowInEasing) else tween(260, easing = FastOutLinearInEasing)
@@ -289,10 +293,6 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, inboxRequest: B
         if (!pip) activity.prepareTaskPreview(current?.title?.takeIf { visibleVideo })
     }
     LaunchedEffect(full, videoItem, audioOnly) { if (!full || !videoItem || audioOnly) ui.fullscreenVideo = false }
-    DisposableEffect(activity, visibleVideo, playback.playing, playback.aspect, ui.videoBounds, pip) {
-        if (!pip) activity.configurePip(visibleVideo && playback.playing, playback.aspect, ui.videoBounds)
-        onDispose { }
-    }
     val pages = updateTransition(overlay, label = "全屏页面")
     val depth by pages.animateFloat({ tween(PageMillis, easing = LinearOutSlowInEasing) },
         label = "全屏景深") { if (it == null) 0f else 1f }
@@ -315,7 +315,7 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, inboxRequest: B
     val playerForeground = full && overlay == null
     val backdrop by animateColorAsState(if (playerForeground) nightColors.background else colors.background,
         tween(200), label = "播放页边缘")
-    SystemBarAppearance(backdrop.luminance() < .45f)
+    SystemBarAppearance(backdrop.luminance() < .45f, fullscreen = theatre || pip)
     Box(Modifier.fillMaxSize().background(backdrop)
         .then(if (theatre || pip) Modifier else Modifier.safeDrawingPadding()).clipToBounds()) {
         CompositionLocalProvider(LocalContentColor provides colors.onBackground) {
@@ -361,9 +361,12 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, inboxRequest: B
                             }
                         }
                     }
-                    Column(Modifier.fillMaxWidth().navigationSurface()) {
-                        if (current != null) MiniPlayer(shell, current)
-                        if (!WindowInsets.isImeVisible) MoonNavigation(tab, ::switch)
+                    // 搜索聚焦早于键盘弹出，失焦也可能早于键盘收起。两者都结束后再恢复播放入口。
+                    if (!WindowInsets.isImeVisible) {
+                        Column(Modifier.fillMaxWidth().navigationSurface()) {
+                            if (current != null && !ui.searchFocused) MiniPlayer(shell, current)
+                            MoonNavigation(tab, ::switch)
+                        }
                     }
                 }
                 playerMotion.AnimatedVisibility(visible = { it }, enter = EnterTransition.None, exit = ExitTransition.None) {
