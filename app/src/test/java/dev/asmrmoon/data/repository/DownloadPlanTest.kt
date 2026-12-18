@@ -18,6 +18,26 @@ class DownloadPlanTest {
     private val task = Transfer("id", "/音频/作者", MediaType.FOLDER, "user", 1)
     private val source = SourceInfo(3, 800)
 
+    /** 扫描快照不包含已下架文件时，也应把本机整棵子树一次合入，重复对账不产生新写入。 */
+    @Test fun mergeLocalTreeEvenForDelistedFiles() {
+        val grouped = file.copy(folder = "合集", sourceSize = 3, sourceModified = 800)
+        val single = file.copy(path = "/音频/作者/旧作品.mp3", storage = "/private/old")
+        val sibling = file.copy(path = "/音频/作者甲/合集/01.mp3")
+        val changed = regroupedFiles(listOf(grouped, single, sibling), task)
+        assertEquals(listOf(grouped.copy(folder = "作者/合集"), single.copy(folder = "作者")), changed)
+        assertTrue(regroupedFiles(changed + sibling, task).isEmpty())
+        assertEquals(listOf(single.copy(folder = "作者")), regroupedFiles(listOf(changed.first(), single)))
+    }
+
+    /** 父目录已扫描但尚无作品发布时，同时完成的单项也归入父级。 */
+    @Test fun simultaneousChildInheritsScannedParent() {
+        val child = task.copy(path = "/音频/作者/合集")
+        val plan = DownloadFolders(emptyList(), child, listOf(task.path))
+        assertEquals("作者/合集", plan.group(file.path))
+        assertEquals("", plan.group("/音频/作者甲/合集/01.mp3"))
+        assertEquals("作者", plan.group("/音频/作者/02.mp3"))
+    }
+
     /** 单独下载 → 子目录 → 父目录 → 子目录，文件身份及上层归属均保持稳定。 */
     @Test fun parentWinsInEitherOrder() {
         val sub = task.copy(path = "/音频/作者/合集")

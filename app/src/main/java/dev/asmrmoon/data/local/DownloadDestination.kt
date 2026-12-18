@@ -56,7 +56,9 @@ internal class DownloadDestination(private val context: Context) {
 
     /** 仅在取消任务或清理失效断点时调用。 */
     fun discard(marker: File) {
-        if (Build.VERSION.SDK_INT >= 29) lookup(marker)?.let { context.contentResolver.delete(it, null, null) }
+        if (Build.VERSION.SDK_INT >= 29) lookup(marker)?.let {
+            if (context.contentResolver.delete(it, null, null) == 0) return
+        }
         marker.delete()
     }
 
@@ -64,7 +66,8 @@ internal class DownloadDestination(private val context: Context) {
     fun pendingSize(marker: File): Long {
         if (Build.VERSION.SDK_INT < 29) return 0
         val uri = lookup(marker) ?: return 0
-        return context.contentResolver.openFileDescriptor(uri, "r")?.use { it.statSize.coerceAtLeast(0) } ?: 0
+        return try { context.contentResolver.openFileDescriptor(uri, "r")?.use { it.statSize.coerceAtLeast(0) } ?: 0 }
+        catch (_: java.io.FileNotFoundException) { 0L }
     }
 
     @androidx.annotation.RequiresApi(29)

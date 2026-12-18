@@ -18,7 +18,11 @@ import kotlinx.coroutines.sync.withLock
 /** 任务 ID 隔离不同账号和重复下载。空路径仅表示目录扫描。 */
 internal data class WorkKey(val id: String, val path: String = "")
 internal data class TransferProgress(val bytes: Long = 0, val total: Long? = null, val speed: Long = 0,
-    val message: String? = null)
+    val message: String? = null, val held: Boolean = false)
+
+/** 进程重启后进度直接取自文件记录，不继承上个进程的速度和重试倒计时。 */
+internal fun TransferFile.savedProgress() = if (downloadedBytes > 0L && status in setOf("queued", "paused", "failed"))
+    TransferProgress(downloadedBytes, totalBytes, held = true) else null
 
 /** 服务运行时观察默认网络，切换 VPN 时只检查当前应用能用的线路。 */
 internal enum class DownloadLink { OFFLINE, WIFI, OTHER }
@@ -49,7 +53,7 @@ internal class DownloadQueue(
     private val gate: Mutex,
     private val network: DownloadRepository,
     private val links: Flow<DownloadLink>,
-    private val cleanup: (WorkKey) -> Unit,
+    private val checkpoints: DownloadCheckpoints,
     private val transfer: suspend (Transfer, TransferFile, () -> Unit, (TransferProgress) -> Unit) -> Unit
 ) {
     private val worker = Mutex()
@@ -59,19 +63,34 @@ internal class DownloadQueue(
     fun wakeUp() { wake.trySend(Unit) }
     private val jobs = mutableMapOf<WorkKey, Job>()
     /** 持有 gate 时调用，保护已收到取消命令但尚未退出的写入者。 */
-    fun occupied() = jobs.keys.map { it.id }
+    fun occupied() = jobs.keys.toSet()
     val progress = MutableStateFlow<Map<WorkKey, TransferProgress>>(emptyMap())
     val waiting = MutableStateFlow<String?>(null)
     val results = MutableSharedFlow<String>(extraBufferCapacity = 16)
     private var options = DownloadOptions()
     val wifi = MutableStateFlow(false)
 
+    /** 持锁采样活跃写入者，暂停时立即补写。只更新进度列，磁盘检查在停止写入后进行。 */
+    private suspend fun snapshot(id: String? = null, path: String? = null) {
+        for ((key, state) in progress.value) {
+            if (key.path.isEmpty() || key !in jobs || state.bytes <= 0L) continue
+            if (id != null && key.id != id || path != null && key.path != path) continue
+            dao.checkpoint(key.id, key.path, state.bytes, state.total, System.currentTimeMillis())
+        }
+    }
+
+    /** 活跃进度由内存提供，未领取的任务使用持久快照。 */
+    private fun forget(id: String, path: String? = null) {
+        progress.update { map -> map.filterKeys { it.id != id || path != null && it.path != path } }
+    }
+
     /** 已持有 gate 的退订流程使用，取消后旧协程不可发布或重新插入任务。 */
     suspend fun cancelLocked(id: String) {
         dao.finish(id)
+        forget(id)
         val active = jobs.filterKeys { it.id == id }
         active.values.forEach { it.cancel() }
-        if (active.isEmpty()) cleanup(WorkKey(id))
+        if (active.isEmpty()) checkpoints.discard(WorkKey(id))
         wakeUp()
     }
 
@@ -80,21 +99,23 @@ internal class DownloadQueue(
         val task = dao.tasks().first().find { it.id == id } ?: return@withLock
         val key = WorkKey(id, path.orEmpty())
         val now = System.currentTimeMillis()
+        if (action == "paused") snapshot(id, path)
         val rows = dao.children(id)
         if (path != null) {
             val row = rows.find { it.path == path && it.status in controllable } ?: return@withLock
             when (action) {
                 "top" -> dao.saveChildren(listOf(row.copy(priority = now)))
                 "cancel" -> dao.mark(id, path, "cancelled")
-                else -> dao.mark(id, path, action)
+                else -> dao.mark(id, path, action, pausedAt = now.takeIf { action == "paused" })
             }
             if (action == "queued")
-                dao.update(task.copy(status = "queued", error = null))
+                dao.update(task.copy(status = "queued", error = null, pausedAt = null))
             if (action == "cancel" && task.status in setOf("paused", "failed")) {
                 val remaining = rows.filter { it.path != path && it.status in controllable }
                 when {
-                    remaining.isEmpty() -> { dao.finish(id); if (jobs.keys.none { it.id == id }) cleanup(WorkKey(id)) }
-                    remaining.none { it.status == "failed" } -> dao.update(task.copy(status = "paused", error = null))
+                    remaining.isEmpty() -> { dao.finish(id); forget(id); if (jobs.keys.none { it.id == id }) checkpoints.discard(WorkKey(id)) }
+                    remaining.none { it.status == "failed" } -> dao.update(task.copy(status = "paused", error = null,
+                        pausedAt = task.pausedAt ?: now))
                     task.status == "failed" -> settle(task, dao.children(id))
                 }
             }
@@ -105,15 +126,18 @@ internal class DownloadQueue(
                 if (action == "queued") {
                     val onlyPaused = rows.none { it.status == "queued" || it.status == "failed" }
                     val retry = rows.filter { it.status == "failed" || (it.status == "paused" && onlyPaused) }
-                    if (retry.isNotEmpty()) dao.saveChildren(retry.map { it.copy(status = "queued", error = null) })
+                    if (retry.isNotEmpty()) dao.saveChildren(retry.map { it.copy(status = "queued", error = null, pausedAt = null) })
                 }
-                dao.update(task.copy(status = action, error = null))
+                dao.update(task.copy(status = action, error = null, pausedAt = now.takeIf { action == "paused" }))
             }
         }
         if (action == "cancel" || action == "paused") {
             val affected = jobs.filterKeys { it.id == id && (path == null || it == key) }
             affected.values.forEach { it.cancel() }
-            if (action == "cancel" && affected.isEmpty()) cleanup(key)
+            if (action == "cancel") {
+                forget(id, path)
+                if (affected.isEmpty()) checkpoints.discard(key)
+            }
         }
         wake.trySend(Unit)
         Unit
@@ -132,6 +156,12 @@ internal class DownloadQueue(
     private suspend fun consume(notify: (String, Long) -> Unit, automaticOnly: Boolean) {
         coroutineScope {
             val ready = CompletableDeferred<Unit>()
+            val persist = launch {
+                while (isActive) {
+                    delay(5_000L)
+                    gate.withLock { snapshot() }
+                }
+            }
             val watch = launch {
                 combine(links, app.preferences.downloads, app.playbackPressure) { link, prefs, pressure ->
                     val reason = when {
@@ -165,7 +195,7 @@ internal class DownloadQueue(
                     waiting.value?.let { notify(it, 0) }
                     wake.receive()
                 }
-            } finally { watch.cancel(); waiting.value = null }
+            } finally { persist.cancel(); watch.cancel(); waiting.value = null }
         }
     }
 
@@ -222,7 +252,7 @@ internal class DownloadQueue(
                 yield()
                 check()
                 notify(name, 0)
-                progress.update { it + (key to TransferProgress()) }
+                progress.update { it + (key to (file?.savedProgress()?.copy(held = false) ?: TransferProgress())) }
                 if (file == null) {
                     val rows = mutableListOf<TransferFile>()
                     network.walk(MediaEntry(task.path, task.kind), ::check) { path, folder, source ->
@@ -230,7 +260,11 @@ internal class DownloadQueue(
                     }
                     gate.withLock {
                         check()
-                        if (rows.isEmpty()) settle(task, rows) else dao.saveChildren(rows)
+                        // 扫描中断时不改旧分组。成功后一次合入先前的单项和子树，再逐文件校验。
+                        if (task.kind == MediaType.FOLDER) {
+                            dao.commitDirectory(regroupedFiles(dao.files(), task), rows)
+                        } else dao.saveChildren(rows)
+                        if (rows.isEmpty()) settle(task, rows)
                     }
                 } else transfer(task, file, ::check) { state ->
                     progress.update { it + (key to state) }
@@ -253,12 +287,19 @@ internal class DownloadQueue(
                 withContext(NonCancellable) {
                     gate.withLock {
                         jobs.remove(key)
-                        progress.update { it - key }
+                        try {
+                            if (file != null && dao.childStatus(task.id, file.path) in controllable) {
+                                // 取消可能落在两次采样之间。流关闭后再校正最后一段，不能把 HLS 半片计入。
+                                checkpoints.restore(file, progress.value[key]?.total ?: file.totalBytes)
+                            }
+                        } finally {
+                            progress.update { it - key }
+                            wake.trySend(Unit)
+                        }
                         if (jobs.keys.none { it.id == task.id } && dao.tasks().first().none { it.id == task.id })
-                            cleanup(WorkKey(task.id))
+                            checkpoints.discard(WorkKey(task.id))
                         else if (file != null && dao.childStatus(task.id, file.path) == "cancelled")
-                            cleanup(key)
-                        wake.trySend(Unit)
+                            checkpoints.discard(key)
                     }
                 }
             }
@@ -271,20 +312,24 @@ internal class DownloadQueue(
         when {
             failed.isNotEmpty() -> fail(task, if (rows.size == 1) failed.first().error ?: "下载失败"
                 else "${failed.size} 个失败，可重试失败项")
-            rows.any { it.status == "paused" } -> dao.update(task.copy(status = "paused", error = null))
+            rows.any { it.status == "paused" } -> dao.update(task.copy(status = "paused", error = null, pausedAt = System.currentTimeMillis()))
             else -> {
                 dao.finish(task.id)
-                if (rows.isNotEmpty()) cleanup(WorkKey(task.id))
+                forget(task.id)
+                if (rows.isNotEmpty()) checkpoints.discard(WorkKey(task.id))
                 val done = rows.count { it.status == "done" }
-                val reused = rows.count { it.status == "reused" }
-                report(if (task.kind == MediaType.FOLDER) "下载 $done 个，复用 $reused 个"
-                    else "已完成 · ${task.path.substringAfterLast('/')}")
+                report(when {
+                    task.kind != MediaType.FOLDER -> "已保存 · ${task.path.substringAfterLast('/')}"
+                    done > 0 -> "已更新 $done 个作品"
+                    rows.any { it.status == "cancelled" } -> "已取消未完成的下载"
+                    else -> "已是最新"
+                })
             }
         }
     }
 
     private suspend fun fail(task: Transfer, message: String) {
-        dao.update(task.copy(status = "failed", error = message))
+        dao.update(task.copy(status = "failed", error = message, pausedAt = null))
         report(message)
     }
 

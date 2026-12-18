@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 data class SiteList(
     val entries: List<MediaEntry> = emptyList(), val cursor: Long? = 0,
     val loading: Boolean = false, val error: String? = null,
+    val paging: Boolean = false,
 )
 
 data class SiteAction(val item: MediaEntry, val saved: Boolean? = null,
@@ -131,7 +132,7 @@ class SiteState(private val scope: CoroutineScope, private val library: SiteFavo
         val before = if (refresh) SiteList() else previous
         val cursor = before.cursor ?: return
         if (before.loading) return
-        list.value = previous.copy(loading = true, error = null)
+        list.value = previous.copy(loading = true, error = null, paging = cursor != 0L)
         listing = scope.launch {
             try {
                 val page = library.page(cursor, author)

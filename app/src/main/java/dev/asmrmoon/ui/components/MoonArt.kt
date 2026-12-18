@@ -24,7 +24,8 @@ import dev.asmrmoon.ui.theme.colors
 import kotlin.math.sin
 
 @Composable
-internal fun MoonArt(entry: MediaEntry?, modifier: Modifier, round: Boolean = false) {
+internal fun MoonArt(entry: MediaEntry?, modifier: Modifier, round: Boolean = false, showCover: Boolean = true,
+                     cachedOnly: Boolean = false) {
     Box(modifier.clip(if (round) CircleShape else RoundedCornerShape(12.dp))) {
         if (entry != null) {
             val icon = when (entry.kind) {
@@ -39,7 +40,7 @@ internal fun MoonArt(entry: MediaEntry?, modifier: Modifier, round: Boolean = fa
                 Icon(icon, null, Modifier.size(size).then(if (banner)
                     Modifier.offset(x = maxWidth * .36f, y = -maxHeight * .32f) else Modifier), tint = colors.primary)
             }
-            Cover(entry, Modifier.matchParentSize())
+            if (showCover) Cover(entry, Modifier.matchParentSize(), cachedOnly = cachedOnly)
         } else Canvas(Modifier.matchParentSize()) { drawSunset() }
     }
 }

@@ -93,7 +93,7 @@ internal fun TrackRow(entry: MediaEntry, shell: Shell, source: List<MediaEntry>,
                 color = if (active) colors.primary else colors.onSurface)
             val description = subtitle ?: if (folder || !showAuthor) null else author?.name ?: entry.name.substringAfterLast('.').uppercase()
             if (!description.isNullOrBlank()) {
-                if (author != null && author.path != entry.path) {
+                if (showAuthor && author != null && author.path != entry.path) {
                     NameText(description, Modifier.clickable { shell.folder(author) },
                         color = colors.onSurfaceVariant, fontSize = MaterialTheme.typography.bodySmall.fontSize)
                 } else Label(description)

@@ -27,6 +27,7 @@ import kotlinx.coroutines.sync.withLock
 class MoonViewModel(application: android.app.Application) : AndroidViewModel(application) {
     private val app = application as MoonApp
     internal val downloadNotices = app.downloadNotices.asSharedFlow()
+    internal val downloadAvatars = app.downloads.authorImages
     internal val offline = app.downloads.files
     internal val downloads = app.downloads.tasks.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     internal val progress = app.downloads.progress
@@ -37,7 +38,7 @@ class MoonViewModel(application: android.app.Application) : AndroidViewModel(app
     internal val subscriptions = rules.rules.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     internal val checking = rules.checking
     internal suspend fun refreshDownloads() = app.downloads.refresh()
-    internal suspend fun downloadSpace(clean: Boolean = false) = app.downloads.space(clean)
+    internal suspend fun downloadSpace(clean: dev.asmrmoon.data.repository.SpaceGroup? = null) = app.downloads.space(clean)
 
     /** 冷启动时等待导航准备完毕，重复发送相同地址也可重新打开。 */
     internal class Link(val item: dev.asmrmoon.model.MediaEntry?)
@@ -57,9 +58,10 @@ class MoonViewModel(application: android.app.Application) : AndroidViewModel(app
         }
     }
 
-    internal fun download(item: dev.asmrmoon.model.MediaEntry) = operation(true) {
+    /** 本地目录的检查按钮已有进行中反馈，避免入队提示遮住同一位置的动画。 */
+    internal fun download(item: dev.asmrmoon.model.MediaEntry, announce: Boolean = true) = operation(true) {
         app.downloads.enqueue(item)
-        app.downloadNotices.tryEmit("已加入下载任务")
+        if (announce) app.downloadNotices.tryEmit("已加入下载")
     }
 
     /** 订阅建立后立即检查，只有符合条件的新增项才唤起前台传输。 */
@@ -101,6 +103,7 @@ class MoonViewModel(application: android.app.Application) : AndroidViewModel(app
         library.site.reset()
     }
     init {
+        viewModelScope.launch { artwork.collect(app.downloads::configureAvatars) }
         viewModelScope.launch {
             combine(rules.rules, downloads, account.authBusy) { entries, tasks, busy ->
                 if (busy || app.account.username.value == "已保存的账号") null else entries.any { it.enabled } ||

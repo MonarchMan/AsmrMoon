@@ -16,101 +16,159 @@ import dev.asmrmoon.data.local.entity.Transfer
 import dev.asmrmoon.data.local.entity.TransferFile
 import dev.asmrmoon.data.repository.TransferProgress
 import dev.asmrmoon.data.repository.WorkKey
+import dev.asmrmoon.data.repository.savedProgress
 import dev.asmrmoon.model.MediaType
 import dev.asmrmoon.ui.components.*
 import dev.asmrmoon.ui.navigation.Shell
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.progressSemantics
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import coil.compose.AsyncImage
+import dev.asmrmoon.domain.authorOf
+import dev.asmrmoon.model.MediaEntry
+import dev.asmrmoon.ui.theme.colors
+import dev.asmrmoon.ui.theme.skyTint
+import dev.asmrmoon.util.media
 
-/** 目录按文件数统计完成度，字节进度只属于具体文件。 */
+/** 作者只用自己的持久头像，子目录不继承头像。未发布的视频仅查已有帧，避免抢占下载带宽。 */
+@Composable
+internal fun DownloadArt(shell: Shell, entry: MediaEntry?) {
+    val size = Modifier.size(46.dp)
+    if (entry == null) {
+        MenuIcon(Icons.Rounded.Description, skyTint)
+    } else if (entry.kind != MediaType.FOLDER) {
+        MoonArt(entry, size, cachedOnly = true)
+    } else if (authorOf(entry)?.path == entry.path) {
+        val avatars by shell.vm.downloadAvatars.collectAsStateWithLifecycle()
+        Box(size.clip(CircleShape)) {
+            MoonArt(entry, Modifier.matchParentSize(), round = true, showCover = false)
+            avatars[entry.path]?.let { AsyncImage(it, null, Modifier.matchParentSize(), contentScale = ContentScale.Crop) }
+        }
+    } else MoonArt(entry, size, showCover = false)
+}
+
+/** 1、目录按已就绪的作品数计量，单项与展开明细共用文件行。 */
 @Composable
 internal fun TransferRow(task: Transfer, rows: List<TransferFile>, shell: Shell, open: Boolean, expand: () -> Unit) {
     val progress by shell.vm.progress.collectAsStateWithLifecycle()
     val waiting by shell.vm.downloadWaiting.collectAsStateWithLifecycle()
     val wifi by shell.vm.downloadWifi.collectAsStateWithLifecycle()
-    val active = progress.filterKeys { it.id == task.id }
     val directory = task.kind == MediaType.FOLDER
-    val current = active.values.firstOrNull()
-    val counts = remember(rows) { rows.groupingBy { it.status }.eachCount() }
-    val label = when (task.status) {
+    // 用户暂停后网络流可能仍在退出，展示立即停止计速，不等待 IO 释放。
+    val active = if (task.status == "running") progress.filter { (key, value) ->
+        key.id == task.id && !value.held
+    } else emptyMap()
+    val done = remember(rows) { rows.count { it.status == "done" || it.status == "reused" } }
+    val state = progress[WorkKey(task.id, task.path)] ?: rows.singleOrNull()?.takeUnless { directory }?.savedProgress()
+    val warning = when (task.status) {
         "failed" -> task.error ?: "下载失败"
-        "paused" -> "已暂停"
-        else -> waiting ?: when {
-            task.subscriptionId != null && !wifi -> "等待 Wi-Fi"
-            active.isEmpty() -> "等待下载"
-            WorkKey(task.id) in active -> "正在检查目录"
-            directory -> "${active.size} 个下载中"
-            else -> current?.message ?: "正在下载"
-        }
+        "paused" -> null
+        else -> waiting ?: if (task.subscriptionId != null && !wifi) "等待 Wi-Fi" else state?.message
     }
-    Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Row(Modifier.weight(1f).heightIn(min = 52.dp).clickable(enabled = directory, onClick = expand),
-                verticalAlignment = Alignment.CenterVertically) {
-                if (directory) Icon(if (open) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                    if (open) "收起明细" else "展开明细")
-                Column(Modifier.weight(1f)) {
-                    NameText(task.path.substringAfterLast('/'))
-                    Label(if (task.subscriptionId != null) "订阅 · $label" else label, lines = 2)
-                }
-            }
-            Controls(shell, task.id, task.status, null, active.isEmpty(), task.priority > 0)
-        }
-        if (directory && rows.isNotEmpty()) {
-            val done = counts["done"] ?: 0
-            val kept = counts["reused"] ?: 0
-            val total = rows.size - (counts["cancelled"] ?: 0)
-            val fraction = (done + kept).toFloat() / total.coerceAtLeast(1)
-            val queued = ((counts["queued"] ?: 0) - active.size).coerceAtLeast(0)
-            val speed = active.values.sumOf { it.speed }
-            val rate = if (speed > 0) " · " + Formatter.formatShortFileSize(LocalContext.current, speed) + "/s" else ""
-            Label("${(fraction * 100).toInt()}% · 共 $total 个 · 下载 $done · 复用 $kept$rate", lines = 2)
-            Label("等待 $queued · 失败 ${counts["failed"] ?: 0} · 暂停 ${counts["paused"] ?: 0}")
-            LinearProgressIndicator({ fraction }, Modifier.fillMaxWidth())
-        } else if (!directory) {
-            if (current != null) ProgressLine(current)
-            PlayTransfer(shell, task, task.path)
-        }
+    val entry = MediaEntry(task.path, task.kind)
+    val fraction = if (directory && rows.isNotEmpty()) done.toFloat() / rows.size else null
+    val details = if (directory) {
+        val rate = active.values.sumOf { it.speed }
+        if (rows.isEmpty()) "" else "$done / ${rows.size} 个作品" +
+            if (rate > 0) " · " + Formatter.formatShortFileSize(LocalContext.current, rate) + "/s" else ""
+    } else progressText(state, active.isNotEmpty())
+    val play = playAction(shell, task, entry, listOf(entry))
+    TransferLine(shell, entry, task.path.substringAfterLast('/'), task.status,
+        fraction ?: state?.fraction(), active.isNotEmpty(), details, warning,
+        if (directory) expand else play, if (directory) open else null) {
+        Controls(shell, task.id, task.status, null, active.isEmpty(), task.priority > 0)
     }
 }
 
-/** 展开的子项保留相对路径，避免多级目录中的同名文件混淆。 */
+/** 2、展开后显示相对路径。父任务暂停时冻结子项进度，不改变独立子任务的控制状态。 */
 @Composable
-internal fun TransferChild(task: Transfer, row: TransferFile, shell: Shell) {
+internal fun TransferChild(task: Transfer, row: TransferFile, queue: List<MediaEntry>, shell: Shell) {
     val progress by shell.vm.progress.collectAsStateWithLifecycle()
-    val current = progress[WorkKey(task.id, row.path)]
-    val label = when (row.status) {
-        "failed" -> row.error ?: "失败"
-        "paused" -> "已暂停"
-        "cancelled" -> "已取消"
-        "done" -> "已完成"
-        "reused" -> "已复用"
-        else -> current?.message ?: if (current != null) "下载中" else "等待下载"
-    }
-    Column(Modifier.fillMaxWidth().padding(start = 24.dp, top = 6.dp, bottom = 6.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                NameText(row.path.removePrefix(task.path + "/"))
-                Label(label, lines = 2)
-            }
-            if (row.status in listOf("failed", "paused", "queued"))
-                Controls(shell, task.id, row.status, row.path, current == null, row.priority > 0)
+    val current = progress[WorkKey(task.id, row.path)] ?: row.savedProgress()
+    val complete = row.status == "done" || row.status == "reused"
+    val status = if (task.status == "paused" && row.status == "queued") "paused" else row.status
+    val entry = media(row.path)
+    val action = playAction(shell, task, entry, queue)
+    val running = status == "queued" && current?.held == false
+    Box(Modifier.padding(start = 16.dp)) {
+        TransferLine(shell, entry, row.path.removePrefix(task.path + "/"), status,
+            if (complete) 1f else current?.fraction(), running,
+            if (complete) "" else progressText(current, running),
+            row.error ?: current?.message?.takeIf { running }, action) {
+            if (complete) Icon(Icons.Rounded.Check, null, Modifier.padding(12.dp), tint = colors.primary)
+            else Controls(shell, task.id, status, row.path, current?.held != false, row.priority > 0)
         }
-        if (current != null) ProgressLine(current)
-        if (row.status in listOf("queued", "paused", "failed")) PlayTransfer(shell, task, row.path)
     }
 }
 
-/** 待完成作品从在线入口播放，跳过缺失区间需要联网。已发布作品继续使用本地入口。 */
+/** 本地可播项不依赖在线身份。跨账号不发起网络播放，手动播放不改变下载暂停状态。 */
 @Composable
-private fun PlayTransfer(shell: Shell, task: Transfer, path: String) {
-    val item = dev.asmrmoon.util.media(path) ?: return
+private fun playAction(shell: Shell, task: Transfer, entry: MediaEntry?, queue: List<MediaEntry>): (() -> Unit)? {
+    if (entry == null || entry.kind == MediaType.FOLDER) return null
     val account by shell.vm.account.username.collectAsStateWithLifecycle()
-    if (account != task.owner) return
-    TextButton(onClick = { shell.start(item, listOf(item)) }, modifier = Modifier.heightIn(min = 48.dp)) {
-        Icon(Icons.Rounded.PlayArrow, null)
-        Text("边下边播")
+    val saved by shell.vm.offline.collectAsStateWithLifecycle()
+    if (account != task.owner && entry.path !in saved) return null
+    return {
+        if (entry.path in saved) shell.local(entry, queue.filter { it.path in saved })
+        else shell.start(entry, queue)
     }
 }
 
+/** 3、整行含封面、标题和进度都可点击，独立操作按钮优先处理触摸。 */
+@Composable
+private fun TransferLine(shell: Shell, entry: MediaEntry?, title: String, status: String,
+                         fraction: Float?, running: Boolean, details: String, warning: String?,
+                         action: (() -> Unit)?, open: Boolean? = null, controls: @Composable RowScope.() -> Unit) {
+    val failed = status == "failed"
+    val paused = status == "paused"
+    val complete = status == "done" || status == "reused"
+    val tint = when {
+        failed -> colors.error.copy(alpha = .8f)
+        paused -> colors.onSurfaceVariant.copy(alpha = .6f)
+        else -> colors.primary
+    }
+    val track = tint.copy(alpha = .14f)
+    val description = when {
+        failed -> "失败"
+        paused -> "已暂停"
+        complete -> "已完成"
+        running -> "下载中"
+        else -> "等待下载"
+    }
+    val click = if (action == null) Modifier else Modifier.clickable(
+        onClickLabel = when (open) { true -> "收起明细"; false -> "展开明细"; null -> "播放" }, onClick = action)
+    Column(Modifier.fillMaxWidth().then(click).padding(vertical = 9.dp)) {
+        Row(Modifier.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+            DownloadArt(shell, entry)
+            Spacer(Modifier.width(10.dp))
+            NameText(title, Modifier.weight(1f))
+            if (open != null) Icon(if (open) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null)
+            controls()
+        }
+        val bar = Modifier.padding(top = 6.dp).fillMaxWidth().height(4.dp).clip(CircleShape)
+            .semantics { stateDescription = description }
+        if (running && fraction == null && !paused && !failed && !complete) {
+            LinearProgressIndicator(bar, color = tint, trackColor = track)
+        } else {
+            val amount by animateFloatAsState(fraction ?: 0f, tween(if (paused || failed || complete) 0 else 220),
+                label = "下载进度")
+            Box(bar.progressSemantics(fraction ?: 0f).background(track)) {
+                Box(Modifier.fillMaxHeight().fillMaxWidth(amount).clip(CircleShape).background(tint))
+            }
+        }
+        if (details.isNotEmpty()) Label(details, Modifier.padding(top = 5.dp), lines = 2)
+        if (warning != null) Text(warning, Modifier.padding(top = 4.dp),
+            color = if (failed) colors.error else colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+/** 暂停、重试、取消和置顶只发送下载命令，避免冒泡到播放入口。 */
 @Composable
 private fun Controls(shell: Shell, id: String, status: String, path: String?, queued: Boolean, top: Boolean) {
     val running = status == "running" || status == "queued"
@@ -124,20 +182,20 @@ private fun Controls(shell: Shell, id: String, status: String, path: String?, qu
     Glyph(Icons.Rounded.Close, "取消任务") { shell.vm.changeDownload(id, "cancel", path) }
 }
 
+/** 未知总长不猜测百分比，分片传输仅展示已写入量与速度。 */
+private fun TransferProgress.fraction() = total?.takeIf { it > 0 }?.let { (bytes.toFloat() / it).coerceIn(0f, 1f) }
+
 /** 速率稳定且总长已知时才估算剩余时间，分片流只显示字节和速率。 */
 @Composable
-private fun ProgressLine(state: TransferProgress) {
+private fun progressText(state: TransferProgress?, running: Boolean): String {
+    if (state == null || state.bytes == 0L && state.total == null) return ""
     val context = LocalContext.current
     fun size(n: Long) = Formatter.formatShortFileSize(context, n)
     val total = state.total?.takeIf { it > 0 }
-    val fraction = total?.let { (state.bytes.toFloat() / it).coerceIn(0f, 1f) }
-    val speed = if (state.speed > 0) " · ${size(state.speed)}/s" else ""
-    val eta = if (state.speed > 0 && total != null && total > state.bytes) {
+    val speed = if (running && state.speed > 0) " · ${size(state.speed)}/s" else ""
+    val eta = if (running && state.speed > 0 && total != null && total > state.bytes) {
         val seconds = (total - state.bytes) / state.speed + 1
         if (seconds >= 60) " · 约 ${(seconds + 59) / 60} 分钟" else " · 约 $seconds 秒"
     } else ""
-    val percent = fraction?.let { "${(it * 100).toInt()}% · " }.orEmpty()
-    Label(percent + size(state.bytes) + (total?.let { " / " + size(it) } ?: "") + speed + eta, lines = 2)
-    if (fraction != null) LinearProgressIndicator({ fraction }, Modifier.fillMaxWidth())
-    else LinearProgressIndicator(Modifier.fillMaxWidth())
+    return size(state.bytes) + (total?.let { " / " + size(it) } ?: "") + speed + eta
 }

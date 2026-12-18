@@ -52,8 +52,31 @@ interface OfflineDao {
     @Upsert
     suspend fun saveChildren(rows: List<TransferFile>)
 
-    @Query("UPDATE transfer_files SET status = :status, error = :error WHERE taskId = :id AND path = :path")
-    suspend fun mark(id: String, path: String, status: String, error: String? = null)
+    /** 只观察暂停时间。下载字节写入不会重置定时器。 */
+    @Query("""SELECT pausedAt FROM transfers WHERE status = 'paused' AND pausedAt IS NOT NULL
+        UNION SELECT pausedAt FROM transfer_files WHERE status = 'paused' AND pausedAt IS NOT NULL""")
+    fun pauses(): Flow<List<Long>>
+
+    /** 同一次事务发布扫描结果和原有文件的逻辑归属，避免列表短暂出现多份入口。 */
+    @Transaction
+    suspend fun commitDirectory(changed: List<Offline>, children: List<TransferFile>) {
+        if (changed.isNotEmpty()) save(changed)
+        if (children.isNotEmpty()) saveChildren(children)
+    }
+
+    /** 并行单项可能在父目录扫描之后才发布。只使用已成功扫描的完整目录，排除按类型挑选的订阅批次。 */
+    @Query("""SELECT path FROM transfers WHERE kind = 'FOLDER' AND subscriptionId IS NULL AND owner IS :owner
+        AND EXISTS (SELECT 1 FROM transfer_files WHERE taskId = transfers.id)""")
+    suspend fun scannedRoots(owner: String?): List<String>
+
+    @Query("UPDATE transfer_files SET status = :status, error = :error, pausedAt = :pausedAt WHERE taskId = :id AND path = :path")
+    suspend fun mark(id: String, path: String, status: String, error: String? = null, pausedAt: Long? = null)
+
+    /** 只更新尚未发布的文件，不复活已取消任务，也不覆盖并发的置顶或暂停。 */
+    @Query("""UPDATE transfer_files SET downloadedBytes = :bytes, totalBytes = :total, updatedAt = :now
+        WHERE taskId = :id AND path = :path AND status IN ('queued','paused','failed')
+        AND (downloadedBytes != :bytes OR totalBytes IS NOT :total)""")
+    suspend fun checkpoint(id: String, path: String, bytes: Long, total: Long?, now: Long)
 
     /** 新索引和子项完成必须同时可见，避免重启后重领刚发布的文件。 */
     @Transaction

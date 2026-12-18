@@ -11,7 +11,7 @@ import dev.asmrmoon.ui.components.NameText
 import dev.asmrmoon.ui.library.LibraryTarget
 import dev.asmrmoon.ui.theme.colors
 import androidx.compose.material3.*
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import dev.asmrmoon.ui.components.RefreshArea
 import androidx.compose.runtime.*
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Modifier
@@ -84,7 +84,7 @@ internal fun BrowseResources(
         val columns = if (root) 1 else columnsFor(shell, maxWidth.value.toInt())
         val headers = (if (author) 1 else 0) + (if (root || filter != 0 || state.entries.any { it.kind != MediaType.FOLDER }) 1 else 0)
         RememberGridAnchor(list, columns, headers, rows.size)
-        PullToRefreshBox(isRefreshing = state.refreshing, onRefresh = refresh) {
+        RefreshArea(state.refreshing || pending, refresh) {
             LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(top = 12.dp, bottom = 20.dp)) {
                 if (author) item { AuthorHeader(folder) { shell.details(folder, rows) } }
                 if (filter != 0 || state.entries.any { it.kind != MediaType.FOLDER }) item {
@@ -103,7 +103,8 @@ internal fun BrowseResources(
                 resources(rows, shell, columns, showAuthor = !author, grouped = root) { row -> if (search) row.path.substringBeforeLast('/') else null }
                 item {
                     when {
-                        state.loading || pending -> LinearProgressIndicator(Modifier.fillMaxWidth())
+                        state.refreshing || pending -> Unit
+                        state.loading -> LinearProgressIndicator(Modifier.fillMaxWidth())
                         state.passwordRequired -> {
                             Text("此目录需要访问密码")
                             TextButton({

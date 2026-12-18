@@ -9,9 +9,10 @@ import java.io.File
 import java.io.IOException
 
 /** 1、取覆盖当前文件的最外层下载目录。显式下载上级可合并子树，重试下级不会拆散父目录。 */
-internal class DownloadFolders(rows: List<Offline>, task: Transfer) {
+internal class DownloadFolders(rows: Collection<Offline>, task: Transfer? = null, scanned: List<String> = emptyList()) {
     private val roots = rows.mapNotNullTo(hashSetOf()) { it.downloadRoot() }.apply {
-        if (task.kind == MediaType.FOLDER) add(task.path)
+        if (task?.kind == MediaType.FOLDER) add(task.path)
+        addAll(scanned)
     }
 
     fun group(path: String): String {
@@ -23,6 +24,15 @@ internal class DownloadFolders(rows: List<Offline>, task: Transfer) {
             end = path.indexOf('/', end + 1)
         }
         return ""
+    }
+}
+
+/** 以完整路径统一修正旧分组。远端已下架的文件仍按本地路径归组，不改动其来源信息和文件位置。 */
+internal fun regroupedFiles(rows: List<Offline>, task: Transfer? = null): List<Offline> {
+    val folders = DownloadFolders(rows, task)
+    return rows.mapNotNull { row ->
+        val folder = folders.group(row.path)
+        if (folder.isEmpty() || folder == row.folder) null else row.copy(folder = folder)
     }
 }
 

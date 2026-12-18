@@ -24,7 +24,8 @@ val LocalArtwork = compositionLocalOf<Artwork?> { null }
 
 /** 先查本机帧，再给站点缩略图优先展示的机会。候选地址切换不会打断已排队的取帧。 */
 @Composable
-fun Cover(item: MediaEntry, modifier: Modifier, contentScale: ContentScale = ContentScale.Crop) {
+fun Cover(item: MediaEntry, modifier: Modifier, contentScale: ContentScale = ContentScale.Crop,
+          cachedOnly: Boolean = false) {
     if (item.kind == MediaType.AUDIO || item.unavailable) return
     val config = LocalArtwork.current
     val app = LocalContext.current.applicationContext as MoonApp
@@ -50,7 +51,7 @@ fun Cover(item: MediaEntry, modifier: Modifier, contentScale: ContentScale = Con
             }
             if (cached != null) AsyncImage(cached, null, modifier,
                 alignment = Alignment.Center, contentScale = contentScale)
-            else if (checked) {
+            else if (checked && !cachedOnly) {
                 var loaded by remember { mutableStateOf(false) }
                 RemoteCover(item, modifier, app, config, contentScale) { loaded = it }
                 // 仅按文件名推测的 WebP 常常不存在。短暂停留后并行取帧，滚过或图片先到即取消。

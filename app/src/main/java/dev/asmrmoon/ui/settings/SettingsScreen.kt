@@ -26,7 +26,6 @@ import dev.asmrmoon.ui.components.PageList
 import dev.asmrmoon.ui.components.Section
 import dev.asmrmoon.ui.navigation.Panel
 import dev.asmrmoon.ui.navigation.Shell
-import dev.asmrmoon.ui.theme.colors
 
 /** 设置页订阅当前偏好，选项菜单在各自的设置行内管理开关状态。 */
 @Composable
@@ -43,7 +42,7 @@ internal fun SettingsScreen(shell: Shell) {
                 SettingsChoice(Icons.Rounded.Palette, "外观", Appearance.entries, appearance, Appearance::title,
                     vm.settings::changeAppearance)
                 GroupDivider()
-                SettingsToggle(Icons.Rounded.GridView, "网格视图", grid, vm.settings::setGrid, "适用于子目录、搜索、收藏和历史。世界首页始终使用列表。")
+                SettingsToggle(Icons.Rounded.GridView, "网格视图", grid, vm.settings::setGrid)
             }
         }
         item {
@@ -98,24 +97,22 @@ private fun AlertToggle(shell: Shell, user: String) {
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) enable() else shell.ui.message("未开启系统通知，仍可在应用内查看消息")
     }
-    SettingsToggle(Icons.Rounded.NotificationsNone, "社区消息提醒", enabled, { requested ->
+    SettingsToggle(Icons.Rounded.NotificationsNone, "社区消息提醒", enabled) { requested ->
         if (!requested) { alerts.disable(); enabled = false }
         else if (Build.VERSION.SDK_INT >= 33 && !alerts.allowed()) permission.launch(Manifest.permission.POST_NOTIFICATIONS)
         else enable()
-    }, "仅当前账号。后台约每 30 分钟检查一次，系统省电策略可能延迟提醒。")
+    }
 }
 
+/** 设置开关整行可点，标题与开关共享同一个无障碍操作。 */
 @Composable
 internal fun SettingsToggle(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String,
-    checked: Boolean, change: (Boolean) -> Unit, hint: String? = null) {
+    checked: Boolean, change: (Boolean) -> Unit) {
     Row(Modifier.fillMaxWidth().toggleable(checked, role = androidx.compose.ui.semantics.Role.Switch,
         onValueChange = change).padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         MenuIcon(icon)
         Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f).padding(end = 10.dp)) {
-            Text(title, fontSize = 15.sp)
-            if (hint != null) Text(hint, fontSize = 12.sp, lineHeight = 17.sp, color = colors.onSurfaceVariant)
-        }
+        Text(title, Modifier.weight(1f).padding(end = 10.dp), fontSize = 15.sp)
         Switch(checked, null)
     }
 }

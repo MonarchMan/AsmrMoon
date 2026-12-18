@@ -27,7 +27,8 @@ class MoonApp : Application(), ImageLoaderFactory {
     internal val downloadNotices = kotlinx.coroutines.flow.MutableSharedFlow<String>(extraBufferCapacity = 4)
     private val library by lazy {
         androidx.room.Room.databaseBuilder(this, LibraryDatabase::class.java, "library.db")
-            .addMigrations(LibraryDatabase.FROM_2_TO_3, LibraryDatabase.FROM_3_TO_4, LibraryDatabase.FROM_4_TO_5)
+            .addMigrations(LibraryDatabase.FROM_2_TO_3, LibraryDatabase.FROM_3_TO_4, LibraryDatabase.FROM_4_TO_5,
+                LibraryDatabase.FROM_5_TO_6)
             // 仅允许个人开发期的 v1 资料库重建，后续升级仍需显式选择迁移策略。
             .fallbackToDestructiveMigrationFrom(true, 1).build()
     }

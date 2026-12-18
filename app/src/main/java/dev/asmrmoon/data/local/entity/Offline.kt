@@ -23,7 +23,7 @@ data class Transfer(
     @PrimaryKey val id: String, val path: String, val kind: MediaType, val owner: String?,
     val created: Long, val status: String = "queued", val error: String? = null,
     @androidx.room.ColumnInfo(defaultValue = "0") val priority: Long = 0,
-    val subscriptionId: String? = null
+    val subscriptionId: String? = null, val pausedAt: Long? = null
 )
 
 /** 一个站点文件对应一条子任务。运行中仍保存 queued，进程退出后可重新领取，完成和取消项不再领取。 */
@@ -32,7 +32,11 @@ data class Transfer(
         childColumns = ["taskId"], onDelete = androidx.room.ForeignKey.CASCADE)])
 data class TransferFile(
     val taskId: String, val path: String, val sourceSize: Long?, val sourceModified: Long?,
-    val status: String = "queued", val error: String? = null, val priority: Long = 0
+    val status: String = "queued", val error: String? = null, val priority: Long = 0,
+    // 单独暂停的子项独立计时。整目录暂停只改父记录，避免覆盖更早的暂停时间。
+    val pausedAt: Long? = null,
+    @androidx.room.ColumnInfo(defaultValue = "0") val downloadedBytes: Long = 0,
+    val totalBytes: Long? = null, val updatedAt: Long? = null
 )
 
 /** 从完整路径和相对分组恢复实际下载根。不同作者的同名合集始终拥有不同的目录标识。 */

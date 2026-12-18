@@ -38,8 +38,9 @@ internal fun <T> SettingsChoice(
         MenuRow(icon, title, label(value)) { expanded = true }
         // 以当前值和箭头所在的内容区域为锚点，整行的不同点击位置共用同一个菜单。
         Box(Modifier.matchParentSize().padding(horizontal = MenuRowInset)) {
-            ChoiceMenu(title, expanded, onDismiss = { expanded = false }) {
-                choices.forEach { option ->
+            val compact = choices.size == 3 && choices.all { label(it).singleOrNull()?.isDigit() == true }
+            ChoiceMenu(title, expanded, compact, onDismiss = { expanded = false }) {
+                choices.forEachIndexed { index, option ->
                     val chosen = option == value
                     DropdownMenuItem(
                         text = { Text(label(option), maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 15.sp) },
@@ -47,6 +48,13 @@ internal fun <T> SettingsChoice(
                             if (chosen) Icon(Icons.Rounded.Check, null, Modifier.size(20.dp), tint = colors.primary)
                         },
                         modifier = Modifier.heightIn(min = 48.dp).semantics { selected = chosen },
+                        // 首尾数字与勾选标记各向中间靠拢 6 dp，三项仍各自拥有完整的点击区域。
+                        contentPadding = when {
+                            !compact -> MenuDefaults.DropdownMenuItemContentPadding
+                            index == 0 -> PaddingValues(start = 12.dp, top = 12.dp, end = 12.dp)
+                            index == choices.lastIndex -> PaddingValues(start = 12.dp, end = 12.dp, bottom = 12.dp)
+                            else -> PaddingValues(horizontal = 12.dp)
+                        },
                         onClick = {
                             expanded = false
                             if (!chosen) select(option)
@@ -60,7 +68,9 @@ internal fun <T> SettingsChoice(
 
 /** 缩放中心随菜单上下位置变化，退出动画结束后再撤下窗口。 */
 @Composable
-private fun ChoiceMenu(title: String, expanded: Boolean, onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+private fun ChoiceMenu(
+    title: String, expanded: Boolean, compact: Boolean, onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit,
+) {
     val transition = updateTransition(expanded, label = "设置选项")
     val progress by transition.animateFloat({ tween(if (targetState) 180 else 140) },
         label = "淡入与缩放") { if (it) 1f else 0f }
@@ -83,9 +93,16 @@ private fun ChoiceMenu(title: String, expanded: Boolean, onDismiss: () -> Unit, 
             scaleY = scaleX
             alpha = progress
         }, color = colors.surface, shape = RoundedCornerShape(16.dp), shadowElevation = 6.dp) {
+            // 单个数字只需留出勾选标记和数字的空间，放大字号时给数字多留一点宽度。
+            val width = if (compact) {
+                Modifier.width(maxOf(80.dp, 64.dp + with(density) { 15.sp.toDp() }))
+            } else {
+                Modifier.widthIn(120.dp, 180.dp).width(IntrinsicSize.Max)
+            }
             Column(
-                modifier = Modifier.widthIn(120.dp, 180.dp).width(IntrinsicSize.Max).heightIn(max = maxHeight)
-                    .verticalScroll(rememberScrollState()).padding(vertical = 6.dp).semantics { paneTitle = title },
+                modifier = width.heightIn(max = maxHeight)
+                    .verticalScroll(rememberScrollState()).padding(vertical = if (compact) 0.dp else 6.dp)
+                    .semantics { paneTitle = title },
                 content = content,
             )
         }

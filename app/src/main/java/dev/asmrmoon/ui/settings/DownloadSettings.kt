@@ -21,11 +21,15 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.asmrmoon.data.local.entity.Offline
 import dev.asmrmoon.data.repository.DownloadSpace
+import dev.asmrmoon.data.repository.SpaceGroup
+import dev.asmrmoon.data.local.preferences.retentionChoices
 import dev.asmrmoon.domain.authorOf
 import dev.asmrmoon.model.MediaType
 import dev.asmrmoon.ui.components.*
 import dev.asmrmoon.ui.navigation.Shell
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 
 /** 下载偏好与实际占用共用一个二级页。按组删除前冻结所选文件，后续下载不会被包含。 */
 @Composable
@@ -40,7 +44,9 @@ internal fun DownloadSettings(shell: Shell) {
     var cleaning by remember { mutableStateOf(false) }
     var loading by remember { mutableStateOf(true) }
     var failed by remember { mutableStateOf(false) }
-    var confirm by remember { mutableStateOf(false) }
+    var confirm by remember { mutableStateOf<SpaceGroup?>(null) }
+    var shorten by remember { mutableStateOf<Int?>(null) }
+    val scope = rememberCoroutineScope()
     var filter by rememberSaveable { mutableIntStateOf(0) }
     var selected by remember { mutableStateOf(emptySet<String>()) }
     var deleting by remember { mutableStateOf(emptyList<Offline>()) }
@@ -63,22 +69,57 @@ internal fun DownloadSettings(shell: Shell) {
         else shell.ui.message("请在系统设置中允许通知")
     }
     LifecycleResumeEffect(Unit) { refresh++; onPauseOrDispose {} }
-    LaunchedEffect(refresh, files, tasks) {
+    // 1、只在页面可见时轮询传输占用，后台刷新不反复播放首屏加载动画。
+    LaunchedEffect(refresh, files, tasks, options.retentionDays, cleaning) {
+        if (cleaning) return@LaunchedEffect
         loading = true
         failed = false
         try {
-            space = shell.vm.downloadSpace(cleaning)
-            if (cleaning) shell.ui.message(if (space?.unused == 0L) "已清理失效文件" else "部分文件未能清理")
+            do {
+                space = shell.vm.downloadSpace()
+                loading = false
+                if (tasks.none { it.status == "running" || it.status == "queued" }) break
+                delay(5_000L)
+            } while (true)
         } catch (e: CancellationException) { throw e }
         catch (_: Exception) { failed = true }
-        finally { loading = false; cleaning = false }
+        finally { loading = false }
     }
-    if (confirm) AlertDialog(onDismissRequest = { confirm = false },
-        title = { Text("清理失效文件？") }, text = { Text("保留已下载作品和所有任务的断点。") },
-        confirmButton = { TextButton(onClick = { confirm = false; cleaning = true; refresh++ }) { Text("清理") } },
-        dismissButton = { TextButton(onClick = { confirm = false }) { Text("取消") } })
+
+    // 2、确认时仅传分类，仓库在调度锁内重新排除已恢复的文件和仍在写入的断点。
+    confirm?.let { group ->
+        AlertDialog(onDismissRequest = { confirm = null },
+            title = { Text("清理${group.title()}？") },
+            text = { Text(if (group == SpaceGroup.UNUSED) "保留已下载作品和所有有效任务的断点。"
+                else "将释放约 ${size(space?.get(group) ?: 0)}。任务和已下载作品保留，继续时需要重新获取未保存的内容。") },
+            confirmButton = { TextButton(onClick = {
+                confirm = null
+                cleaning = true
+                scope.launch {
+                    try {
+                        val result = shell.vm.downloadSpace(group)
+                        space = result
+                        shell.ui.message(if (result[group] == 0L) "已清理${group.title()}" else "部分文件未能清理")
+                    } catch (e: CancellationException) { throw e }
+                    catch (_: Exception) { shell.ui.message("清理失败，请稍后再试") }
+                    finally { cleaning = false }
+                }
+            }) { Text("清理") } },
+            dismissButton = { TextButton(onClick = { confirm = null }) { Text("取消") } })
+    }
+    shorten?.let { days ->
+        AlertDialog(onDismissRequest = { shorten = null },
+            title = { Text("缩短断点保留时间？") },
+            text = { Text(if (days == 0) "下次冷启动时将清理暂停断点，任务和已下载作品会保留。"
+                else "已暂停满 $days 天的断点会立即清理，任务和已下载作品会保留。") },
+            confirmButton = { TextButton(onClick = {
+                settings.changeDownloads { it.copy(retentionDays = days) }
+                shorten = null
+            }) { Text("确认") } },
+            dismissButton = { TextButton(onClick = { shorten = null }) { Text("取消") } })
+    }
     if (deleting.isNotEmpty()) DeleteDownloads(deleting, shell) { deleting = emptyList(); selected = emptySet() }
-    PageList(shell, "下载设置与空间", back = true, refreshing = loading, refresh = { refresh++ }) {
+    PageList(shell, "下载设置与空间", back = true, refreshing = loading || cleaning, refresh = { refresh++ }) {
         item {
             Section("下载")
             Group {
@@ -88,16 +129,24 @@ internal fun DownloadSettings(shell: Shell) {
                 }
                 GroupDivider()
                 SettingsToggle(Icons.Rounded.Wifi, "仅 Wi-Fi 下载", options.wifi,
-                    { enabled -> settings.changeDownloads { it.copy(wifi = enabled) } }, "离开 Wi-Fi 后等待，重新连接时继续。")
+                    { enabled -> settings.changeDownloads { it.copy(wifi = enabled) } })
                 GroupDivider()
-                SettingsChoice(Icons.Rounded.Speed, "同时下载", listOf(1, 2, 3), options.limit, { "$it 个文件" }) { limit ->
+                SettingsChoice(Icons.Rounded.Speed, "同时下载数量", listOf(1, 2, 3), options.limit, { it.toString() }) { limit ->
                     settings.changeDownloads { it.copy(limit = limit) }
+                }
+                GroupDivider()
+                SettingsChoice(Icons.Rounded.Timer, "暂停断点保留", retentionChoices, options.retentionDays,
+                    { when (it) { 0 -> "退出后清理"; -1 -> "永久保留"; else -> "$it 天" } }) { days ->
+                    val current = options.retentionDays
+                    val shorter = days >= 0 && (current == -1 || days < current)
+                    if (shorter && (space?.get(SpaceGroup.PAUSED) ?: 0L) > 0L) shorten = days
+                    else settings.changeDownloads { it.copy(retentionDays = days) }
                 }
                 GroupDivider()
                 SettingsToggle(Icons.Rounded.NotificationsNone, "下载结果通知", options.notices, { enabled ->
                     if (enabled && Build.VERSION.SDK_INT >= 33) permission.launch(Manifest.permission.POST_NOTIFICATIONS)
                     else settings.changeDownloads { it.copy(notices = enabled) }
-                }, "完成或失败时通知，传输中的系统通知始终保留。")
+                })
             }
         }
         item {
@@ -108,11 +157,23 @@ internal fun DownloadSettings(shell: Shell) {
                 }
                 if (failed) Label("读取失败，请下拉重试", Modifier.padding(16.dp))
                 else space?.let { snapshot ->
-                    Label("任务占用 ${size(snapshot.staging)} · 可用 ${size(snapshot.free)}", Modifier.padding(16.dp), lines = 2)
                     GroupDivider()
-                    MenuRow(Icons.Rounded.CleaningServices, "清理失效文件", size(snapshot.unused)) {
-                        if (snapshot.unused > 0) confirm = true else shell.ui.message("暂无失效文件")
+                    MenuRow(Icons.Rounded.Downloading, "进行中", size(snapshot[SpaceGroup.ACTIVE])) {
+                        shell.nav.navigate("downloads") { launchSingleTop = true }
                     }
+                    for (group in listOf(SpaceGroup.PAUSED, SpaceGroup.FAILED, SpaceGroup.UNUSED)) {
+                        GroupDivider()
+                        val icon = when (group) {
+                            SpaceGroup.PAUSED -> Icons.Rounded.PauseCircleOutline
+                            SpaceGroup.FAILED -> Icons.Rounded.ErrorOutline
+                            else -> Icons.Rounded.CleaningServices
+                        }
+                        MenuRow(icon, "清理" + group.title(), size(snapshot[group])) {
+                            if (!cleaning && snapshot[group] > 0L) confirm = group
+                            else if (!cleaning) shell.ui.message("暂无${group.title()}")
+                        }
+                    }
+                    Label("设备可用 ${size(snapshot.free)}", Modifier.padding(16.dp), lines = 2)
                 }
             }
             Section("按组管理") {
@@ -135,4 +196,12 @@ internal fun DownloadSettings(shell: Shell) {
             }
         }
     }
+}
+
+/** 分类名称在占用列表和清理确认框中保持一致。 */
+private fun SpaceGroup.title() = when (this) {
+    SpaceGroup.PAUSED -> "暂停断点"
+    SpaceGroup.FAILED -> "失败断点"
+    SpaceGroup.UNUSED -> "失效文件"
+    SpaceGroup.ACTIVE -> "进行中"
 }

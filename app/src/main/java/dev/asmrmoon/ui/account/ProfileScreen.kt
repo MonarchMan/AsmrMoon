@@ -62,7 +62,7 @@ internal fun ProfileScreen(shell: Shell) {
         dismissButton = { TextButton({ confirm = false }) { Text("取消") } })
     Column(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
         Header("个人中心", shell::back) { dev.asmrmoon.ui.community.InboxBell(shell) }
-        RefreshArea(loading && refresh > 0, { refresh++ }) {
+        RefreshArea(loading, { refresh++ }) {
             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(vertical = 18.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(15.dp)) {
@@ -72,7 +72,6 @@ internal fun ProfileScreen(shell: Shell) {
                         Label("个人账号")
                     }
                 }
-                if (loading && account == null) LinearProgressIndicator(Modifier.fillMaxWidth())
                 error?.let { RetryHint(it) }
                 Group {
                     MenuRow(Icons.Rounded.ManageAccounts, "资料与安全") { shell.nav.navigate("security") }

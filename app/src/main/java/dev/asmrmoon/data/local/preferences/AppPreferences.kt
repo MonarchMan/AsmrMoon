@@ -29,8 +29,18 @@ private val wifiKey = booleanPreferencesKey("downloads_wifi")
 private val limitKey = androidx.datastore.preferences.core.intPreferencesKey("downloads_limit")
 private val noticeKey = booleanPreferencesKey("downloads_results")
 
-/** 仅下载服务使用，与播放画质、社区通知偏好互相独立。 */
-internal data class DownloadOptions(val wifi: Boolean = false, val limit: Int = 2, val notices: Boolean = false)
+private val retentionKey = androidx.datastore.preferences.core.intPreferencesKey("downloads_retention_days")
+
+/** 0 表示下一次进程冷启动时清理，-1 表示不自动清理。未知偏好回退到三天。 */
+internal val retentionChoices = listOf(0, 1, 3, 7, 30, -1)
+private fun Int?.retention() = this?.takeIf { it in retentionChoices } ?: 3
+
+/** 所有下载偏好必须一起读取，更新单个开关不会覆盖其他设置。 */
+internal data class DownloadOptions(val wifi: Boolean = false, val limit: Int = 2, val notices: Boolean = false,
+                                    val retentionDays: Int = 3)
+
+private fun Preferences.downloadOptions() = DownloadOptions(this[wifiKey] == true, (this[limitKey] ?: 2).coerceIn(1, 3),
+    this[noticeKey] == true, this[retentionKey].retention())
 
 /** 旧版列表循环并入顺序播放。显式保存的模式优先于更早版本遗留的单曲循环开关。 */
 internal fun Preferences.playbackMode(): Mode {
@@ -42,14 +52,15 @@ internal fun Preferences.playbackMode(): Mode {
 class AppPreferences(context: Context) {
     private val preferences = context.preferences
     internal val downloads = preferences.data.map {
-        DownloadOptions(it[wifiKey] == true, (it[limitKey] ?: 2).coerceIn(1, 3), it[noticeKey] == true)
+        it.downloadOptions()
     }
     internal suspend fun changeDownloads(change: (DownloadOptions) -> DownloadOptions) {
         preferences.edit {
-            val next = change(DownloadOptions(it[wifiKey] == true, it[limitKey] ?: 2, it[noticeKey] == true))
+            val next = change(it.downloadOptions())
             it[wifiKey] = next.wifi
             it[limitKey] = next.limit.coerceIn(1, 3)
             it[noticeKey] = next.notices
+            it[retentionKey] = next.retentionDays.retention()
         }
     }
     val destination = preferences.data.map { prefs ->

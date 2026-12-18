@@ -56,7 +56,7 @@ internal fun MineScreen(shell: Shell) {
     var refresh by remember(user) { mutableIntStateOf(0) }
     var updating by remember { mutableStateOf(false) }
     LaunchedEffect(user, refresh) {
-        updating = user != null && refresh > 0
+        updating = user != null
         if (user != null) try {
             profile = vm.account.profile(refresh > 0)
             stats = vm.account.listening(refresh > 0)

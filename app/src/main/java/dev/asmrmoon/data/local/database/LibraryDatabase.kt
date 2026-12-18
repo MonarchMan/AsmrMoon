@@ -15,12 +15,26 @@ import dev.asmrmoon.data.local.entity.SeenFile
 
 /** 下载与收藏共用持久库，清除媒体缓存不会删除下载。 */
 @Database(entities = [Favorite::class, Offline::class, Transfer::class, TransferFile::class,
-    Subscription::class, SeenFile::class], version = 5)
+    Subscription::class, SeenFile::class], version = 6)
 abstract class LibraryDatabase : RoomDatabase() {
     abstract fun favorites(): FavoriteDao
     abstract fun offline(): OfflineDao
 
     companion object {
+        /** v5 未记录暂停时间，旧暂停项从升级时起享有完整保留期。首次启动再核对真实文件长度。 */
+        val FROM_5_TO_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                val now = System.currentTimeMillis()
+                for (table in listOf("transfers", "transfer_files")) {
+                    db.execSQL("ALTER TABLE $table ADD COLUMN pausedAt INTEGER")
+                    db.execSQL("UPDATE $table SET pausedAt = $now WHERE status = 'paused'")
+                }
+                db.execSQL("ALTER TABLE transfer_files ADD COLUMN downloadedBytes INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE transfer_files ADD COLUMN totalBytes INTEGER")
+                db.execSQL("ALTER TABLE transfer_files ADD COLUMN updatedAt INTEGER")
+            }
+        }
+
         /** 原有下载任务全部视为手动任务，空订阅表不会自行启动后台下载。 */
         val FROM_4_TO_5 = object : Migration(4, 5) {
             override fun migrate(db: SupportSQLiteDatabase) {

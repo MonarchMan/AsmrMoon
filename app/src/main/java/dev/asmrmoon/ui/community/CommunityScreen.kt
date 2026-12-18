@@ -219,7 +219,7 @@ internal fun Community(chat: CommentRepository, inbox: InboxState, openInbox: ()
                     }
                     item {
                         when {
-                            busy -> LinearProgressIndicator()
+                            busy -> if (cursor != null) LinearProgressIndicator()
                             error != null -> Unit
                             more != null -> TextButton({ cursor = more }, enabled = !writing) { Text("加载更多") }
                             rows.isEmpty() && prefs.isEmpty() -> Text("暂无记录", Modifier.padding(vertical = 14.dp))
@@ -382,7 +382,7 @@ fun Comments(chat: CommentRepository, path: String, signedIn: Boolean, focusId: 
                     }
                     item {
                         when {
-                            loading -> LinearProgressIndicator()
+                            loading -> if (cursor != null) LinearProgressIndicator()
                             error != null -> RetryHint(error.orEmpty())
                             next != null -> TextButton({ level.loaded = false; level.cursor = next }) { Text("加载更多") }
                             rows.isEmpty() -> Text("暂无评论")

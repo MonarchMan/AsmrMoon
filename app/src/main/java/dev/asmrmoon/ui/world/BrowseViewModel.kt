@@ -26,11 +26,12 @@ class BrowseViewModel(application: Application) : AndroidViewModel(application) 
         job?.cancel()
         owner = username
         epoch = app.resourcesCache.generation
-        if (!same) state = BrowseUiState(location)
+        if (!same) state = BrowseUiState(location, loading = true, refreshing = true)
         job = viewModelScope.launch {
             if (!refresh && state.page == 0 && !app.account.access.protected(location.path)) {
                 val cached = try { app.resourcesCache.read(username, location.path, location.query, location.kind) }
                     catch (e: Exception) { ensureActive(); null }
+                ensureActive()
                 if (cached != null) {
                     val page = cached.value
                     state = BrowseUiState(location, page.entries, page.page, page.hasMore, saved = cached.saved)

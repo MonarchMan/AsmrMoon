@@ -79,7 +79,7 @@ internal fun DetailContent(
     var restriction by remember(item) { mutableStateOf(item.restriction) }
     var refreshing by remember { mutableStateOf(false) }
     LaunchedEffect(item, attempt, granted) {
-        refreshing = attempt > 0
+        refreshing = true
         error = null
         try {
             file = vm.catalog.details(item.path, attempt > 0 || granted)
@@ -113,7 +113,7 @@ internal fun DetailContent(
                 listOfNotNull(info.header, info.readme).filter { it.isNotBlank() }.distinct().forEach {
                     RichContent(it, if (folder) item.path.trimEnd('/') + "/" else item.path, shell)
                 }
-            } else if (error == null && restriction == null) LinearProgressIndicator(Modifier.fillMaxWidth())
+            }
             error?.let { RetryHint(it) }
             MenuRow(Icons.Rounded.Forum, "评论区") { shell.access(checked, comments) }
             val context = LocalContext.current

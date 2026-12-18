@@ -34,7 +34,7 @@ internal fun DownloadsScreen(shell: Shell, folder: String = "") {
     val files by vm.offline.collectAsStateWithLifecycle()
     val tasks by vm.downloads.collectAsStateWithLifecycle()
     val children by vm.transferFiles.collectAsStateWithLifecycle()
-    val groupsByTask = remember(children) { children.groupBy { it.taskId } }
+    val groupsByTask = remember(children) { children.filterNot { it.status == "cancelled" }.groupBy { it.taskId } }
     var expanded by rememberSaveable { mutableStateOf<String?>(null) }
     var tab by rememberSaveable { mutableIntStateOf(if (folder.isEmpty() && tasks.isNotEmpty()) 1 else 0) }
     var filter by rememberSaveable { mutableIntStateOf(0) }
@@ -44,7 +44,7 @@ internal fun DownloadsScreen(shell: Shell, folder: String = "") {
     var deleting by remember { mutableStateOf<List<Offline>>(emptyList()) }
     var refresh by remember { mutableIntStateOf(0) }
     var failed by remember { mutableStateOf(false) }
-    var loading by remember { mutableStateOf(false) }
+    var loading by remember { mutableStateOf(true) }
     var confirm by remember { mutableStateOf(false) }
     val list = androidx.compose.foundation.lazy.rememberLazyListState()
     val width = androidx.compose.ui.platform.LocalWindowInfo.current.containerSize.width
@@ -110,8 +110,17 @@ internal fun DownloadsScreen(shell: Shell, folder: String = "") {
                 Glyph(Icons.Rounded.Tune, "下载设置与空间") { shell.nav.navigate("downloadSettings") }
             }
             if (folder.isNotEmpty() && !selecting) {
-                TextButton(onClick = { vm.download(MediaEntry(folder, MediaType.FOLDER)) },
-                    modifier = Modifier.heightIn(min = 48.dp)) { Text("增量下载") }
+                val checking = tasks.any { it.path == folder && it.status in setOf("queued", "running") }
+                val wait by vm.downloadWaiting.collectAsStateWithLifecycle()
+                TextButton(onClick = { vm.download(MediaEntry(folder, MediaType.FOLDER), announce = false) },
+                    enabled = !checking,
+                    modifier = Modifier.heightIn(min = 48.dp)) {
+                    if (checking && wait == null) {
+                        CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                        Spacer(Modifier.width(6.dp))
+                    }
+                    Text(if (checking) wait ?: "检查中" else "检查更新")
+                }
             }
             if (tab == 0 && all.isNotEmpty()) Glyph(if (selecting) Icons.Rounded.Close else Icons.Rounded.Checklist,
                 if (selecting) "结束选择" else "批量选择") { if (selecting) reset() else selecting = true }
@@ -131,7 +140,10 @@ internal fun DownloadsScreen(shell: Shell, folder: String = "") {
                 item(key = task.id) {
                     TransferRow(task, entries, shell, open) { expanded = if (open) null else task.id }
                 }
-                if (open) items(entries, key = { task.id + it.path }) { TransferChild(task, it, shell) }
+                if (open) {
+                    val queue = entries.mapNotNull { dev.asmrmoon.util.media(it.path) }
+                    items(entries, key = { task.id + it.path }) { TransferChild(task, it, queue, shell) }
+                }
             }
             return@PageList
         }
@@ -168,13 +180,14 @@ internal fun DownloadsScreen(shell: Shell, folder: String = "") {
                 if (selecting) toggle(children) else shell.nav.navigate("downloads/" + Uri.encode(path))
             }.heightIn(min = 64.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                MenuIcon(Icons.Rounded.Folder, skyTint)
+                DownloadArt(shell, MediaEntry(path, MediaType.FOLDER))
                 Column(Modifier.weight(1f)) {
                     NameText(name)
                     if (names.getValue(name) > 1) Label(path.substringBeforeLast('/').ifEmpty { "/" })
-                    Label("${children.size} 个文件 · " + Formatter.formatShortFileSize(context, children.sumOf { it.size }))
+                    Label("${children.size} 个作品 · " + Formatter.formatShortFileSize(context, children.sumOf { it.size }))
                 }
                 if (selecting) Checkbox(children.all { it.path in selected }, null)
+                else Icon(Icons.Rounded.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
         items(groups, key = { it.first().path }) { group ->

@@ -11,7 +11,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import dev.asmrmoon.domain.authorOf
 import dev.asmrmoon.model.MediaEntry
 import dev.asmrmoon.ui.components.Label
 import dev.asmrmoon.ui.components.PageList
@@ -74,7 +73,7 @@ internal fun LibraryScreen(shell: Shell, type: String, favorites: List<MediaEntr
         if (type == "history" && rows.isNotEmpty()) TextButton({ confirm = true }) { Text("清空") }
         if (cloud && !authors && vm.library.site.author == null && rows.size > 1)
             TextButton({ ordering = !ordering }, enabled = !site.loading) { Text(if (ordering) "完成" else "排序") }
-    }, list = list, refreshing = cloud && (if (authors) loadingPeople else site.loading), refresh = when {
+    }, list = list, refreshing = cloud && (if (authors) loadingPeople else site.loading && !site.paging), refresh = when {
         !cloud || ordering -> null
         authors -> ({ updatePeople++ })
         else -> ({ vm.library.site.load(true) })
@@ -110,15 +109,15 @@ internal fun LibraryScreen(shell: Shell, type: String, favorites: List<MediaEntr
             }
         } else {
             if (ordering) orderRows(rows, list, vm.library.site, drag)
-            else resources(rows, shell, columns, cloud) { row ->
-                if (type == "history") listOfNotNull(authorOf(row)?.name,
-                    vm.library.resumeAt(row.path).takeIf { it > 0 }?.let { "已听 " + clock(it) }).joinToString(" · ")
+            // 历史只显示有效断点。没有断点时也关闭列表行默认的作者副标题。
+            else resources(rows, shell, columns, cloud, showAuthor = type != "history") { row ->
+                if (type == "history") vm.library.resumeAt(row.path).takeIf { it > 0 }?.let { "已听 " + clock(it) }
                 else if (cloud && row.kind == dev.asmrmoon.model.MediaType.FOLDER) "系列" else null
             }
             item {
                 when {
                     online && user == null -> TextButton({ shell.account() }) { Text("登录查看站点收藏") }
-                    cloud && site.loading -> LinearProgressIndicator(Modifier.fillMaxWidth())
+                    cloud && site.loading -> if (site.paging) LinearProgressIndicator(Modifier.fillMaxWidth())
                     cloud && site.error != null -> RetryHint(site.error.orEmpty())
                     cloud && site.cursor != null -> TextButton({ vm.library.site.load() }) { Text("加载更多") }
                     rows.isEmpty() -> Label(if (type == "history") "暂无播放历史" else "暂无收藏")

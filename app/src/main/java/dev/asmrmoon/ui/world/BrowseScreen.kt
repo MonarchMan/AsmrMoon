@@ -222,7 +222,7 @@ internal fun BrowseScreen(shell: Shell, location: Location, directory: BrowseVie
                         }
                         else -> Modifier
                     }
-                    BrowseResources(shell, folder, model, list, search, search && state.location != target, filter, ::setFilter,
+                    BrowseResources(shell, folder, model, list, search, busy || search && state.location != target, filter, ::setFilter,
                         activeSort.field, activeSort.descending, labels.orEmpty(), Modifier.fillMaxSize().then(interaction)) {
                         if (root && !search) labelRefresh++
                         shell.vm.fetchArtwork(true)
