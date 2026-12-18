@@ -25,7 +25,8 @@ data class RemoteEntry(
 )
 data class RemoteFile(@SerializedName("raw_url") val rawUrl: String?, val sign: String? = null, val size: Long = 0, val thumb: String? = null,
     val header: String? = null, val readme: String? = null, val modified: String? = null,
-    val locked: RemoteLock? = null, val label_list: List<SiteLabel?>? = null)
+    val locked: RemoteLock? = null, val label_list: List<SiteLabel?>? = null,
+    @SerializedName("hash_info") val hashes: com.google.gson.JsonElement? = null)
 
 /** 过滤无名标签并按站点顺序去重。 */
 internal fun List<SiteLabel?>?.names() = orEmpty().mapNotNull { it?.name?.trim()?.takeIf(String::isNotEmpty) }

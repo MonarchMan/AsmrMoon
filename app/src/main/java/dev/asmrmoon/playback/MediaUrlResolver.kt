@@ -12,12 +12,15 @@ class MediaUrlResolver(private val api: AsmrMoonApi) {
     })
     fun signature(path: String) = signs.get(path)
 
-    suspend fun resolve(path: String): String {
+    suspend fun resolve(path: String): String = resource(path).first
+
+    /** 地址和版本来自同一次鉴权，避免站点替换文件后复用旧字节。 */
+    internal suspend fun resource(path: String): Pair<String, dev.asmrmoon.data.repository.SourceInfo> {
         val file = api.get(FileRequest(path)).checked()
         val raw = file.rawUrl
         if (raw?.toHttpUrlOrNull()?.isHttps != true) throw IOException("Invalid media URL")
         val sign = raw.toHttpUrlOrNull()?.queryParameter("sign") ?: file.sign
         if (!sign.isNullOrBlank()) signs.put(path, sign) else signs.remove(path)
-        return raw
+        return raw to dev.asmrmoon.data.repository.SourceInfo.from(file.size, file.modified)
     }
 }

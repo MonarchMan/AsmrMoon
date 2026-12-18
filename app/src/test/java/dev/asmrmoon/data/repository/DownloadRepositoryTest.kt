@@ -82,7 +82,7 @@ class DownloadRepositoryTest {
     @Test fun hlsReferencesAreLocalAndShared() = runBlocking {
         MockWebServer().use { server ->
             server.enqueue(MockResponse().setBody("""{"code":200,"data":{"raw_url":"https://cdn.example/master"}}"""))
-            val reads = mutableListOf<String>()
+            val reads = java.util.concurrent.CopyOnWriteArrayList<String>()
             val client = mediaClient { path ->
                 reads += path
                 when (path) {
@@ -103,6 +103,74 @@ class DownloadRepositoryTest {
             assertEquals("/child/video.ts", files[nested.substringBeforeLast('/') + "/" + segment])
             assertEquals(1, reads.count { it == "/child/video.ts" })
         }
+    }
+
+    /** 签名变化时复用已完成分片，路径、长度或清单变化则重新下载。 */
+    @Test fun hlsResumeRevalidatesPlanAndParts() = runBlocking {
+        MockWebServer().use { server ->
+            val reads = java.util.concurrent.CopyOnWriteArrayList<String>()
+            var token = 1
+            var second = "b"
+            val client = mediaClient { path ->
+                reads.add(path)
+                when (path) {
+                    "/master" -> "#EXTM3U\n#EXTINF:1,\na.ts?sign=$token\n#EXTINF:1,\n$second.ts\n#EXT-X-ENDLIST"
+                    else -> path
+                }
+            }
+            val repository = DownloadRepository(NetworkClient.site(OkHttpClient(), server.url("/").toString()), client)
+            val out = File(temp.root, "part")
+            suspend fun load() {
+                server.enqueue(MockResponse().setBody("""{"code":200,"data":{"raw_url":"https://cdn.example/master?sign=$token"}}"""))
+                repository.transfer("/x.m3u8", out, {}) { _, _ -> }
+            }
+            load()
+            token++
+            load()
+            assertEquals(1, reads.count { it == "/a.ts" })
+            out.walk().first { it.extension == "ts" && it.readText() == "/b.ts" }.writeText("!")
+            load()
+            assertEquals(2, reads.count { it == "/b.ts" })
+            assertEquals(1, reads.count { it == "/a.ts" })
+            second = "c"
+            load()
+            assertEquals(2, reads.count { it == "/a.ts" })
+            assertEquals(1, reads.count { it == "/c.ts" })
+            assertEquals(3, validatePlaylist(File(out, "index.m3u8")).size)
+        }
+    }
+
+    /** 只刷新一次过期签名。退避上限与永久错误分开验证，无需真实等待。 */
+    @Test fun retryBoundaries() = runBlocking {
+        val delays = mutableListOf<Long>()
+        var calls = 0
+        val error = runCatching {
+            retryDownload(sleep = { delays.add(it) }) {
+                calls++
+                throw MediaFailure(if (calls == 1) 403 else 503)
+            }
+        }.exceptionOrNull()
+        assertEquals(503, (error as MediaFailure).code)
+        assertEquals(5, calls)
+        assertEquals(listOf(1000L, 2000L, 4000L), delays)
+        for ((failure, count) in listOf(MediaFailure(403) to 2, MediaFailure(404) to 1,
+            ExportProblem("无效清单") to 1, dev.asmrmoon.data.remote.SiteError(403) to 1)) {
+            calls = 0
+            runCatching { retryDownload(sleep = {}) { calls++; throw failure } }
+            assertEquals(count, calls)
+        }
+    }
+
+    /** 普通文件收到站点摘要时必须核验内容，错误摘要不能通过。 */
+    @Test fun checksHashWhenProvided() {
+        val file = temp.newFile("digest")
+        file.writeText("abc")
+        val sink = dev.asmrmoon.data.local.DownloadSink.Private(file)
+        val hashes = com.google.gson.JsonObject().apply { addProperty("md5", "900150983cd24fb0d6963f7d28e17f72") }
+        verifyHash(sink, hashes) {}
+        file.writeText("adc")
+        assertThrows(ExportProblem::class.java) { verifyHash(sink, hashes) {} }
+        verifyHash(sink, null) {}
     }
 
     @Test fun rejectsUnsafeArchivePaths() {

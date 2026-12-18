@@ -354,6 +354,8 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, inboxRequest: B
                                     }
                                     moonPage(nav, "settings") { SettingsScreen(latest) }
                                     moonPage(nav, "downloads") { dev.asmrmoon.ui.mine.DownloadsScreen(latest) }
+                                    moonPage(nav, "downloadSettings") { dev.asmrmoon.ui.settings.DownloadSettings(latest) }
+                                    moonPage(nav, "subscriptions") { dev.asmrmoon.ui.settings.SubscriptionScreen(latest) }
                                     moonPage(nav, "downloads/{folder}") { e ->
                                         dev.asmrmoon.ui.mine.DownloadsScreen(latest, e.arguments?.getString("folder").orEmpty())
                                     }

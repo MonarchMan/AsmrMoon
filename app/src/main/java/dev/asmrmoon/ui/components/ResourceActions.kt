@@ -36,6 +36,13 @@ internal fun ResourceMenu(shell: Shell, item: MediaEntry, rows: List<MediaEntry>
     val files by shell.vm.offline.collectAsStateWithLifecycle()
     val saved = files[item.path]
     var deleting by remember(item.path) { mutableStateOf(false) }
+    var subscribing by remember(item.path) { mutableStateOf(false) }
+    if (subscribing) {
+        val rules by shell.vm.subscriptions.collectAsStateWithLifecycle()
+        dev.asmrmoon.ui.settings.SubscriptionEditor(shell, item.path, rules.find { it.path == item.path }) {
+            subscribing = false
+        }
+    }
     if (deleting && saved != null) DeleteDownloads(listOf(saved), shell) { deleting = false }
     val context = androidx.compose.ui.platform.LocalContext.current
     fun close() { if (ui.actions === anchor) ui.actions = null }
@@ -76,6 +83,15 @@ internal fun ResourceMenu(shell: Shell, item: MediaEntry, rows: List<MediaEntry>
                 close()
                 shell.access(item) {
                     shell.vm.download(item)
+                }
+            }
+            if (item.kind == MediaType.FOLDER && !item.unavailable && item.path != "/") {
+                val rules by shell.vm.subscriptions.collectAsStateWithLifecycle()
+                val exists = rules.any { it.path == item.path }
+                ActionItem(Icons.Rounded.Subscriptions, if (exists) "管理订阅" else "订阅下载") {
+                    close()
+                    if (exists) shell.nav.navigate("subscriptions")
+                    else shell.access(item) { subscribing = true }
                 }
             }
             ActionItem(Icons.Rounded.Share, "分享") {

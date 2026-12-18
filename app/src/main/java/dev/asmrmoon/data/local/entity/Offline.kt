@@ -21,7 +21,18 @@ data class Offline(
 @Entity(tableName = "transfers")
 data class Transfer(
     @PrimaryKey val id: String, val path: String, val kind: MediaType, val owner: String?,
-    val created: Long, val status: String = "queued", val error: String? = null
+    val created: Long, val status: String = "queued", val error: String? = null,
+    @androidx.room.ColumnInfo(defaultValue = "0") val priority: Long = 0,
+    val subscriptionId: String? = null
+)
+
+/** 一个站点文件对应一条子任务。运行中仍保存 queued，进程退出后可重新领取，完成和取消项不再领取。 */
+@Entity(tableName = "transfer_files", primaryKeys = ["taskId", "path"],
+    foreignKeys = [androidx.room.ForeignKey(entity = Transfer::class, parentColumns = ["id"],
+        childColumns = ["taskId"], onDelete = androidx.room.ForeignKey.CASCADE)])
+data class TransferFile(
+    val taskId: String, val path: String, val sourceSize: Long?, val sourceModified: Long?,
+    val status: String = "queued", val error: String? = null, val priority: Long = 0
 )
 
 /** 从完整路径和相对分组恢复实际下载根。不同作者的同名合集始终拥有不同的目录标识。 */

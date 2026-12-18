@@ -60,6 +60,8 @@ internal fun SettingsScreen(shell: Shell) {
                     files.values.sumOf { it.size })
                 MenuRow(Icons.Rounded.Download, "本地下载", size) { shell.nav.navigate("downloads") }
                 GroupDivider()
+                MenuRow(Icons.Rounded.Tune, "下载设置与空间") { shell.nav.navigate("downloadSettings") }
+                GroupDivider()
                 val destination by vm.settings.destination.collectAsStateWithLifecycle()
                 SettingsChoice(Icons.Rounded.FavoriteBorder, "收藏位置", FavoriteDestination.entries,
                     destination, FavoriteDestination::title, vm.settings::setDestination)
@@ -104,7 +106,7 @@ private fun AlertToggle(shell: Shell, user: String) {
 }
 
 @Composable
-private fun SettingsToggle(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String,
+internal fun SettingsToggle(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String,
     checked: Boolean, change: (Boolean) -> Unit, hint: String? = null) {
     Row(Modifier.fillMaxWidth().toggleable(checked, role = androidx.compose.ui.semantics.Role.Switch,
         onValueChange = change).padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {

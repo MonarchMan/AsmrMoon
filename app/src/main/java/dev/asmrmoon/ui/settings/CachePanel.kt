@@ -45,7 +45,7 @@ internal fun CachePanel(vm: MoonViewModel) {
             TextButton({ clear(group) }, enabled = usage != null && !busy) { Text("清理") }
         }
     }
-    Label("清理后保留账号、收藏、播放历史和断点。", Modifier.padding(vertical = 12.dp), 3)
+    Label("播放缓存上限 512 MB。清理后保留下载、账号、收藏、播放历史和断点。", Modifier.padding(vertical = 12.dp), 3)
     if (result.isNotBlank()) Text(result)
     Button({ clear(null) }, enabled = !busy) { Text(if (busy) "清理中" else "清理全部缓存") }
 }

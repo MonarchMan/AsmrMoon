@@ -14,7 +14,7 @@ import dev.asmrmoon.R
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
 
-/** 用户发起的下载由数据同步前台服务串行执行，离开页面或播放切歌均不打断传输。 */
+/** 用户发起的下载由数据同步前台服务限流执行，离开页面或播放切歌均不打断传输。 */
 class DownloadService : Service() {
     private val app get() = application as MoonApp
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -64,8 +64,19 @@ class DownloadService : Service() {
         super.onDestroy()
     }
 
-    private companion object {
+    internal companion object {
+        /** 前台下载和后台订阅共用结果通知，权限或渠道不可用时仅保留应用内状态。 */
+        fun result(app: MoonApp, message: String) {
+            val manager = app.getSystemService(NotificationManager::class.java)
+            if (!manager.areNotificationsEnabled()) return
+            manager.createNotificationChannel(NotificationChannel(CHANNEL, "资源下载", NotificationManager.IMPORTANCE_LOW))
+            val open = PendingIntent.getActivity(app, 0, Intent(app, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+            manager.notify(RESULT, Notification.Builder(app, CHANNEL).setSmallIcon(R.drawable.ic_moon)
+                .setContentTitle("本地下载").setContentText(message).setContentIntent(open)
+                .setVisibility(Notification.VISIBILITY_PRIVATE).setAutoCancel(true).build())
+        }
         const val CHANNEL = "resource_downloads"
+        const val RESULT = 7342
         const val ACTIVE = 7341
         const val CANCEL = "dev.asmrmoon.CANCEL_DOWNLOADS"
     }

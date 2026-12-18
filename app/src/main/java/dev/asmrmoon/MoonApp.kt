@@ -18,6 +18,8 @@ import dev.asmrmoon.playback.PlaybackMemory
 import okhttp3.Dispatcher
 
 class MoonApp : Application(), ImageLoaderFactory {
+    /** 下载让行等级。0 空闲或本地，1 在线播放，2 在线缓冲。 */
+    internal val playbackPressure = kotlinx.coroutines.flow.MutableStateFlow(0)
     /** 仅主线程读写。记录手动进入小窗时，需要退到后台的原任务。 */
     internal var manualPipTask: Int? = null
     /** 最近任务只需要当前作品显示名。不要把播放地址、画面或会话交给任务入口。 */
@@ -25,7 +27,7 @@ class MoonApp : Application(), ImageLoaderFactory {
     internal val downloadNotices = kotlinx.coroutines.flow.MutableSharedFlow<String>(extraBufferCapacity = 4)
     private val library by lazy {
         androidx.room.Room.databaseBuilder(this, LibraryDatabase::class.java, "library.db")
-            .addMigrations(LibraryDatabase.FROM_2_TO_3)
+            .addMigrations(LibraryDatabase.FROM_2_TO_3, LibraryDatabase.FROM_3_TO_4, LibraryDatabase.FROM_4_TO_5)
             // 仅允许个人开发期的 v1 资料库重建，后续升级仍需显式选择迁移策略。
             .fallbackToDestructiveMigrationFrom(true, 1).build()
     }
@@ -42,6 +44,7 @@ class MoonApp : Application(), ImageLoaderFactory {
     private val sessions by lazy { SecureSessionStore(this) }
     val account by lazy { AccountRepository(http, sessions) }
     internal val resourcesCache by lazy { ResourceCache(this) }
+    internal val mediaBlocks by lazy { dev.asmrmoon.data.cache.MediaBlocks(this) }
     internal val frames by lazy {
         VideoFrameCache(this, account.access, http) { sessions.videoScope(account.username.value) }
     }

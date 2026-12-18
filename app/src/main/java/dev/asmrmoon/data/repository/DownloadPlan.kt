@@ -26,7 +26,7 @@ internal class DownloadFolders(rows: List<Offline>, task: Transfer) {
     }
 }
 
-/** 2、串行服务只需复用同一身份下覆盖这个路径的活动任务。暂停、失败和同前缀的兄弟目录不算覆盖。 */
+/** 2、同一身份下的活动任务可覆盖子路径。暂停、失败和同前缀的兄弟目录不算覆盖。 */
 internal fun Transfer.covers(target: String, user: String?): Boolean =
     owner == user && (status == "queued" || status == "running") &&
         (target == path || kind == MediaType.FOLDER && target.startsWith("$path/"))

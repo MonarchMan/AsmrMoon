@@ -7,6 +7,11 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 
 internal class SettingsState(private val app: MoonApp, private val scope: CoroutineScope) {
+    val downloads = app.preferences.downloads.stateIn(scope, SharingStarted.Eagerly,
+        dev.asmrmoon.data.local.preferences.DownloadOptions())
+    fun changeDownloads(change: (dev.asmrmoon.data.local.preferences.DownloadOptions) -> dev.asmrmoon.data.local.preferences.DownloadOptions) {
+        scope.launch { app.preferences.changeDownloads(change) }
+    }
     val destination = app.preferences.destination.stateIn(scope, SharingStarted.Eagerly, FavoriteDestination.LOCAL)
     fun setDestination(value: FavoriteDestination) {
         scope.launch { app.preferences.setDestination(value) }

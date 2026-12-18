@@ -44,30 +44,58 @@ internal class DownloadDestination(private val context: Context) {
         context.contentResolver.openFileDescriptor(uri, "r")?.use { it.statSize == expected && expected > 0 } == true
     } catch (_: java.io.FileNotFoundException) { false }
 
-    /** 3、写入完成才向系统和本地列表发布。 */
+    /** 3、仅恢复本包、本目录且仍未发布的记录。即使系统复用了旧 ID，也不改写用户已有文件。 */
+    @androidx.annotation.RequiresApi(29)
+    private fun lookup(marker: File): Uri? {
+        val id = marker.takeIf { it.isFile }?.readText()?.toLongOrNull() ?: return null
+        val uri = ContentUris.withAppendedId(MediaStore.Downloads.EXTERNAL_CONTENT_URI, id)
+        return context.contentResolver.query(uri, arrayOf("_id"),
+            "relative_path = ? AND is_pending = 1 AND owner_package_name = ?",
+            arrayOf("$folder/", context.packageName), null)?.use { if (it.moveToFirst()) uri else null }
+    }
+
+    /** 仅在取消任务或清理失效断点时调用。 */
+    fun discard(marker: File) {
+        if (Build.VERSION.SDK_INT >= 29) lookup(marker)?.let { context.contentResolver.delete(it, null, null) }
+        marker.delete()
+    }
+
+    /** 系统待发布文件不在应用私有目录内，统计时另行计入。 */
+    fun pendingSize(marker: File): Long {
+        if (Build.VERSION.SDK_INT < 29) return 0
+        val uri = lookup(marker) ?: return 0
+        return context.contentResolver.openFileDescriptor(uri, "r")?.use { it.statSize.coerceAtLeast(0) } ?: 0
+    }
+
+    @androidx.annotation.RequiresApi(29)
+    fun pending(name: String, temp: File): DownloadSink.Pending {
+        val marker = File(temp.path + ".pending")
+        marker.parentFile?.mkdirs()
+        val store = context.contentResolver
+        lookup(marker)?.let { return DownloadSink.Pending(store, it, marker) }
+        val values = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, name)
+            put(MediaStore.MediaColumns.MIME_TYPE,
+                MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substringAfterLast('.').lowercase()) ?: "application/octet-stream")
+            put(MediaStore.MediaColumns.RELATIVE_PATH, folder)
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
+        }
+        val uri = store.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: throw IOException()
+        try {
+            marker.writeText(ContentUris.parseId(uri).toString())
+            return DownloadSink.Pending(store, uri, marker)
+        } catch (e: Exception) { store.delete(uri, null, null); throw e }
+    }
+
+    /** 4、旧版已有私有断点时继续原文件，完成后再复制。 */
     suspend fun save(name: String, write: suspend (OutputStream) -> Unit): Uri {
         if (Build.VERSION.SDK_INT >= 29) {
-            val store = context.contentResolver
-            val values = ContentValues().apply {
-                put(MediaStore.MediaColumns.DISPLAY_NAME, name)
-                put(MediaStore.MediaColumns.MIME_TYPE,
-                    MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substringAfterLast('.').lowercase()) ?: "application/octet-stream")
-                put(MediaStore.MediaColumns.RELATIVE_PATH, folder)
-                put(MediaStore.MediaColumns.IS_PENDING, 1)
-            }
-            val uri = store.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: throw IOException("无法创建下载文件")
-            var published = false
+            val temp = File(context.cacheDir, java.util.UUID.randomUUID().toString())
+            val file = pending(name, temp)
             try {
-                val output = store.openOutputStream(uri) ?: throw IOException("下载目录不可写")
-                output.use { write(it) }
-                values.clear()
-                values.put(MediaStore.MediaColumns.IS_PENDING, 0)
-                if (store.update(uri, values, null, null) != 1) throw IOException("无法发布下载文件")
-                published = true
-                return uri
-            } finally {
-                if (!published) store.delete(uri, null, null)
-            }
+                file.open(0).use { write(it) }
+                return file.publish()
+            } finally { discard(File(temp.path + ".pending")) }
         }
         // Android 8 和 9 使用应用专属下载目录，无需申请整个存储空间的写权限。
         val dir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: throw IOException("下载存储不可用")

@@ -18,7 +18,6 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.asmrmoon.data.local.entity.Offline
-import dev.asmrmoon.data.local.entity.Transfer
 import dev.asmrmoon.data.local.entity.childFolder
 import dev.asmrmoon.model.MediaEntry
 import dev.asmrmoon.model.MediaType
@@ -34,6 +33,9 @@ internal fun DownloadsScreen(shell: Shell, folder: String = "") {
     val context = LocalContext.current
     val files by vm.offline.collectAsStateWithLifecycle()
     val tasks by vm.downloads.collectAsStateWithLifecycle()
+    val children by vm.transferFiles.collectAsStateWithLifecycle()
+    val groupsByTask = remember(children) { children.groupBy { it.taskId } }
+    var expanded by rememberSaveable { mutableStateOf<String?>(null) }
     var tab by rememberSaveable { mutableIntStateOf(if (folder.isEmpty() && tasks.isNotEmpty()) 1 else 0) }
     var filter by rememberSaveable { mutableIntStateOf(0) }
     var sort by rememberSaveable { mutableIntStateOf(0) }
@@ -103,6 +105,10 @@ internal fun DownloadsScreen(shell: Shell, folder: String = "") {
     }
     PageList(shell, folder.substringAfterLast('/').ifEmpty { "本地下载" }, back = true, list = list,
         refreshing = loading, refresh = { refresh++ }, actions = {
+            if (folder.isEmpty() && !selecting) {
+                Glyph(Icons.Rounded.Subscriptions, "订阅下载") { shell.nav.navigate("subscriptions") }
+                Glyph(Icons.Rounded.Tune, "下载设置与空间") { shell.nav.navigate("downloadSettings") }
+            }
             if (folder.isNotEmpty() && !selecting) {
                 TextButton(onClick = { vm.download(MediaEntry(folder, MediaType.FOLDER)) },
                     modifier = Modifier.heightIn(min = 48.dp)) { Text("增量下载") }
@@ -119,7 +125,14 @@ internal fun DownloadsScreen(shell: Shell, folder: String = "") {
                     if (tasks.isNotEmpty()) TextButton(onClick = { confirm = true }) { Text("全部取消") }
                 }
             }
-            items(tasks, key = { it.id }) { TransferRow(it, shell) }
+            for (task in tasks) {
+                val entries = groupsByTask[task.id].orEmpty()
+                val open = expanded == task.id
+                item(key = task.id) {
+                    TransferRow(task, entries, shell, open) { expanded = if (open) null else task.id }
+                }
+                if (open) items(entries, key = { task.id + it.path }) { TransferChild(task, it, shell) }
+            }
             return@PageList
         }
         item {
@@ -206,41 +219,5 @@ internal fun DownloadsScreen(shell: Shell, folder: String = "") {
                 if (group.first().entry != null) repeat(count - group.size) { Spacer(Modifier.weight(1f)) }
             }
         }
-    }
-}
-
-/** 未知长度用动态进度条，断点不支持时由传输层安全地从头重试。 */
-@Composable
-private fun TransferRow(task: Transfer, shell: Shell) {
-    val context = LocalContext.current
-    val progress by shell.vm.progress.collectAsStateWithLifecycle()
-    val current = progress?.takeIf { it.id == task.id }
-    val running = task.status == "running" || task.status == "queued"
-    val label = when (task.status) {
-        "failed" -> task.error ?: "下载失败"
-        "paused" -> "已暂停"
-        "queued" -> "等待下载"
-        else -> "正在下载"
-    }
-    Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                NameText(task.path.substringAfterLast('/'))
-                Label(label, lines = 2)
-            }
-            Glyph(if (running) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                if (running) "暂停" else "继续或重试") { shell.vm.changeDownload(task.id, if (running) "paused" else "queued") }
-            Glyph(Icons.Rounded.Close, "取消任务") { shell.vm.changeDownload(task.id, "cancel") }
-        }
-        if (current != null && running) {
-            val total = current.total
-            val fraction = total?.takeIf { it > 0 }?.let { (current.bytes.toFloat() / it).coerceIn(0f, 1f) }
-            val percent = fraction?.let { "${(it * 100).toInt()}% · " }.orEmpty()
-            val speed = if (current.speed > 0) " · " + Formatter.formatShortFileSize(context, current.speed) + "/s" else ""
-            Label(percent + Formatter.formatShortFileSize(context, current.bytes) +
-                (total?.let { " / " + Formatter.formatShortFileSize(context, it) } ?: "") + speed)
-            if (fraction != null) LinearProgressIndicator({ fraction }, Modifier.fillMaxWidth())
-            else LinearProgressIndicator(Modifier.fillMaxWidth())
-        } else if (task.status == "running") LinearProgressIndicator(Modifier.fillMaxWidth())
     }
 }

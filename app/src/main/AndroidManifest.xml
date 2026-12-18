@@ -22,6 +22,8 @@
             <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/download_paths" />
         </provider>
         <service android:name=".download.DownloadService" android:foregroundServiceType="dataSync" android:exported="false" />
+        <service android:name=".download.SubscriptionJob" android:exported="true"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
         <!-- 最近任务保留 MainActivity，画中画只移动负责展示和播放交互的栈顶宿主。 -->
         <activity android:name=".MoonActivity" android:exported="false" android:launchMode="singleTop"
             android:supportsPictureInPicture="true"

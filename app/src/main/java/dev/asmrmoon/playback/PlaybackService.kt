@@ -73,7 +73,8 @@ class PlaybackService : MediaSessionService(), Player.Listener {
         val http = OkHttpDataSource.Factory(app.http)
         val data = DataSource.Factory {
             PlaybackDataSource(androidx.media3.datasource.DefaultDataSource(this, http.createDataSource()),
-                app.resolver, app.downloads, java.io.File(filesDir, "offline")) { app.account.username.value }
+                app.resolver, app.downloads, java.io.File(filesDir, "offline"), app.mediaBlocks,
+                app.account.access::protected) { app.account.username.value }
         }
         val renderers = DefaultRenderersFactory(this).setEnableDecoderFallback(true).setMediaCodecSelector { mime, secure, tunneling ->
             val codecs = MediaCodecSelector.DEFAULT.getDecoderInfos(mime, secure, tunneling)
@@ -191,6 +192,13 @@ class PlaybackService : MediaSessionService(), Player.Listener {
     }
 
     override fun onEvents(player: Player, events: Player.Events) {
+        val online = player.currentMediaItem?.mediaId?.let { it !in app.downloads.files.value } == true
+        app.playbackPressure.value = when {
+            !online || !player.playWhenReady -> 0
+            player.playbackState == Player.STATE_BUFFERING -> 2
+            player.isPlaying -> 1
+            else -> 0
+        }
         if (events.containsAny(Player.EVENT_TRACKS_CHANGED, Player.EVENT_MEDIA_ITEM_TRANSITION)) applyVideoPreference()
         // 服务在后台也能换曲。首帧和分辨率变化时记录真实画幅，空尺寸和纯音频不能抹掉历史结果。
         if (events.containsAny(Player.EVENT_VIDEO_SIZE_CHANGED, Player.EVENT_RENDERED_FIRST_FRAME)) {
@@ -213,6 +221,7 @@ class PlaybackService : MediaSessionService(), Player.Listener {
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo) = session
 
     override fun onDestroy() {
+        app.playbackPressure.value = 0
         memory.save(player)
         sample()
         tracker.close()

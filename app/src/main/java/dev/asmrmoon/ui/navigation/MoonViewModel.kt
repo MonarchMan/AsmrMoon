@@ -4,6 +4,8 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import coil.imageLoader
 import dev.asmrmoon.MoonApp
+import dev.asmrmoon.download.scheduleSubscriptions
+import dev.asmrmoon.data.local.entity.Subscription
 import dev.asmrmoon.data.cache.CacheGroup
 import dev.asmrmoon.data.cache.DAY
 import dev.asmrmoon.data.local.selectedImage
@@ -28,7 +30,14 @@ class MoonViewModel(application: android.app.Application) : AndroidViewModel(app
     internal val offline = app.downloads.files
     internal val downloads = app.downloads.tasks.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     internal val progress = app.downloads.progress
+    internal val transferFiles = app.downloads.children.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    internal val downloadWaiting = app.downloads.waiting
+    internal val downloadWifi = app.downloads.wifi
+    private val rules = app.downloads.subscriptions
+    internal val subscriptions = rules.rules.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    internal val checking = rules.checking
     internal suspend fun refreshDownloads() = app.downloads.refresh()
+    internal suspend fun downloadSpace(clean: Boolean = false) = app.downloads.space(clean)
 
     /** 冷启动时等待导航准备完毕，重复发送相同地址也可重新打开。 */
     internal class Link(val item: dev.asmrmoon.model.MediaEntry?)
@@ -52,7 +61,25 @@ class MoonViewModel(application: android.app.Application) : AndroidViewModel(app
         app.downloads.enqueue(item)
         app.downloadNotices.tryEmit("已加入下载任务")
     }
-    internal fun changeDownload(id: String, status: String) = operation(status == "queued") { app.downloads.change(id, status) }
+
+    /** 订阅建立后立即检查，只有符合条件的新增项才唤起前台传输。 */
+    internal fun saveSubscription(rule: Subscription) = operation {
+        rules.save(rule)
+        app.downloadNotices.emit(if (rule.enabled) "已保存订阅" else "已暂停检查")
+        if (rule.enabled) checkSubscription(rule.id)
+    }
+
+    internal fun checkSubscription(id: String) = operation {
+        if (rules.scan(id)) operation(true) {}
+        rules.rules.first().find { it.id == id }?.message?.let { app.downloadNotices.emit(it) }
+    }
+
+    internal fun unsubscribe(id: String) = operation {
+        rules.remove(id)
+        app.downloadNotices.emit("已取消订阅，已下载作品保留")
+    }
+    internal fun changeDownload(id: String, status: String, path: String? = null) =
+        operation(status == "queued") { app.downloads.change(id, status, path) }
     internal fun deleteDownloads(rows: List<dev.asmrmoon.data.local.entity.Offline>) = operation { app.downloads.delete(rows) }
     internal val settings = SettingsState(app, viewModelScope)
     internal val player = PlayerState(app, viewModelScope)
@@ -75,6 +102,14 @@ class MoonViewModel(application: android.app.Application) : AndroidViewModel(app
     }
     init {
         viewModelScope.launch {
+            combine(rules.rules, downloads, account.authBusy) { entries, tasks, busy ->
+                if (busy || app.account.username.value == "已保存的账号") null else entries.any { it.enabled } ||
+                    tasks.any { it.subscriptionId != null && it.owner == app.account.username.value && it.status in listOf("queued", "running") }
+            }.filterNotNull().distinctUntilChanged().collect { needed ->
+                if (!app.scheduleSubscriptions(needed)) app.downloadNotices.emit("系统暂未允许后台检查，可手动检查订阅")
+            }
+        }
+        viewModelScope.launch {
             var previous: String? = null
             combine(account.username, account.authBusy) { who, busy -> who to busy }.filter { !it.second }
                 .map { it.first }.distinctUntilChanged().collect { who ->
@@ -83,6 +118,7 @@ class MoonViewModel(application: android.app.Application) : AndroidViewModel(app
                     chat.clear()
                     if (previous != null && previous != who && previous != "已保存的账号") {
                         app.frames.clear()
+                        withContext(Dispatchers.IO) { app.mediaBlocks.clear() }
                         app.imageLoader.memoryCache?.clear()
                     }
                     previous = who
@@ -126,7 +162,7 @@ class MoonViewModel(application: android.app.Application) : AndroidViewModel(app
 
     internal suspend fun cacheBytes() = withContext(Dispatchers.IO) {
         mapOf(CacheGroup.CATALOG to app.resourcesCache.bytes(), CacheGroup.IMAGES to (app.imageLoader.diskCache?.size ?: 0L),
-            CacheGroup.FRAMES to app.frames.bytes())
+            CacheGroup.FRAMES to app.frames.bytes(), CacheGroup.MEDIA to app.mediaBlocks.bytes())
     }
 
     private val cacheCleanup = Mutex()
@@ -149,6 +185,7 @@ class MoonViewModel(application: android.app.Application) : AndroidViewModel(app
         }
         withContext(Dispatchers.IO) {
             if (group == null || group == CacheGroup.FRAMES) app.frames.clear()
+            if (group == null || group == CacheGroup.MEDIA) app.mediaBlocks.clear()
             if (group == null || group == CacheGroup.IMAGES) {
                 app.resourcesCache.missingImages.clear()
                 app.imageLoader.memoryCache?.clear()
