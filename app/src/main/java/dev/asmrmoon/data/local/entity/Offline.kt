@@ -10,7 +10,9 @@ import dev.asmrmoon.util.classify
 @Entity(tableName = "offline")
 data class Offline(
     @PrimaryKey val path: String, val uri: String, val name: String, val size: Long,
-    val date: Long, val folder: String, val storage: String
+    val date: Long, val folder: String, val storage: String,
+    // 站点清单长度与 HLS 整包大小不同。旧记录及站点未知字段使用空值。
+    val sourceSize: Long? = null, val sourceModified: Long? = null
 ) {
     @get:androidx.room.Ignore val entry: MediaEntry? get() = classify(name, false)?.let { MediaEntry(path, it) }
 }
@@ -21,3 +23,19 @@ data class Transfer(
     @PrimaryKey val id: String, val path: String, val kind: MediaType, val owner: String?,
     val created: Long, val status: String = "queued", val error: String? = null
 )
+
+/** 从完整路径和相对分组恢复实际下载根。不同作者的同名合集始终拥有不同的目录标识。 */
+internal fun Offline.downloadRoot(): String? {
+    if (folder.isEmpty()) return null
+    val parent = path.substringBeforeLast('/')
+    if (!parent.endsWith("/$folder")) return null
+    return parent.removeSuffix(folder) + folder.substringBefore('/')
+}
+
+/** 返回当前层显示的下一级完整路径。空串代表本地下载首页，单独下载的文件只在首页直接显示。 */
+internal fun Offline.childFolder(current: String): String? {
+    if (current.isEmpty()) return downloadRoot()
+    val parent = path.substringBeforeLast('/')
+    if (!parent.startsWith("$current/")) return null
+    return "$current/" + parent.removePrefix("$current/").substringBefore('/')
+}

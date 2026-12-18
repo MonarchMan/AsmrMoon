@@ -39,7 +39,12 @@ internal class DownloadDestination(private val context: Context) {
         }
     }
 
-    /** 2、写入完成才向系统和本地列表发布。 */
+    /** 2、增量下载前实际打开已登记的公共文件，避免只按索引跳过被删除或截断的内容。 */
+    fun readable(uri: Uri, expected: Long): Boolean = try {
+        context.contentResolver.openFileDescriptor(uri, "r")?.use { it.statSize == expected && expected > 0 } == true
+    } catch (_: java.io.FileNotFoundException) { false }
+
+    /** 3、写入完成才向系统和本地列表发布。 */
     suspend fun save(name: String, write: suspend (OutputStream) -> Unit): Uri {
         if (Build.VERSION.SDK_INT >= 29) {
             val store = context.contentResolver

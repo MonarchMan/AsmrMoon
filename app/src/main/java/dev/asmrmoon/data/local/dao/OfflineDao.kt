@@ -20,6 +20,10 @@ interface OfflineDao {
     @Upsert
     suspend fun save(rows: List<Offline>)
 
+    /** 仅修改仍指向同一文件的记录，避免覆盖同时发生的删除操作。 */
+    @Query("UPDATE offline SET folder = :folder, sourceSize = :size, sourceModified = :modified WHERE path = :path AND uri = :uri")
+    suspend fun regroup(path: String, uri: String, folder: String, size: Long?, modified: Long?): Int
+
     @Delete
     suspend fun remove(row: Offline)
 

@@ -1,0 +1,57 @@
+package dev.asmrmoon.data.repository
+
+import dev.asmrmoon.data.local.entity.Offline
+import dev.asmrmoon.data.local.entity.Transfer
+import dev.asmrmoon.data.local.entity.downloadRoot
+import dev.asmrmoon.data.local.validatePlaylist
+import dev.asmrmoon.model.MediaType
+import java.io.File
+import java.io.IOException
+
+/** 1、取覆盖当前文件的最外层下载目录。显式下载上级可合并子树，重试下级不会拆散父目录。 */
+internal class DownloadFolders(rows: List<Offline>, task: Transfer) {
+    private val roots = rows.mapNotNullTo(hashSetOf()) { it.downloadRoot() }.apply {
+        if (task.kind == MediaType.FOLDER) add(task.path)
+    }
+
+    fun group(path: String): String {
+        val parent = path.substringBeforeLast('/')
+        var end = path.indexOf('/', 1)
+        while (end >= 0) {
+            val prefix = path.substring(0, end)
+            if (prefix in roots) return parent.removePrefix(prefix.substringBeforeLast('/') + "/")
+            end = path.indexOf('/', end + 1)
+        }
+        return ""
+    }
+}
+
+/** 2、串行服务只需复用同一身份下覆盖这个路径的活动任务。暂停、失败和同前缀的兄弟目录不算覆盖。 */
+internal fun Transfer.covers(target: String, user: String?): Boolean =
+    owner == user && (status == "queued" || status == "running") &&
+        (target == path || kind == MediaType.FOLDER && target.startsWith("$path/"))
+
+/** 3、普通文件校验实际长度，HLS 逐级核对引用及总大小。损坏的包不能按“已下载”跳过。 */
+internal fun Offline.isIntact(publicReadable: (String, Long) -> Boolean): Boolean {
+    if (storage.isEmpty()) return publicReadable(uri, size)
+    val file = File(storage)
+    if (!file.isFile || !file.canRead()) return false
+    return if (entry?.kind == MediaType.HLS) {
+        try { validatePlaylist(file).sumOf { it.length() } == size }
+        catch (_: IOException) { false }
+    } else file.length() == size && size > 0
+}
+
+/** 4、只在有变化证据时更新。旧版 HLS 无清单长度，不能用已下载分片总大小代替。 */
+internal fun Offline.sourceChanged(info: SourceInfo): Boolean {
+    val previousSize = sourceSize ?: size.takeUnless { entry?.kind == MediaType.HLS }
+    if (info.size != null && previousSize != null && info.size != previousSize) return true
+    return info.modified != null && info.modified > (sourceModified ?: date)
+}
+
+/** 5、可复用文件只调整逻辑目录和元数据，不改 URI、保存时间或物理存放位置。 */
+internal fun Offline.regroup(group: String, info: SourceInfo): Offline = copy(
+    folder = group,
+    sourceSize = info.size ?: sourceSize,
+    sourceModified = listOfNotNull(sourceModified, info.modified).maxOrNull()
+)

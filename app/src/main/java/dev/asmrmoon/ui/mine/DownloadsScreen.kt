@@ -19,6 +19,8 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.asmrmoon.data.local.entity.Offline
 import dev.asmrmoon.data.local.entity.Transfer
+import dev.asmrmoon.data.local.entity.childFolder
+import dev.asmrmoon.model.MediaEntry
 import dev.asmrmoon.model.MediaType
 import dev.asmrmoon.ui.components.*
 import dev.asmrmoon.ui.navigation.Shell
@@ -46,22 +48,24 @@ internal fun DownloadsScreen(shell: Shell, folder: String = "") {
     val width = androidx.compose.ui.platform.LocalWindowInfo.current.containerSize.width
     val columns = columnsFor(shell, with(androidx.compose.ui.platform.LocalDensity.current) { width.toDp().value.toInt() } - 32)
     val all = remember(files, folder, sort) {
-        val rows = files.values.filter { folder.isEmpty() || it.folder == folder || it.folder.startsWith("$folder/") }
+        val rows = files.values.filter { folder.isEmpty() || it.folder.isNotEmpty() && it.path.startsWith("$folder/") }
         when (sort) {
             1 -> rows.sortedBy { it.name.lowercase() }
             2 -> rows.sortedByDescending { it.size }
             else -> rows.sortedByDescending { it.date }
         }
     }
-    val folders = remember(all) { all.filter { it.folder != folder }.groupBy {
-        it.folder.removePrefix("$folder/").substringBefore('/')
-    } }
-    val rows = remember(all, filter) { all.filter { row ->
+    // 1、导航、选择与统计共用完整路径，只在显示时截取目录名。
+    val folders = remember(all, folder) {
+        all.groupBy { it.childFolder(folder).orEmpty() }.filterKeys { it.isNotEmpty() }
+    }
+    val names = remember(folders) { folders.keys.groupingBy { it.substringAfterLast('/') }.eachCount() }
+    val rows = remember(all, folder, filter) { all.filter { row ->
         when (filter) {
             1 -> row.entry?.kind == MediaType.AUDIO
             2 -> row.entry?.kind in setOf(MediaType.VIDEO, MediaType.HLS)
             3 -> false
-            else -> row.folder == folder
+            else -> row.childFolder(folder) == null
         }
     } }
     val playable = remember(rows) { rows.mapNotNull { it.entry } }
@@ -86,7 +90,7 @@ internal fun DownloadsScreen(shell: Shell, folder: String = "") {
         }) { Text("全部取消") } },
         dismissButton = { TextButton(onClick = { confirm = false }) { Text("返回") } })
 
-    // 1、系统外部修改文件后，恢复前台或下拉时重新对账。
+    // 2、系统外部修改文件后，恢复前台或下拉时重新对账。
     LifecycleResumeEffect(Unit) { refresh++; onPauseOrDispose {} }
     LaunchedEffect(refresh) {
         if (refresh == 0) return@LaunchedEffect
@@ -99,6 +103,10 @@ internal fun DownloadsScreen(shell: Shell, folder: String = "") {
     }
     PageList(shell, folder.substringAfterLast('/').ifEmpty { "本地下载" }, back = true, list = list,
         refreshing = loading, refresh = { refresh++ }, actions = {
+            if (folder.isNotEmpty() && !selecting) {
+                TextButton(onClick = { vm.download(MediaEntry(folder, MediaType.FOLDER)) },
+                    modifier = Modifier.heightIn(min = 48.dp)) { Text("增量下载") }
+            }
             if (tab == 0 && all.isNotEmpty()) Glyph(if (selecting) Icons.Rounded.Close else Icons.Rounded.Checklist,
                 if (selecting) "结束选择" else "批量选择") { if (selecting) reset() else selecting = true }
         }) {
@@ -139,19 +147,18 @@ internal fun DownloadsScreen(shell: Shell, folder: String = "") {
                 if (choices.isEmpty()) Label("此分类暂无内容")
             }
         }
-        // 2、列表与网格使用相同的离线队列，分片、附属文档和压缩包不加入播放。
-        if (filter == 0 || filter == 3) items(folders.keys.toList(), key = { "folder:$it" }) { name ->
-            val children = folders.getValue(name)
+        // 3、列表与网格使用相同的离线队列，分片、附属文档和压缩包不加入播放。
+        if (filter == 0 || filter == 3) items(folders.keys.toList(), key = { "folder:$it" }) { path ->
+            val children = folders.getValue(path)
+            val name = path.substringAfterLast('/')
             Row(Modifier.fillMaxWidth().clickable {
-                if (selecting) toggle(children) else {
-                    val path = if (folder.isEmpty()) name else "$folder/$name"
-                    shell.nav.navigate("downloads/" + Uri.encode(path))
-                }
+                if (selecting) toggle(children) else shell.nav.navigate("downloads/" + Uri.encode(path))
             }.heightIn(min = 64.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 MenuIcon(Icons.Rounded.Folder, skyTint)
                 Column(Modifier.weight(1f)) {
                     NameText(name)
+                    if (names.getValue(name) > 1) Label(path.substringBeforeLast('/').ifEmpty { "/" })
                     Label("${children.size} 个文件 · " + Formatter.formatShortFileSize(context, children.sumOf { it.size }))
                 }
                 if (selecting) Checkbox(children.all { it.path in selected }, null)

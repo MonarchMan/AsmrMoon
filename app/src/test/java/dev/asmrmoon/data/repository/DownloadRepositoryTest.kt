@@ -59,10 +59,11 @@ class DownloadRepositoryTest {
             reply("""{"total":41,"content":[{"name":"artist","is_dir":true}]}""")
             reply("""{"total":41,"content":[{"name":"notes.txt"}]}""")
             reply("""{"raw_url":"https://cdn.example/readme"}""")
-            reply("""{"total":1,"content":[{"name":"track.mp3"}]}""")
+            reply("""{"total":1,"content":[{"name":"track.mp3","size":6,"modified":"2026-12-18T08:00:00+08:00"}]}""")
             reply("""{"raw_url":"https://cdn.example/audio"}""")
             val files = mutableMapOf<String, String>()
-            exports.walk(MediaEntry("/series", MediaType.FOLDER), {}) { path, folder ->
+            exports.walk(MediaEntry("/series", MediaType.FOLDER), {}) { path, folder, info ->
+                if (path.endsWith("track.mp3")) assertEquals(SourceInfo.from(6, "2026-12-18T00:00:00Z"), info)
                 val key = path.removePrefix("/series/")
                 if (folder) files["$key/"] = "" else {
                     val file = File(temp.root, key)
