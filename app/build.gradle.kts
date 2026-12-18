@@ -4,6 +4,16 @@ plugins {
     id("com.google.devtools.ksp")
 }
 
+// 应用版本只维护这三个分量。次版本和修订号各占两位，避免不同版本产生相同的安装序号。
+val major = 0
+val minor = 2
+val patch = 0
+require(major >= 0 && minor in 0..99 && patch in 0..99) {
+    "主版本不能为负，次版本和修订号必须在 0 到 99 之间"
+}
+val appVersionCode = major * 10_000L + minor * 100 + patch
+require(appVersionCode in 1..Int.MAX_VALUE.toLong()) { "应用安装序号必须是正整数且不超过 Int 上限" }
+
 android {
     namespace = "dev.asmrmoon"
     compileSdk {
@@ -13,8 +23,8 @@ android {
         applicationId = "dev.asmrmoon"
         minSdk = 26
         targetSdk = 37
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = appVersionCode.toInt()
+        versionName = "$major.$minor.$patch"
     }
     buildFeatures { compose = true }
     buildTypes {

@@ -12,11 +12,45 @@ import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import org.junit.Assert.*
 import org.junit.Test
-import java.io.ByteArrayOutputStream
-import java.util.zip.ZipInputStream
+import java.io.File
+import org.junit.Rule
+import org.junit.rules.TemporaryFolder
+import dev.asmrmoon.data.local.validatePlaylist
 
 class DownloadRepositoryTest {
-    /** 目录归档包含二级目录、附属文本及跨页条目。媒体服务器不会收到站点授权头。 */
+    @get:Rule val temp = TemporaryFolder()
+
+    /** 离线清单不得指向远程资源。 */
+    @Test fun offlinePlaylistRejectsExternalLinks() {
+        val file = temp.newFile("index.m3u8")
+        file.writeText("#EXTM3U\nhttps://example.org/a.ts\n#EXT-X-ENDLIST")
+        assertThrows(ExportProblem::class.java) { validatePlaylist(file) }
+    }
+
+    /** Range 对应原实体才可追加。服务器忽略 Range 时必须重写文件。 */
+    @Test fun resumeOrRestart() = runBlocking {
+        MockWebServer().use { server ->
+            for (partial in listOf(true, false)) {
+                server.enqueue(MockResponse().setBody("""{"code":200,"data":{"raw_url":"https://cdn.example/audio"}}"""))
+                val client = OkHttpClient.Builder().addInterceptor { chain ->
+                    val request = chain.request()
+                    assertEquals("bytes=3-", request.header("Range"))
+                    assertEquals("\"tag\"", request.header("If-Range"))
+                    Response.Builder().request(request).protocol(Protocol.HTTP_1_1).message("OK")
+                        .code(if (partial) 206 else 200).header("Content-Range", "bytes 3-5/6")
+                        .body((if (partial) "def" else "abcdef").toResponseBody()).build()
+                }.build()
+                val file = File(temp.root, "part")
+                file.writeText("abc")
+                File(temp.root, "part.etag").writeText("\"tag\"")
+                DownloadRepository(NetworkClient.site(OkHttpClient(), server.url("/").toString()), client)
+                    .transfer("/audio.mp3", file, {}) { _, _ -> }
+                assertEquals("abcdef", file.readText())
+            }
+        }
+    }
+
+    /** 目录包含二级目录、附属文本及跨页条目。媒体服务器不会收到站点授权头。 */
     @Test fun pagedFolderPreservesStructure() = runBlocking {
         MockWebServer().use { server ->
             fun reply(body: String) { server.enqueue(MockResponse().setBody("""{"code":200,"data":$body}""")) }
@@ -27,9 +61,15 @@ class DownloadRepositoryTest {
             reply("""{"raw_url":"https://cdn.example/readme"}""")
             reply("""{"total":1,"content":[{"name":"track.mp3"}]}""")
             reply("""{"raw_url":"https://cdn.example/audio"}""")
-            val out = ByteArrayOutputStream()
-            exports.write(MediaEntry("/series", MediaType.FOLDER), out, {}, {})
-            val files = contents(out)
+            val files = mutableMapOf<String, String>()
+            exports.walk(MediaEntry("/series", MediaType.FOLDER), {}) { path, folder ->
+                val key = path.removePrefix("/series/")
+                if (folder) files["$key/"] = "" else {
+                    val file = File(temp.root, key)
+                    exports.transfer(path, file, {}) { _, _ -> }
+                    files[key] = file.readText()
+                }
+            }
             assertEquals(setOf("artist/", "notes.txt", "artist/track.mp3"), files.keys)
             assertEquals("/audio", files["artist/track.mp3"])
             assertTrue(server.takeRequest().body.readUtf8().contains("\"page\":1"))
@@ -50,10 +90,10 @@ class DownloadRepositoryTest {
                     else -> path
                 }
             }
-            val out = ByteArrayOutputStream()
+            val out = File(temp.root, "stream")
             DownloadRepository(NetworkClient.site(OkHttpClient(),server.url("/").toString()), client)
-                .write(MediaEntry("/live.m3u8", MediaType.HLS), out, {}, {})
-            val files = contents(out)
+                .transfer("/live.m3u8", out, {}) { _, _ -> }
+            val files = validatePlaylist(File(out, "index.m3u8")).associate { it.relativeTo(out).path to it.readText() }
             val nested = files.getValue("index.m3u8").lines().last()
             assertTrue(files.containsKey(nested))
             val manifest = files.getValue(nested)
@@ -76,7 +116,4 @@ class DownloadRepositoryTest {
             .body(body(request.url.encodedPath).toResponseBody()).build()
     }.build()
 
-    private fun contents(out: ByteArrayOutputStream) = ZipInputStream(out.toByteArray().inputStream()).use { zip ->
-        buildMap { while (true) { val entry = zip.nextEntry ?: break; put(entry.name, zip.readBytes().decodeToString()) } }
-    }
 }

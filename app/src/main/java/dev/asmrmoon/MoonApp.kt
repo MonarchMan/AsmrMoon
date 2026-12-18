@@ -6,6 +6,7 @@ import coil.ImageLoaderFactory
 import dev.asmrmoon.data.cache.ResourceCache
 import dev.asmrmoon.data.cache.VideoFrameCache
 import dev.asmrmoon.data.local.SecureSessionStore
+import dev.asmrmoon.data.local.database.LibraryDatabase
 import dev.asmrmoon.data.local.preferences.AppPreferences
 import dev.asmrmoon.data.remote.NetworkClient
 import dev.asmrmoon.data.repository.AccountRepository
@@ -22,6 +23,12 @@ class MoonApp : Application(), ImageLoaderFactory {
     /** 最近任务只需要当前作品显示名。不要把播放地址、画面或会话交给任务入口。 */
     internal val pipTitle = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
     internal val downloadNotices = kotlinx.coroutines.flow.MutableSharedFlow<String>(extraBufferCapacity = 4)
+    private val library by lazy {
+        androidx.room.Room.databaseBuilder(this, LibraryDatabase::class.java, "library.db")
+            // 仅允许个人开发期的 v1 资料库重建，后续升级仍需显式选择迁移策略。
+            .fallbackToDestructiveMigrationFrom(true, 1).build()
+    }
+    internal val downloads by lazy { dev.asmrmoon.data.repository.OfflineLibrary(this, library.offline()) }
     val http by lazy { NetworkClient.publicClient() }
     /** 图片复用公开连接池，独立排队。首屏头像并发加载不占用站点接口的调度名额，也不携带账号头。 */
     override fun newImageLoader(): ImageLoader = ImageLoader.Builder(this)
@@ -39,7 +46,7 @@ class MoonApp : Application(), ImageLoaderFactory {
     }
     val resolver by lazy { MediaUrlResolver(account.api) }
     val media by lazy { MediaRepository(account.api) }
-    val favorites by lazy { FavoriteRepository(this) }
+    val favorites by lazy { FavoriteRepository(library) }
     val history by lazy { HistoryRepository(this) }
     val preferences by lazy { AppPreferences(this) }
     val memory by lazy { PlaybackMemory(this) }

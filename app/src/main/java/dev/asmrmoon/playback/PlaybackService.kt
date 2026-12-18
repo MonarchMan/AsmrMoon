@@ -37,7 +37,7 @@ class PlaybackService : MediaSessionService(), Player.Listener {
         app.account.username.value?.takeIf { memory.sync.value && it != "已保存的账号" }
     } }
     private fun sample(seek: Boolean = false) {
-        val id = player.currentMediaItem?.mediaId
+        val id = player.currentMediaItem?.mediaId?.takeUnless { it in app.downloads.files.value }
         tracker.tick(SystemClock.elapsedRealtime(), id, player.currentPosition, player.duration,
             player.isPlaying, id?.let(app.resolver::signature), player.shuffleModeEnabled, seek)
         if (player.playbackState == Player.STATE_ENDED || player.playbackState == Player.STATE_IDLE) tracker.finish()
@@ -56,6 +56,7 @@ class PlaybackService : MediaSessionService(), Player.Listener {
         coverJob?.cancel()
         if (current == null || current.mediaMetadata.artworkData != null) return
         val entry = dev.asmrmoon.util.media(current.mediaId) ?: return
+        if (entry.path in app.downloads.files.value) return
         if (entry.kind !in setOf(dev.asmrmoon.model.MediaType.VIDEO, dev.asmrmoon.model.MediaType.HLS)) return
         pendingCover = entry.path
         coverJob = scope.launch {
@@ -70,7 +71,10 @@ class PlaybackService : MediaSessionService(), Player.Listener {
     override fun onCreate() {
         super.onCreate()
         val http = OkHttpDataSource.Factory(app.http)
-        val data = DataSource.Factory { PlaybackDataSource(http.createDataSource(), app.resolver) { app.account.username.value } }
+        val data = DataSource.Factory {
+            PlaybackDataSource(androidx.media3.datasource.DefaultDataSource(this, http.createDataSource()),
+                app.resolver, app.downloads, java.io.File(filesDir, "offline")) { app.account.username.value }
+        }
         val renderers = DefaultRenderersFactory(this).setEnableDecoderFallback(true).setMediaCodecSelector { mime, secure, tunneling ->
             val codecs = MediaCodecSelector.DEFAULT.getDecoderInfos(mime, secure, tunneling)
             if (codecs.size > 1) codecs.forEach { alternatives.add(mime to it.name) }
@@ -152,6 +156,7 @@ class PlaybackService : MediaSessionService(), Player.Listener {
         val siteStatus = causes.filterIsInstance<SiteError>().firstOrNull()?.status
         val mediaStatus = causes.filterIsInstance<HttpDataSource.InvalidResponseCodeException>().firstOrNull()?.responseCode
         memory.error = when {
+            causes.any { it is OfflineMissing } -> "本地文件不可用，请刷新本地下载或重新下载"
             siteStatus == 403 || siteStatus == 401 -> "当前账号无权访问，请检查登录状态或会员权限"
             mediaStatus == 403 || mediaStatus == 401 -> "媒体地址已被拒绝，可重新获取后播放"
             mediaStatus == 404 || mediaStatus == 410 -> "媒体文件暂不可用，可切换作品"

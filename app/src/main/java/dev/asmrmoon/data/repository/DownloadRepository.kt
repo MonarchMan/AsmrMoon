@@ -15,9 +15,7 @@ import okhttp3.Request
 import okhttp3.Response
 import java.io.IOException
 import java.io.OutputStream
-import java.util.zip.Deflater
-import java.util.zip.ZipEntry
-import java.util.zip.ZipOutputStream
+import java.io.File
 
 /** 可直接呈现给用户的下载错误，不携带地址、票据或签名。 */
 internal class ExportProblem(message: String) : IOException(message)
@@ -26,87 +24,99 @@ internal class ExportProblem(message: String) : IOException(message)
 internal class DownloadRepository(private val api: AsmrMoonApi, http: OkHttpClient) {
     private val client = http.newBuilder().followSslRedirects(false).build()
 
-    /** 下载当前文件，或分页遍历整个目录并保留原始相对路径。每次网络操作复核身份。 */
-    suspend fun write(item: MediaEntry, target: OutputStream, checkOwner: () -> Unit, progress: (Long) -> Unit) {
+    /** 1、按页列出工作项。先完成的文件单独发布，重试时由上层跳过已入库的路径。 */
+    suspend fun walk(item: MediaEntry, check: () -> Unit, visit: suspend (String, Boolean) -> Unit) {
+        if (item.kind != MediaType.FOLDER) return visit(item.path, false)
+        val pending = ArrayDeque(listOf(item.path))
+        while (pending.isNotEmpty()) {
+            val parent = pending.removeFirst()
+            val seen = hashSetOf<String>()
+            var page = 1
+            do {
+                currentCoroutineContext().ensureActive()
+                check()
+                val req = ListRequest(parent, page)
+                val result = api.list(req).checked()
+                check()
+                val children = result.content.orEmpty()
+                for (child in children) {
+                    val name = child.name?.takeIf(::safeDownloadName) ?: throw ExportProblem("目录包含无效文件名")
+                    if (!seen.add(name)) throw ExportProblem("目录已变更，请重试")
+                    val path = "$parent/$name"
+                    visit(path, child.directory)
+                    if (child.directory) pending.add(path)
+                }
+                if (page.toLong() * req.per_page >= result.total) break
+                if (children.isEmpty()) throw ExportProblem("目录分页不完整")
+                page++
+            } while (true)
+        }
+    }
+
+    /** 2、续传前重新鉴权。只对具有强验证器且范围匹配的响应追加，防止拼接不同版本。 */
+    suspend fun transfer(path: String, target: File, checkOwner: () -> Unit, progress: (Long, Long?) -> Unit) {
         val context = currentCoroutineContext()
         fun check() { context.ensureActive(); checkOwner() }
-        suspend fun resolve(path: String): HttpUrl {
+        check()
+        val url = api.get(FileRequest(path)).checked().rawUrl?.toHttpUrlOrNull()?.takeIf { it.isHttps }
+            ?: throw ExportProblem("没有可下载的 HTTPS 地址")
+        fun fetch(link: HttpUrl, offset: Long = 0, validator: String? = null): Response {
             check()
-            val url = api.get(FileRequest(path)).checked().rawUrl?.toHttpUrlOrNull()
-            check()
-            return url?.takeIf { it.isHttps } ?: throw ExportProblem("没有可下载的 HTTPS 地址")
-        }
-        var transferred = 0L
-        fun fetch(url: HttpUrl): Response {
-            check()
-            val response = client.newCall(Request.Builder().url(url).build()).execute()
+            val request = Request.Builder().url(link).header("Accept-Encoding", "identity")
+            if (offset > 0 && validator != null) request.header("Range", "bytes=$offset-").header("If-Range", validator)
+            val response = client.newCall(request.build()).execute()
             if (response.isSuccessful) return response
             response.close()
-            throw ExportProblem("媒体服务返回 HTTP " + response.code)
+            throw ExportProblem("媒体服务返回 HTTP ${response.code}")
         }
-        val buffer = ByteArray(64 * 1024)
-        fun copy(url: HttpUrl, output: OutputStream) = fetch(url).use { response ->
+        val buffer = ByteArray(65536)
+        var bytes = 0L
+        fun copy(response: Response, output: OutputStream, total: Long?) {
             val input = response.body.byteStream()
             while (true) {
                 check()
                 val n = input.read(buffer)
                 if (n < 0) break
                 output.write(buffer, 0, n)
-                transferred += n
-                progress(transferred)
-            }
-        }
-
-        if (item.kind != MediaType.FOLDER && item.kind != MediaType.HLS) {
-            copy(resolve(item.path), target)
-            return
-        }
-        // 1、归档流直接写到待发布文件，媒体无需完整载入内存。
-        ZipOutputStream(target).use { zip ->
-            zip.setLevel(Deflater.NO_COMPRESSION)
-            val streams = HlsArchive(zip, ::fetch, ::copy)
-            if (item.kind == MediaType.HLS) {
-                streams.write(resolve(item.path), "index.m3u8")
-                return
-            }
-            // 2、迭代遍历避免深目录耗尽调用栈，每层按原站 total 读取所有页。
-            val folders = ArrayDeque<Pair<String, String>>()
-            folders.add(item.path to "")
-            while (folders.isNotEmpty()) {
-                val (path, prefix) = folders.removeFirst()
-                val seen = mutableSetOf<String>()
-                var page = 1
-                do {
-                    check()
-                    val req = ListRequest(path, page)
-                    val result = api.list(req).checked()
-                    val children = result.content.orEmpty()
-                    for (child in children) {
-                        val name = child.name?.takeIf(::safeDownloadName) ?: throw ExportProblem("目录包含无效文件名")
-                        if (!seen.add(name)) throw ExportProblem("目录内容已变更，请重新下载")
-                        val childPath = path.trimEnd('/') + "/" + name
-                        val relative = prefix + name
-                        when {
-                            child.directory -> {
-                                zip.putNextEntry(ZipEntry(relative + "/"))
-                                zip.closeEntry()
-                                folders.add(childPath to (relative + "/"))
-                            }
-                            name.endsWith(".m3u8", true) -> streams.write(resolve(childPath), relative)
-                            else -> {
-                                zip.putNextEntry(ZipEntry(relative))
-                                copy(resolve(childPath), zip)
-                                zip.closeEntry()
-                            }
-                        }
-                    }
-                    if (page.toLong() * req.per_page >= result.total) break
-                    if (children.isEmpty()) throw ExportProblem("目录分页不完整，请重试")
-                    page++
-                } while (true)
+                bytes += n
+                progress(bytes, total)
             }
             check()
         }
+        if (path.endsWith(".m3u8", true)) {
+            // 2.a、直接写入独立目录。清单和全部分片就绪前，播放器看不到这些文件。
+            target.deleteRecursively()
+            if (!target.mkdirs()) throw ExportProblem("无法创建离线目录")
+            HlsArchive({ relative ->
+                val out = File(target, relative)
+                out.parentFile?.mkdirs()
+                out.outputStream()
+            }, { fetch(it) }, { link, out -> fetch(link).use { copy(it, out, null) } }).write(url, "index.m3u8")
+            return
+        }
+        target.parentFile?.mkdirs()
+        val tag = File(target.parentFile, target.name + ".etag")
+        val validator = tag.takeIf { it.isFile }?.readText()?.takeIf { it.startsWith('"') }
+        val offset = if (validator == null) 0 else target.length()
+        val response = try { fetch(url, offset, validator) }
+        catch (e: ExportProblem) {
+            if (offset == 0L || !e.message.orEmpty().endsWith("416")) throw e
+            fetch(url)
+        }
+        response.use {
+            val range = it.header("Content-Range")
+            val append = it.code == 206 && offset > 0 && range?.startsWith("bytes $offset-") == true
+            if (it.code == 206 && !append) throw ExportProblem("续传范围无效，请重试")
+            bytes = if (append) offset else 0
+            val total = if (append) range.substringAfter('/').toLongOrNull()
+                else it.body.contentLength().takeIf { n -> n > 0 }
+            java.io.FileOutputStream(target, append).use { out ->
+                if (!append) tag.writeText(it.header("ETag").orEmpty())
+                copy(it, out, total)
+            }
+            if (bytes == 0L || (total != null && total != bytes)) throw ExportProblem("文件传输不完整")
+        }
+        tag.delete()
     }
 }
 

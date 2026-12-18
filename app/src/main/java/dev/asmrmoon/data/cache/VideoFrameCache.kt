@@ -7,6 +7,7 @@ import android.media.MediaDataSource
 import android.media.MediaMetadataRetriever
 import androidx.core.graphics.get
 import androidx.core.graphics.scale
+import androidx.core.net.toUri
 import dev.asmrmoon.data.remote.DirectoryAccess
 import dev.asmrmoon.data.remote.checked
 import dev.asmrmoon.data.remote.dto.FileRequest
@@ -101,6 +102,42 @@ internal class VideoFrameCache(
     suspend fun cached(item: MediaEntry, owner: String?) = withContext(Dispatchers.IO) {
         frameFile(item, owner).takeIf { it.isFile && System.currentTimeMillis() - it.lastModified() in 0 until 7 * DAY }
             ?.also { trace("disk hit") }
+    }
+
+    /** 离线封面只读取本地媒体。复用帧缓存与解码并发限制，文件变更后不复用旧帧。 */
+    suspend fun offline(context: Context, row: dev.asmrmoon.data.local.entity.Offline): File? = withContext(Dispatchers.IO) {
+        val item = row.entry ?: return@withContext null
+        val owner = "offline:${row.date}"
+        val file = frameFile(item, owner)
+        val epoch = generation
+        paths[file.name.hashCode() and paths.lastIndex].withLock {
+            cached(item, owner)?.let { return@withLock it }
+            try {
+                val bitmap = decoders.withPermit {
+                    val reader = MediaMetadataRetriever()
+                    try {
+                        if (item.kind == MediaType.HLS) {
+                            val segment = dev.asmrmoon.data.local.validatePlaylist(File(row.storage))
+                                .firstOrNull { it.extension.equals("ts", true) } ?: return@withPermit null
+                            reader.setDataSource(segment.path)
+                        } else reader.setDataSource(context, row.uri.toUri())
+                        if (android.os.Build.VERSION.SDK_INT >= 27)
+                            reader.getScaledFrameAtTime(0, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 384, 384)
+                        else null
+                    } finally { reader.release() }
+                } ?: return@withLock null
+                try {
+                    lock.withLock {
+                        if (epoch != generation) null else {
+                            directory.mkdirs()
+                            file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.JPEG, 85, it) }
+                            trimFrames()
+                            file
+                        }
+                    }
+                } finally { bitmap.recycle() }
+            } catch (_: Exception) { ensureActive(); null }
+        }
     }
 
     /** 1、媒体服务记录实际显示比例。密码目录不写入，切换账号或清理期间开始的旧任务不回填。 */

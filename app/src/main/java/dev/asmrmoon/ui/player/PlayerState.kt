@@ -19,7 +19,7 @@ internal class PlayerState(private val app: MoonApp, private val scope: Coroutin
         if (state.path != item.path || owner != app.account.username.value) return null
         if (probe && (state.controller?.playbackState != androidx.media3.common.Player.STATE_IDLE ||
                 state.error != null || state.wantsPlay)) return null
-        return app.frames.aspect(item, owner, probe)
+        return app.frames.aspect(item, owner, probe && item.path !in app.downloads.files.value)
     }
 
     val options = app.preferences.options.stateIn(scope, SharingStarted.Eagerly, Options())
@@ -31,7 +31,7 @@ internal class PlayerState(private val app: MoonApp, private val scope: Coroutin
     fun append(entry: MediaEntry) = connection.append(entry)
     fun jump(index: Int) = connection.jump(index)
 
-    fun play(entry: MediaEntry, rows: List<MediaEntry>) = connection.start(entry, rows)
+    fun play(entry: MediaEntry, rows: List<MediaEntry>, localOnly: Boolean = false) = connection.start(entry, rows, localOnly)
 
     fun cycleMode() {
         scope.launch { app.preferences.cycleMode() }

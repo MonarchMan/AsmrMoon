@@ -33,7 +33,8 @@ internal fun resourceOpen(entry: MediaEntry, shell: Shell, rows: List<MediaEntry
         if (!pending) scope.launch {
             pending = true
             try {
-                val item = if (cloud && entry.restriction == null) shell.vm.library.site.resolve(entry) else entry
+                val item = shell.vm.offline.value[entry.path]?.entry ?:
+                    if (cloud && entry.restriction == null) shell.vm.library.site.resolve(entry) else entry
                 when {
                     item.unavailable -> shell.ui.message("收藏资源已失效，可通过更多菜单移除")
                     item.kind == MediaType.FOLDER -> shell.folder(item)
@@ -48,6 +49,8 @@ internal fun resourceOpen(entry: MediaEntry, shell: Shell, rows: List<MediaEntry
 /** 列表和网格共用访问提示，标签过长时沿用长按查看全文的交互。 */
 @Composable
 internal fun ResourceMeta(entry: MediaEntry, shell: Shell) {
+    val offline by shell.vm.offline.collectAsStateWithLifecycle()
+    if (entry.path in offline) Icon(Icons.Rounded.DownloadDone, "已下载", Modifier.size(16.dp), tint = colors.primary)
     if (entry.unavailable) Text("资源已失效", style = MaterialTheme.typography.labelMedium, color = colors.error)
     entry.restriction?.let { lock ->
         val unlocked by shell.vm.unlocked.collectAsStateWithLifecycle()

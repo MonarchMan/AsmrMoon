@@ -13,8 +13,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import org.json.JSONArray
 
 // Only logical paths cross the session boundary. CDN signatures never enter the queue.
-fun queueItem(path: String): MediaItem {
-    val uri = Uri.Builder().scheme("moon").authority("track").path(path).build()
+fun queueItem(path: String, localOnly: Boolean = false): MediaItem {
+    val uri = Uri.Builder().scheme("moon").authority(if (localOnly) "offline" else "track").path(path).build()
     val item = MediaItem.Builder().setMediaId(path).setUri(uri)
         .setMediaMetadata(MediaMetadata.Builder().setTitle(path.substringAfterLast('/')).build())
     if (classify(path, false) == MediaType.HLS) item.setMimeType(MimeTypes.APPLICATION_M3U8)
@@ -52,7 +52,13 @@ class PlaybackMemory(context: Context) {
                 putString("current", path)
                 if (queueChanged) {
                     val paths = JSONArray()
-                    for (i in 0 until player.mediaItemCount) paths.put(player.getMediaItemAt(i).mediaId)
+                    val offline = mutableSetOf<String>()
+                    for (i in 0 until player.mediaItemCount) {
+                        val item = player.getMediaItemAt(i)
+                        paths.put(item.mediaId)
+                        if (item.localConfiguration?.uri?.authority == "offline") offline.add(item.mediaId)
+                    }
+                    putStringSet("localOnly", offline)
                     val json = paths.toString()
                     if (prefs.getString("paths", null) != json) putString("paths", json)
                 }
@@ -64,9 +70,10 @@ class PlaybackMemory(context: Context) {
     fun restore(player: Player) {
         val path = prefs.getString("current", null) ?: return
         val saved = JSONArray(prefs.getString("paths", "[]") ?: "[]")
-        val paths = List(saved.length()) { saved.getString(it) }
+        val paths = List(saved.length()) { saved.getString(it) }.filter { it.startsWith('/') }
         val index = paths.indexOf(path)
         // Remain idle until the user presses play. No network request on startup.
-        if (index >= 0) player.setMediaItems(paths.map(::queueItem), index, position(path))
+        val offline = prefs.getStringSet("localOnly", emptySet()).orEmpty()
+        if (index >= 0) player.setMediaItems(paths.map { queueItem(it, it in offline) }, index, position(path))
     }
 }

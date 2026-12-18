@@ -15,6 +15,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.core.net.toUri
+import dev.asmrmoon.data.local.entity.Offline
 import dev.asmrmoon.domain.authorOf
 import dev.asmrmoon.model.MediaEntry
 import dev.asmrmoon.model.MediaType
@@ -30,6 +33,10 @@ internal fun ResourceMenu(shell: Shell, item: MediaEntry, rows: List<MediaEntry>
     player: Boolean = false, placement: MenuPlacement = MenuPlacement.BUTTON, anchor: Any = remember(item.path) { Any() },
     beforeOpen: () -> Unit = {}) {
     val ui = shell.ui
+    val files by shell.vm.offline.collectAsStateWithLifecycle()
+    val saved = files[item.path]
+    var deleting by remember(item.path) { mutableStateOf(false) }
+    if (deleting && saved != null) DeleteDownloads(listOf(saved), shell) { deleting = false }
     val context = androidx.compose.ui.platform.LocalContext.current
     fun close() { if (ui.actions === anchor) ui.actions = null }
     DisposableEffect(anchor, ui) { onDispose { close() } }
@@ -63,16 +70,18 @@ internal fun ResourceMenu(shell: Shell, item: MediaEntry, rows: List<MediaEntry>
             ActionItem(if (liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, if (liked) "取消收藏" else "收藏") {
                 close(); shell.favorite(item, cloud)
             }
-            if (!item.unavailable) ActionItem(Icons.Rounded.Download, "下载") {
+            if (saved != null) ActionItem(Icons.Rounded.DeleteOutline, "删除下载") {
+                close(); deleting = true
+            } else if (!item.unavailable) ActionItem(Icons.Rounded.Download, "下载") {
                 close()
                 shell.access(item) {
-                    try { shell.vm.download(item); ui.message("已加入下载任务") }
-                    catch (_: IllegalStateException) { ui.message("请回到应用前台后重新下载") }
+                    shell.vm.download(item)
                 }
             }
             ActionItem(Icons.Rounded.Share, "分享") {
                 close()
-                dev.asmrmoon.ui.detail.shareResource(context, item.path)
+                if (saved != null && item.kind != MediaType.HLS) shareDownload(context, saved)
+                else dev.asmrmoon.ui.detail.shareResource(context, item.path)
             }
             if (player) {
                 authorOf(item)?.let { author -> ActionItem(Icons.Rounded.Person, "作者") { close(); shell.folder(author) } }
@@ -80,6 +89,27 @@ internal fun ResourceMenu(shell: Shell, item: MediaEntry, rows: List<MediaEntry>
             }
         }
     }
+}
+
+/** 只向用户手动选中的目标应用授予单文件读权限。 */
+internal fun shareDownload(context: android.content.Context, file: Offline) {
+    val uri = file.uri.toUri()
+    val intent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+        type = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(file.name.substringAfterLast('.').lowercase())
+            ?: "application/octet-stream"
+        putExtra(android.content.Intent.EXTRA_STREAM, uri)
+        addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+    context.startActivity(android.content.Intent.createChooser(intent, null))
+}
+
+/** 用户确认后只删除下载文件，收藏、历史、播放进度保持不变。 */
+@Composable
+internal fun DeleteDownloads(rows: List<Offline>, shell: Shell, close: () -> Unit) {
+    AlertDialog(onDismissRequest = close, title = { Text("删除 ${rows.size} 个本地文件？") },
+        text = { Text("仅移除所选下载，保留收藏、历史与播放进度。") },
+        confirmButton = { TextButton(onClick = { shell.vm.deleteDownloads(rows); close() }) { Text("删除") } },
+        dismissButton = { TextButton(onClick = close) { Text("取消") } })
 }
 
 /** 使用系统菜单项的最小触控高度、键盘导航和焦点反馈。 */

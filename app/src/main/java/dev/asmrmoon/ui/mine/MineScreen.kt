@@ -47,6 +47,8 @@ internal fun MineScreen(shell: Shell) {
     val user by vm.account.username.collectAsStateWithLifecycle()
     val busy by vm.account.authBusy.collectAsStateWithLifecycle()
     val recent by vm.library.recent.collectAsStateWithLifecycle()
+    val downloads by vm.downloads.collectAsStateWithLifecycle()
+    val files by vm.offline.collectAsStateWithLifecycle()
     val options by vm.player.options.collectAsStateWithLifecycle()
     val timer by vm.player.timer.collectAsStateWithLifecycle()
     var stats by remember(user) { mutableStateOf(vm.account.cachedListening()) }
@@ -99,6 +101,11 @@ internal fun MineScreen(shell: Shell) {
                 }
                 GroupDivider()
                 MenuRow(Icons.Rounded.History, "播放历史", recent.size.toString()) { shell.nav.navigate("library/history") }
+                GroupDivider()
+                MenuRow(Icons.Rounded.Download, "本地下载",
+                    if (downloads.isEmpty()) files.size.toString() else "${downloads.size} 个任务", skyTint) {
+                    shell.nav.navigate("downloads") { launchSingleTop = true }
+                }
                 if (user != null) {
                     GroupDivider()
                     MenuRow(Icons.Outlined.Group, "我的社区", "评论与通知", colors.secondary) { shell.ui.community = true }

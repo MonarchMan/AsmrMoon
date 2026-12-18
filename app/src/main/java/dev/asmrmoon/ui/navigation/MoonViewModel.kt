@@ -25,16 +25,35 @@ import kotlinx.coroutines.sync.withLock
 class MoonViewModel(application: android.app.Application) : AndroidViewModel(application) {
     private val app = application as MoonApp
     internal val downloadNotices = app.downloadNotices.asSharedFlow()
+    internal val offline = app.downloads.files
+    internal val downloads = app.downloads.tasks.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    internal val progress = app.downloads.progress
+    internal suspend fun refreshDownloads() = app.downloads.refresh()
+
     /** 冷启动时等待导航准备完毕，重复发送相同地址也可重新打开。 */
     internal class Link(val item: dev.asmrmoon.model.MediaEntry?)
     internal val link = MutableStateFlow<Link?>(null)
     internal fun receiveLink(raw: String) { link.value = Link(dev.asmrmoon.domain.resourceFromLink(raw)) }
 
-    /** 前台操作只交付逻辑路径，下载服务执行鉴权、传输和发布。 */
-    internal fun download(item: dev.asmrmoon.model.MediaEntry) {
-        app.startForegroundService(android.content.Intent(app, dev.asmrmoon.download.DownloadService::class.java)
-            .putExtra("path", item.path).putExtra("type", item.kind.name).putExtra("owner", app.account.username.value))
+    /** 下载操作先持久化，提交成功再通知服务领取，后台启动受限时保留重试入口。 */
+    private fun operation(start: Boolean = false, block: suspend () -> Unit) {
+        viewModelScope.launch {
+            try {
+                block()
+                if (start) app.startForegroundService(android.content.Intent(app, dev.asmrmoon.download.DownloadService::class.java))
+            } catch (e: Exception) {
+                ensureActive()
+                app.downloadNotices.emit((e as? dev.asmrmoon.data.repository.ExportProblem)?.message ?: "下载操作失败，请返回前台重试")
+            }
+        }
     }
+
+    internal fun download(item: dev.asmrmoon.model.MediaEntry) = operation(true) {
+        app.downloads.enqueue(item)
+        app.downloadNotices.tryEmit("已加入下载任务")
+    }
+    internal fun changeDownload(id: String, status: String) = operation(status == "queued") { app.downloads.change(id, status) }
+    internal fun deleteDownloads(rows: List<dev.asmrmoon.data.local.entity.Offline>) = operation { app.downloads.delete(rows) }
     internal val settings = SettingsState(app, viewModelScope)
     internal val player = PlayerState(app, viewModelScope)
     internal val library = LibraryState(app, viewModelScope)
@@ -72,6 +91,15 @@ class MoonViewModel(application: android.app.Application) : AndroidViewModel(app
         }
         fetchArtwork()
         account.restore()
+        viewModelScope.launch {
+            try { refreshDownloads() } catch (_: Exception) { ensureActive() }
+            // 旧账号的任务在站点身份恢复后才能重新解析地址。
+            val waiting = app.downloads.tasks.first().filter { it.status == "running" || it.status == "queued" }
+            if (waiting.isNotEmpty()) {
+                if (waiting.any { it.owner != null }) account.authBusy.first { !it }
+                operation(true) {}
+            }
+        }
     }
 
     private var loadingArtwork: Job? = null

@@ -395,6 +395,8 @@ internal fun FullPlayer(shell: Shell, item: MediaEntry, progress: State<Float>, 
                             Column(Modifier.weight(1f)) {
                                 NameText(item.title, Modifier.clickable { shell.ui.selectPlayerTab(0) },
                                     fontSize = 24.sp, lineHeight = 30.sp, fontWeight = FontWeight.Bold)
+                                val saved by shell.vm.offline.collectAsStateWithLifecycle()
+                                if (item.path in saved) Text("本地播放", style = MaterialTheme.typography.labelSmall, color = colors.primary)
                                 if (author != null) NameText(author.name + " ›", Modifier.clickable { shell.folder(author) }.padding(vertical = 6.dp),
                                     color = colors.onSurfaceVariant)
                             }

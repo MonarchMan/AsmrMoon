@@ -7,28 +7,18 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
 import android.os.IBinder
-import android.os.SystemClock
 import android.text.format.Formatter
 import dev.asmrmoon.MainActivity
 import dev.asmrmoon.MoonApp
 import dev.asmrmoon.R
-import dev.asmrmoon.data.local.DownloadDestination
-import dev.asmrmoon.data.repository.DownloadRepository
-import dev.asmrmoon.data.repository.ExportProblem
-import dev.asmrmoon.data.repository.safeDownloadName
-import dev.asmrmoon.model.MediaEntry
-import dev.asmrmoon.model.MediaType
 import kotlinx.coroutines.*
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.flow.first
 
 /** 用户发起的下载由数据同步前台服务串行执行，离开页面或播放切歌均不打断传输。 */
 class DownloadService : Service() {
     private val app get() = application as MoonApp
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private val gate = Mutex()
     private val notices get() = getSystemService(NotificationManager::class.java)
-    private val exporter by lazy { DownloadRepository(app.account.api, app.http) }
 
     override fun onCreate() {
         super.onCreate()
@@ -37,50 +27,20 @@ class DownloadService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == CANCEL) {
-            scope.cancel()
-            stopSelf()
-            return START_NOT_STICKY
-        }
-        val path = intent?.getStringExtra("path")
-        val type = MediaType.entries.find { it.name == intent?.getStringExtra("type") }
-        if (path == null || type == null || !path.startsWith('/') || !path.drop(1).split('/').all(::safeDownloadName)) {
-            stopSelfResult(startId)
-            return START_NOT_STICKY
-        }
-        val item = MediaEntry(path, type)
-        val owner = intent.getStringExtra("owner")
-        startForeground(ACTIVE, notification("正在下载", item.name, active = true))
-        scope.launch {
-            gate.withLock {
-                var last = 0L
-                val message = try {
-                    val location = withContext(Dispatchers.IO) {
-                        fun checkOwner() {
-                            if (app.account.username.value != owner) throw ExportProblem("账号已切换，下载已取消")
-                        }
-                        checkOwner()
-                        DownloadDestination(this@DownloadService).save(item) { output ->
-                            exporter.write(item, output, ::checkOwner) { bytes ->
-                                val now = SystemClock.elapsedRealtime()
-                                if (now - last >= 1000) {
-                                    last = now
-                                    notices.notify(ACTIVE, notification(item.name, "已下载 " +
-                                        Formatter.formatShortFileSize(this@DownloadService, bytes), true))
-                                }
-                            }
-                            currentCoroutineContext().ensureActive()
-                            checkOwner()
-                        }
+        startForeground(ACTIVE, notification("本地下载", "正在检查队列", true))
+        scope.launch(Dispatchers.IO) {
+            try {
+                val library = app.downloads
+                if (intent?.action == CANCEL) {
+                    library.tasks.first().filter { it.status == "running" || it.status == "queued" }
+                        .forEach { library.change(it.id, "cancel") }
+                } else {
+                    library.drain { name, bytes ->
+                        notices.notify(ACTIVE, notification(name, if (bytes == 0L) "正在准备"
+                            else "已下载 " + Formatter.formatShortFileSize(this@DownloadService, bytes), true))
                     }
-                    "下载完成 · " + location
-                } catch (e: CancellationException) { throw e }
-                catch (e: ExportProblem) { e.message ?: "下载失败" }
-                catch (_: Exception) { "下载失败，请检查网络、账号权限或可用空间后重试" }
-                app.downloadNotices.emit(message)
-                notices.notify(RESULT, notification(item.name, message, false))
-            }
-            stopSelfResult(startId)
+                }
+            } finally { stopSelfResult(startId) }
         }
         return START_NOT_STICKY
     }
@@ -99,12 +59,14 @@ class DownloadService : Service() {
         return builder.build()
     }
     override fun onTimeout(startId: Int, fgsType: Int) { scope.cancel(); stopSelf() }
-    override fun onDestroy() { scope.cancel(); super.onDestroy() }
+    override fun onDestroy() {
+        scope.cancel()
+        super.onDestroy()
+    }
 
     private companion object {
         const val CHANNEL = "resource_downloads"
         const val ACTIVE = 7341
-        const val RESULT = 7342
         const val CANCEL = "dev.asmrmoon.CANCEL_DOWNLOADS"
     }
 }

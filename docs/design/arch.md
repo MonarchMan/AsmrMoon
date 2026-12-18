@@ -221,9 +221,11 @@ Discussion 封装顶层列表、回复、上下文、资料卡和写操作。页
 
 ### 2.12 用户发起的下载
 
-条目操作面板通过 MoonViewModel 向 [DownloadService](../../app/src/main/java/dev/asmrmoon/download/DownloadService.kt) 交付逻辑路径、类型和发起账号。前台服务串行执行任务，在通知中显示已传输的数据量，允许取消。[DownloadRepository](../../app/src/main/java/dev/asmrmoon/data/repository/DownloadRepository.kt) 按当前身份调用站点接口，再由独立的 HTTPS 客户端读取文件。目录逐页遍历，ZIP 保留相对层级、空目录和附属文件。点播 HLS 的清单、音轨和分片使用归档内相对路径，直播和加密清单返回明确错误。
+[OfflineLibrary](../../app/src/main/java/dev/asmrmoon/data/repository/OfflineLibrary.kt) 协调 Room 索引、文件发布和任务控制。MoonViewModel 先提交逻辑路径、类型与发起账号，再启动 [DownloadService](../../app/src/main/java/dev/asmrmoon/download/DownloadService.kt)。服务串行领取任务，网络与文件操作运行在 IO 调度器上。数据库事务不包含网络调用。
 
-[DownloadDestination](../../app/src/main/java/dev/asmrmoon/data/local/DownloadDestination.kt) 在 Android 10 及以上向公共 Download/AsmrMoon 写入待发布文件，完成后对外可见。Android 8–9 在应用专属下载目录写入临时文件，成功后重命名。失败或取消时回收本次创建的输出。下载文件独立于缓存清理。
+- 普通文件由 [DownloadDestination](../../app/src/main/java/dev/asmrmoon/data/local/DownloadDestination.kt) 发布。Android 10 及以上使用公共 Download/AsmrMoon，旧系统使用应用专属下载目录。只对账本应用创建的文件。
+- 目录分页遍历，逐文件提交并保留相对层级。点播 HLS 直接写入私有目录，清单改为相对引用，验证完整后仅发布入口。目录和 HLS 均存于 应用私有的 `files/offline/`，清理缓存不会移除，卸载会移除。
+- 下载索引只接收带站点逻辑路径的文件。刷新时核对系统 URI 与私有文件是否存在，移除已失效的索引，不导入目录里未登记的文件。
 
 ## 3. 核心业务流程
 
@@ -731,37 +733,44 @@ sequenceDiagram
 **边界与恢复**　目录导航历史与播放历史使用不同的数据结构。共享设备上退出后仍可能看到本机历史，应在界面说明其作用范围。
 
 
-### 3.14 条目和目录下载
+### 3.14 下载、恢复与离线播放
 
 ```mermaid
 sequenceDiagram
     autonumber
-    participant U as 条目菜单
-    participant S as 下载服务
-    participant R as 下载仓库
+    participant U as 页面与 ViewModel
+    participant D as Room
+    participant S as 下载服务与仓库
     participant A as 站点与媒体服务器
-    participant D as 本地下载目录
-    U->>S: 提交账号、路径和类型
-    S->>D: 创建待发布文件
-    S->>R: 提供输出流
-    loop 目录分页及其文件
-        R->>A: 列目录或获取文件地址
-        A-->>R: 元数据或临时 HTTPS 地址
-        R->>A: 读取媒体或 HLS 清单及分片
-        R->>D: 写入文件内容或 ZIP 条目
+    participant F as 本地文件
+    participant P as 播放数据源
+    U->>D: 保存排队任务
+    U->>S: 启动前台服务
+    S->>D: 领取最早待处理任务
+    loop 每个未完成文件
+        S->>A: 核对身份并请求新地址
+        S->>F: 读取暂存长度及强 ETag
+        S->>A: 请求完整内容或条件范围
+        A-->>S: 200 或匹配的 206
+        S->>F: 写入、校验并发布
+        S->>D: 保存路径与 URI
     end
-    alt 全部成功且账号仍匹配
-        S->>D: 发布文件
-        S-->>U: 完成及保存位置
-    else 取消、读写失败或账号变更
-        S->>D: 删除本次待发布文件
+    S->>D: 完成移除或保留暂停及失败状态
+    U->>P: 以逻辑路径加入原有会话
+    P->>D: 查询离线索引
+    alt 可用
+        P->>F: 打开文件或本地清单
+    else 在线入口且本地不可用
+        P->>A: 重新鉴权并打开媒体
+    else 仅限本地
+        P-->>U: 提示刷新或重新下载
     end
 ```
 
-1. 菜单提交选中的逻辑路径；服务校验每个路径分量并进入前台。
-2. 单个文件直接流式写入。目录读取到最后一页，保留子目录和附属文件。点播 HLS 的清单与分片一起写入归档。
-3. 通知报告已传输的字节数。用户取消时释放输出流，收到失败响应时清理未完成文件。
-4. 成功关闭输出流并再次核对账号后发布。重复下载由存储层分配独立文件名。
+1. 每项任务按路径去重。暂停保留暂存内容，取消移除任务和未发布的暂存文件，目录中已发布的子项保留。
+2. 冷启动时恢复排队和运行中的任务。失败与暂停等待用户操作。账号不匹配时要求切回原账号。普通文件支持强 ETag 续传，服务端忽略 Range 时重新写入。HLS 重试时重新获取整套分片。
+3. 作品路径作为 mediaId 复用队列、断点、历史与画面偏好。仅限本地的播放策略随队列保存。本地播放不参与站点听音上报。
+4. 本地 HLS 由 Media3 按相对路径读取私有分片。下载删除与清缓存分开处理。
 
 ### 3.15 Google 授权与账号绑定
 
@@ -853,7 +862,7 @@ erDiagram
 
 ### 4.3 本地数据库设计
 
-`library.db` 的 [Room v1 结构](../../app/schemas/dev.asmrmoon.data.local.database.LibraryDatabase/1.json) 包含一张 `favorites` 表，所有字段非空。
+`library.db` 的 [Room v2 结构](../../app/schemas/dev.asmrmoon.data.local.database.LibraryDatabase/2.json) 包含三张表。`offline` 以作品路径为主键，记录 URI、名称、大小、时间、目录和私有文件定位信息。`transfers` 按任务 ID 保存来源、账号、类型、状态、创建时间和错误提示。`favorites` 表保留以下字段。
 
 | 字段 | SQLite 类型 | 读写规则 |
 | --- | --- | --- |
@@ -895,9 +904,11 @@ DAO 返回收藏列表的 Flow。写入后观察者收到新列表，重复添�
 - **限制复用范围。** 媒体签名最多保留 12 项。社区凭据只有一个槽位，范围或身份变化即失效。封面由 Coil 管理，清图片缓存不影响业务记录。
 - **区分空值和过期。** 目标页面刷新失败时保留已加载内容并提示失败。切换账号时先清除前一身份的内容，再加载新数据。
 
-### 4.6 数据库版本与迁移
+### 4.6 应用版本与数据库版本
 
-本轮界面调整沿用 v1。若要显示总时长、完成标记或按天汇总，先确定信息来源和未知值语义，再引入字段或播放事件表。变更 Room 结构时同步提交 schema、迁移和旧库升级测试。以包含中文路径、同名文件和原始收藏时间的旧库进行覆盖验证，保留设备记录。
+[应用构建配置](../../app/build.gradle.kts) 统一维护 `major`、`minor` 和 `patch`，生成显示版本 `major.minor.patch` 和安装序号 `major × 10000 + minor × 100 + patch`。次版本和修订号限定在 0 到 99，结果必须为正且不能超过 Int 上限。例如 `0.2.0` 对应 `200`。发布新版本时检查安装序号递增。
+
+Room 独立管理表结构版本。开发期的 `library.db` 从 v1 更新时允许直接重建，原收藏会清空。已使用 v2 的设备覆盖安装时沿用现有库。重建仅适用于来源版本 v1，后续结构变更需另行确定迁移策略。资源缓存库保持 v1。
 
 ## 5. 状态管理与生命周期
 
@@ -992,7 +1003,7 @@ stateDiagram-v2
 
 ### 6.3 媒体 CDN
 
-解析器将逻辑媒体 URI 转为可读取的 HTTPS 请求。播放数据源保留请求位置与范围，支持拖动后的分段读取。HLS 清单派生出的真实分片和密钥请求按原地址处理。同一数据源中，非零偏移的 Range 请求可复用同一身份和路径下 60 秒以内的地址。复用地址被 CDN 以 401 或 403 拒绝时只重新解析一次。首次打开及账号变更后重新鉴权。封面候选链与音视频解析分开，图片失败不触发播放重试。
+播放数据源先按路径查离线索引，未命中且允许联网时再将逻辑媒体 URI 解析为 HTTPS 请求。播放数据源保留请求位置与范围，支持拖动后的分段读取。HLS 清单派生出的真实分片和密钥请求按原地址处理。同一数据源中，非零偏移的 Range 请求可复用同一身份和路径下 60 秒以内的地址。复用地址被 CDN 以 401 或 403 拒绝时只重新解析一次。首次打开及账号变更后重新鉴权。封面候选链与音视频解析分开，图片失败不触发播放重试。
 
 ### 6.4 Android 系统服务
 
@@ -1077,7 +1088,7 @@ app/src/main/java/dev/asmrmoon/
   util/                            媒体类型、路径、时间格式
 ```
 
-[数据库快照](../../app/schemas/) 随数据库类的包路径保存。两个库仍是版本 1，文件名、表结构和身份哈希不变。历史沿用 `queue` 的 `recent` 键。世界根目录固定使用列表，其余资源页共用布局偏好。网格开关优先读 `grid_enabled`，缺失时沿用 `grid_authors`。目录和队列保留站点顺序。
+[数据库快照](../../app/schemas/) 随数据库类的包路径保存。资料库为版本 2，资源缓存库为版本 1。历史沿用 `queue` 的 `recent` 键。世界根目录固定使用列表，其余资源页共用布局偏好。网格开关优先读 `grid_enabled`，缺失时沿用 `grid_authors`。目录和队列保留站点顺序。
 
 用 draw.io 编辑 `figures/*.drawio`，按原画布导出同名 2 倍 PNG。源图与预览一起更新。
 

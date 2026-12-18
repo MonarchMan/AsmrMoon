@@ -10,7 +10,7 @@ class HistoryRepository(context: Context) {
     val recent = MutableStateFlow(readRecent())
     private fun readRecent(): List<String> {
         val array = JSONArray(prefs.getString("recent", "[]") ?: "[]")
-        return List(array.length()) { array.getString(it) }
+        return List(array.length()) { array.getString(it) }.filter { it.startsWith('/') }
     }
     fun record(path: String) {
         if (recent.value.firstOrNull() == path) return

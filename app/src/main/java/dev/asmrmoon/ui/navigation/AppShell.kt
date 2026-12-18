@@ -111,6 +111,13 @@ internal class Shell(val vm: MoonViewModel, val nav: NavHostController, val play
         vm.player.play(entry, rows.filter { it.restriction == null || (it.restriction.reason == "password" && it.path in vm.unlocked.value) })
         ui.expanded = true
     }
+    /** 本地入口仅构建离线队列，失效后也不自动消耗流量。 */
+    fun local(entry: MediaEntry, rows: List<MediaEntry>) {
+        if (playback.controller == null) { ui.message("正在连接播放服务"); return }
+        ui.thumbnail = entry
+        vm.player.play(entry, rows, localOnly = true)
+        ui.expanded = true
+    }
     fun toggle() {
         val p = playback.controller ?: return
         if (playback.error == null && p.playWhenReady && p.playbackState != androidx.media3.common.Player.STATE_ENDED)
@@ -346,6 +353,10 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, inboxRequest: B
                                         BrowseScreen(latest, Location(e.arguments?.getString("path") ?: "/"))
                                     }
                                     moonPage(nav, "settings") { SettingsScreen(latest) }
+                                    moonPage(nav, "downloads") { dev.asmrmoon.ui.mine.DownloadsScreen(latest) }
+                                    moonPage(nav, "downloads/{folder}") { e ->
+                                        dev.asmrmoon.ui.mine.DownloadsScreen(latest, e.arguments?.getString("folder").orEmpty())
+                                    }
                                     moonPage(nav, "profile") { ProfileScreen(latest) }
                                     moonPage(nav, "security") { dev.asmrmoon.ui.account.SecurityScreen(latest) }
                                     moonPage(nav, "register") { dev.asmrmoon.ui.account.EmailScreen(latest, false) }

@@ -3,14 +3,13 @@ package dev.asmrmoon.data.repository
 import okhttp3.HttpUrl
 import okhttp3.Response
 import java.util.UUID
-import java.util.zip.ZipEntry
-import java.util.zip.ZipOutputStream
+import java.io.OutputStream
 
 /** 把点播 HLS 的清单和媒体引用改为归档内的相对路径，保留多码率、独立音轨、初始化段与字节范围。 */
 internal class HlsArchive(
-    private val zip: ZipOutputStream,
+    private val output: (String) -> OutputStream,
     private val fetch: (HttpUrl) -> Response,
-    private val copy: (HttpUrl, ZipOutputStream) -> Unit,
+    private val copy: (HttpUrl, OutputStream) -> Unit,
 ) {
     private data class Asset(val url: HttpUrl, val entry: String, val playlist: Boolean)
     private val uri = Regex("""\bURI="([^"]+)"""")
@@ -25,9 +24,7 @@ internal class HlsArchive(
         while (queue.isNotEmpty()) {
             val asset = queue.removeFirst()
             if (!asset.playlist) {
-                zip.putNextEntry(ZipEntry(asset.entry))
-                copy(asset.url, zip)
-                zip.closeEntry()
+                output(asset.entry).use { copy(asset.url, it) }
                 continue
             }
             val (base, body) = fetch(asset.url).use {
@@ -72,9 +69,7 @@ internal class HlsArchive(
                     else -> local(line, variant).also { variant = false }
                 }
             }
-            zip.putNextEntry(ZipEntry(asset.entry))
-            zip.write(output.joinToString("\n").toByteArray())
-            zip.closeEntry()
+            this.output(asset.entry).use { it.write(output.joinToString("\n").toByteArray()) }
         }
     }
 }

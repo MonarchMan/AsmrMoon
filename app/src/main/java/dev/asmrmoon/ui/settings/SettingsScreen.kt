@@ -55,6 +55,11 @@ internal fun SettingsScreen(shell: Shell) {
             }
             Section("数据与存储")
             Group {
+                val files by vm.offline.collectAsStateWithLifecycle()
+                val size = android.text.format.Formatter.formatShortFileSize(androidx.compose.ui.platform.LocalContext.current,
+                    files.values.sumOf { it.size })
+                MenuRow(Icons.Rounded.Download, "本地下载", size) { shell.nav.navigate("downloads") }
+                GroupDivider()
                 val destination by vm.settings.destination.collectAsStateWithLifecycle()
                 SettingsChoice(Icons.Rounded.FavoriteBorder, "收藏位置", FavoriteDestination.entries,
                     destination, FavoriteDestination::title, vm.settings::setDestination)

@@ -28,6 +28,15 @@ fun Cover(item: MediaEntry, modifier: Modifier, contentScale: ContentScale = Con
     if (item.kind == MediaType.AUDIO || item.unavailable) return
     val config = LocalArtwork.current
     val app = LocalContext.current.applicationContext as MoonApp
+    val files by app.downloads.files.collectAsStateWithLifecycle()
+    val local = files[item.path]
+    if (local != null) {
+        if (item.kind in setOf(MediaType.VIDEO, MediaType.HLS)) {
+            val frame by produceState<File?>(null, local) { value = app.frames.offline(app, local) }
+            frame?.let { AsyncImage(it, null, modifier, contentScale = contentScale) }
+        }
+        return
+    }
     // 受限条目不预取播放地址，密码目录不生成可跨会话使用的本地帧。
     if (item.restriction != null || app.account.access.protected(item.path)) return
     if (item.kind == MediaType.VIDEO || item.kind == MediaType.HLS) {
