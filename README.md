@@ -11,7 +11,7 @@
 [![观看 AsmrMoon 产品介绍，预览晨光和月夜两种主题](assets/preview.jpg)](assets/AsmrMoon-Preview-01.mp4)
 
 <p align="center">
-  <a href="assets/AsmrMoon-Preview-01.mp4">▶ 观看 18 秒产品介绍</a> · 1080p · 60 fps · <a href="assets/AsmrMoon-Preview-01.mp4?raw=true">下载 MP4</a>
+  <a href="assets/AsmrMoon-Preview-01.mp4">▶ 观看 APP 介绍</a> · 1080p/60 fps · <a href="assets/AsmrMoon-Preview-01.mp4?raw=true">下载 MP4</a>
 </p>
 
 ## Moonlight
@@ -63,11 +63,22 @@ App 使用 Android 系统网络和 DNS。如果浏览器正常而客户端在连
 ```sh
 ./gradlew :app:testDebugUnitTest :app:assembleDebug
 ./gradlew :app:lintDebug
-adb devices
-./gradlew :app:installDebug
 ```
 
-安装步骤需要已授权的 Android 设备。调试包位于 `app/build/outputs/apk/debug/app-debug.apk`。单元测试使用 MockWebServer 模拟站点响应，不依赖线上资源。
+需要断点调试时选用 Debug，调试包位于 `app/build/outputs/apk/debug/app-debug.apk`。单元测试使用 MockWebServer 模拟站点响应，不依赖线上资源。
+
+### 真机测试（Staging）
+
+在 Android Studio 的 Build Variants 中将 `:app` 切换到 `staging`，或只连接目标设备并授权 ADB 后运行：
+
+```sh
+adb devices
+./gradlew :app:installStaging
+```
+
+仅打包时运行 `./gradlew :app:assembleStaging`，产物为 `app/build/outputs/apk/staging/app-staging.apk`。Staging 沿用 Release 的 R8 优化、混淆和资源缩减，使用本机 Debug 签名。与同一签名的 Debug 包共用 `dev.asmrmoon`，可覆盖安装并保留数据。测试包仅供本地验收。
+
+若浏览器可访问站点而 App 超时，请检查分应用代理是否包含 AsmrMoon。更换构建后，使用自动排除规则的用户可能需要重新扫描应用并重连 VPN。
 
 ### Release 构建
 
