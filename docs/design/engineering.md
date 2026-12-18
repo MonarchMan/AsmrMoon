@@ -1,0 +1,116 @@
+# 工程组织与回归测试
+
+[架构总览](arch.md) · [界面规范](ui.md)
+
+## 1. 项目目录结构
+
+工程使用单个 `:app` 模块。源码和 JVM 测试都从 `dev.asmrmoon` 开始，目录名与 Kotlin 包名一致。
+
+```text
+app/src/main/java/dev/asmrmoon/
+  MainActivity.kt                  桌面、最近任务与外部路由入口
+  MoonActivity.kt                  Compose 宿主与画中画
+  MoonApp.kt                       进程级组装
+  data/
+    remote/                        站点、社区接口和网络客户端
+      dto/                         媒体、账号、评论、收藏、统计传输对象
+    local/                         加密会话与存储接口
+      database/  dao/  entity/     两个 Room 库各自的声明、查询与实体
+      preferences/                 外观、网格、倍速、播放模式与下载偏好
+    cache/                         资源快照、内存缓存与视频帧
+    repository/                    媒体、目录元数据、账号、收藏、历史、评论与下载
+  model/                           媒体条目、分页、偏好、账号与评论模型
+  domain/                          作者识别、媒体筛选和候选图片规则
+  playback/                        服务、控制器、状态、队列、取流、定时与统计
+  download/                        下载服务、订阅检查、进度通知与取消
+  ui/
+    navigation/                    根导航、共享状态组装与弹层分发
+    theme/  components/            主题与通用控件
+    listen/  world/  mine/         听听、世界、我的
+    search/  author/  detail/      搜索输入、作者头图与详情
+    player/  library/  settings/   播放器、资料库、设置
+    account/  community/           登录、个人中心和讨论
+  util/                            媒体类型、路径、时间格式
+```
+
+[数据库快照](../../app/schemas/) 随数据库类的包路径保存。资料库为版本 6，资源缓存库为版本 1。历史沿用 `queue` 的 `recent` 键。世界根目录固定使用列表，其余资源页共用布局偏好。网格开关优先读 `grid_enabled`，缺失时沿用 `grid_authors`。目录和队列保留站点顺序。
+
+用 draw.io 编辑 `figures/*.drawio`，按原画布导出同名 2 倍 PNG。源图与预览一起更新。
+
+## 2. 数据仓库模块
+
+| 当前组件 | 对外能力 | 约束 |
+| --- | --- | --- |
+| [MediaRepository](../../app/src/main/java/dev/asmrmoon/data/repository/MediaRepository.kt) | 目录与搜索分页 | 保留站点顺序，按原始行数判断下一页 |
+| [CatalogRepository](../../app/src/main/java/dev/asmrmoon/data/repository/CatalogRepository.kt) | 详情、标签、作者与封面配置 | 详情缓存剔除临时地址和签名 |
+| [FavoriteRepository](../../app/src/main/java/dev/asmrmoon/data/repository/FavoriteRepository.kt) | 本地收藏流与增删 | 写入 Room，不触发站点收藏 |
+| [HistoryRepository](../../app/src/main/java/dev/asmrmoon/data/repository/HistoryRepository.kt) | 最近播放、去重与清空 | 复用原有最近 150 条记录 |
+| [AppPreferences](../../app/src/main/java/dev/asmrmoon/data/local/preferences/AppPreferences.kt) | 外观、全局网格、模式与倍速 | 复用 playback DataStore |
+| [SiteFavoriteRepository](../../app/src/main/java/dev/asmrmoon/data/repository/SiteFavoriteRepository.kt) | `page`、`contains`、`change`、`move` | 游标来自服务器原始末行，按作者筛选时不能改全局顺序 |
+| [AccountRepository](../../app/src/main/java/dev/asmrmoon/data/repository/AccountRepository.kt) | 恢复、认证、身份验证、退出 | 唯一站点令牌写入者 |
+| [CommentRepository](../../app/src/main/java/dev/asmrmoon/data/repository/CommentRepository.kt) | 页面讨论、个人信息流、未读数、清理票据 | 页面凭据和个人凭据按用途隔离 |
+| [OfflineLibrary](../../app/src/main/java/dev/asmrmoon/data/repository/OfflineLibrary.kt) | 下载、订阅、进度恢复、离线索引与空间管理 | 按完整路径发布，保护活跃写入者和已下载作品 |
+
+目录、标签文件和站点收藏需要不同的 DTO 适配器。目标统一向页面提供领域条目和可继续加载的标记，保留各自原始页码或游标。不能用展示行数猜测服务端还有多少项。站点收藏操作状态当前由 [SiteState](../../app/src/main/java/dev/asmrmoon/ui/library/SiteState.kt) 持有。
+
+## 3. 依赖管理
+
+构建配置见 [根构建脚本](../../build.gradle.kts) 和 [应用构建脚本](../../app/build.gradle.kts)。沿用现有 Compose 和 Media3 依赖组合。使用 Navigation Compose，单独验证根栈恢复和系统返回。依赖由 MoonApp 组装，在测试中替换网络、存储和时钟边界。首轮保留现有依赖注入方式。
+
+## 4. 性能与流畅度
+
+验收场景包括首屏恢复、长列表滚动、播放层展开、切曲、视频收起及返回。按设备刷新率统计帧截止时间。首轮目标为稳定交互丢帧比例低于 5%，主线程无超过 100 ms 的停顿，本地点按在 100 ms 内得到可见反馈。上述指标待真机测量，方法见 [UI 验收规范](ui.md)。
+
+## 5. 并发与线程调度
+
+界面和播放器命令遵守各自的主线程约束。同步媒体解析在数据源读取线程执行，网络与存储工作避开主线程。查询切换时取消旧任务，合并响应前检查查询标识。票据换发使用互斥锁，统计通过单一消费者保持事件顺序。操作完成时核对账号，避免退出后旧请求重新填充个人页面。
+
+## 6. 内存与电量管理
+
+列表按需解码封面，避免同时保留多张原尺寸图片。位置刷新只驱动可见的进度与时间区域，页面不可见时停止界面轮询。定时任务只在设置后运行，统计按有效播放时间合并。视频收起释放画面绑定，维持同一个音频会话。
+
+## 7. 测试架构
+
+| 层次 | 已有基础 | 重构回归重点 |
+| --- | --- | --- |
+| 纯规则 | QueueTest、MoonlightTest、ResourcePolicyTest、FeatureTest | 路径去重、播放边界、定时、听听合成与评论权限矩阵 |
+| 数据与会话 | MediaRepositoryTest、CatalogRepositoryTest、AccountRepositoryTest、SiteFavoriteRepositoryTest、MediaUrlResolverTest | 空页、迟到响应、令牌轮换、排序冲突与账号隔离 |
+| 组件与导航 | 计划补充 Compose 测试 | 根栈恢复、拖动取消、重复打开通知和只读状态 |
+| 服务与设备 | 真机回归 | 锁屏、耳机、焦点打断、进程重建、视频交接与覆盖安装 |
+
+[现有测试](../../app/src/test/java/dev/asmrmoon/) 可通过 `./gradlew :app:testDebugUnitTest` 运行。构建及设备操作见 [项目说明](../../README.md)。用模拟服务覆盖写入和失败分支，真机默认只读验证。
+
+## 8. 设计原则
+
+1. **一个播放会话。** 服务持有唯一 ExoPlayer。页面、视频窗口、耳机、通知和锁屏都控制同一条时间线。
+2. **每类数据有明确归属。** 播放位置以服务为准，持久化断点用于恢复。本地收藏与站点收藏分开写入，听音统计以站点结果为准。
+3. **页面按用户任务划分。** 听听组合本机内容，世界浏览真实目录，我的管理个人内容和账号。不接入网站首页，不因某个分区失败阻塞整页。
+4. **先显示本地数据，再请求必要的远端数据。** 页面只持有可恢复的标识和展示状态。可查看历史不等于已缓存媒体。
+5. **网络边界即凭据边界。** 站点令牌、社区票据与媒体签名各有用途。账号切换必须清空旧账号的短期状态。
+6. **渐进迁移。** 保留服务、逻辑路径和已有存储格式。只有存在复用、组合或独立测试需求时才抽取用例。
+
+## 9. 关键架构决策
+
+| 决策 | 原因 | 代价与约束 |
+| --- | --- | --- |
+| 入口与 Compose 宿主分工、三个根栈 | 每个入口保留自己的上下文 | 需明确跨栈跳转、重复点击和返回次序 |
+| 单一播放服务 | 锁屏、通知和页面始终控制同一队列 | 界面必须处理连接中、重连和无活动项 |
+| 按逻辑路径持久化 | 避免临时地址过期破坏恢复 | 文件迁移后原路径可能不可用 |
+| 设备与站点收藏分离 | 游客可离线管理收藏，账号切换不串写 | 需要分别标明状态与失败范围 |
+| 先按包分责 | 复用当前工程和测试，降低迁移成本 | 编译期隔离有限，评审时需检查依赖方向 |
+
+## 10. 当前架构与目标架构差异
+
+三个根栈、设置与个人中心二级页、独立目录状态、共享播放连接和分层数据包均已落地。后续应优先补充导航和服务测试，并逐步将直接调用 Player 的控件收敛到控制器。保留单个 MediaSession、现有接口鉴权和存储格式。
+
+## 11. 分阶段回归与后续扩展
+
+| 阶段 | 可独立交付的改动 | 验收条件 |
+| --- | --- | --- |
+| 1 | 主题、通用组件、三个根栈和旧入口映射 | 覆盖安装后账号、收藏、历史、倍速与断点可用 |
+| 2 | 全局播放层、队列、定时与视频 | 切页、锁屏、旋转、耳机控制和视频收起都延续同一会话 |
+| 3 | 听听、世界、搜索、作者与详情 | 游客首启、空历史、混合目录、重名作品和滚动恢复通过 |
+| 4 | 我的、收藏、历史、账号与社区 | 收藏互不串写，退出清理生效，评论只读和局部 403 可独立处理 |
+| 5 | 大字体、横屏、无障碍与性能 | 按 [界面规范](ui.md) 记录真机、构建、指标与未解决问题 |
+
+每阶段保持工程可启动、可回退。自建歌单、跨设备进度同步、定时渐弱和分时推荐单独评估。新增能力先确认数据来源、授权与存储成本，再开放页面入口。
