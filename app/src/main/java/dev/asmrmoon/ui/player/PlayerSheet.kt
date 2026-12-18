@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -72,7 +73,7 @@ internal fun PlayerSheet(shell: Shell, panel: Panel) {
                     Modifier.weight(1f), fontSize = 21.sp, fontWeight = FontWeight.Bold)
                 Glyph(Icons.Rounded.Close, "关闭", action = ::close)
             }
-            if (panel == Panel.Queue) QueueContent(shell, ::close)
+            if (panel == Panel.Queue) QueueContent(shell, close = ::close)
             else Column(Modifier.verticalScroll(rememberScrollState())) {
                 when (panel) {
                     Panel.ModePicker -> Mode.entries.forEach { value ->
@@ -104,26 +105,35 @@ internal fun PlayerSheet(shell: Shell, panel: Panel) {
     }
 }
 
+/** 全屏小窗与常规面板共享选曲、移除和撤销逻辑。小窗省略封面，保留当前项和曲序。 */
 @Composable
-private fun QueueContent(shell: Shell, close: () -> Unit) {
+internal fun QueueContent(shell: Shell, compact: Boolean = false, close: () -> Unit) {
     val state = shell.playback
     val player = state.controller ?: return
     val options by shell.vm.player.options.collectAsStateWithLifecycle()
     val list = rememberLazyListState(state.index.coerceAtLeast(0))
     var removed by remember { mutableStateOf<Pair<Int, String>?>(null) }
     Row(verticalAlignment = Alignment.CenterVertically) {
-        TextButton({ shell.panel(Panel.ModePicker) }) {
+        if (compact) {
+            Text("播放队列 · ${state.queue.size}", Modifier.weight(1f).padding(start = 10.dp),
+                style = MaterialTheme.typography.titleSmall, maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+            Glyph(options.mode.icon, options.mode.title) { shell.vm.player.cycleMode() }
+        } else TextButton({ shell.panel(Panel.ModePicker) }) {
             Icon(options.mode.icon, null)
             Spacer(Modifier.width(6.dp))
             Text(if (options.mode == Mode.RANDOM) "随机播放 · 原列表" else options.mode.title)
         }
-        Spacer(Modifier.weight(1f))
+        if (!compact) Spacer(Modifier.weight(1f))
         removed?.let { (index, path) ->
-            TextButton({
+            val undo = {
                 if (path !in state.queue) player.addMediaItem(index.coerceAtMost(player.mediaItemCount), queueItem(path))
                 removed = null
-            }) { Text("撤销移除") }
+            }
+            if (compact) Glyph(Icons.AutoMirrored.Rounded.Undo, "撤销移除", action = undo)
+            else TextButton(undo) { Text("撤销移除") }
         }
+        if (compact) Glyph(Icons.Rounded.Close, "关闭队列", action = close)
     }
     LazyColumn(state = list, modifier = Modifier.heightIn(max = 460.dp)) {
         itemsIndexed(state.queue, key = { _, path -> path }) { index, path ->
@@ -131,15 +141,16 @@ private fun QueueContent(shell: Shell, close: () -> Unit) {
             val current = index == state.index
             Row(Modifier.animateItem().fillMaxWidth().clip(RoundedCornerShape(14.dp))
                 .then(if (current) Modifier.background(selectedSurface(colors.surface)) else Modifier)
-                .clickable { shell.vm.player.jump(index); close() }.heightIn(min = 64.dp).padding(start = 8.dp),
+                .clickable { shell.vm.player.jump(index); close() }.heightIn(min = if (compact) 48.dp else 64.dp).padding(start = 8.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                MoonArt(entry, Modifier.size(44.dp))
+                if (!compact) MoonArt(entry, Modifier.size(44.dp))
                 Column(Modifier.weight(1f)) {
                     NameText(entry.title,
                         color = if (current) colors.primary else colors.onSurface)
-                    Label(listOfNotNull(if (current) "当前作品" else (index + 1).toString(), authorOf(entry)?.name).joinToString(" · "))
+                    if (!compact) Label(listOfNotNull(if (current) "当前作品" else (index + 1).toString(), authorOf(entry)?.name).joinToString(" · "))
                 }
-                if (current) Icon(Icons.Rounded.GraphicEq, "当前作品", tint = colors.primary)
+                if (current) Icon(Icons.Rounded.GraphicEq, "当前作品",
+                    if (compact) Modifier.padding(horizontal = 12.dp) else Modifier, tint = colors.primary)
                 else Glyph(Icons.Rounded.Close, "移出队列") {
                     if (index != player.currentMediaItemIndex && index < player.mediaItemCount && player.getMediaItemAt(index).mediaId == path) {
                         removed = index to path

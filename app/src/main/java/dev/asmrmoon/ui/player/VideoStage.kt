@@ -8,6 +8,7 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.*
@@ -19,6 +20,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -30,7 +36,7 @@ import androidx.compose.ui.layout.ContentScale
 import dev.asmrmoon.ui.components.Cover
 import dev.asmrmoon.util.media
 import dev.asmrmoon.ui.navigation.Shell
-import dev.asmrmoon.ui.navigation.Panel
+import dev.asmrmoon.ui.theme.nightColors
 import kotlinx.coroutines.delay
 
 /** 详情与横竖全屏共用视频控制层。小窗只附着画面，由系统提供操作。 */
@@ -51,7 +57,8 @@ internal fun VideoStage(shell: Shell, activity: MoonActivity, modifier: Modifier
         onDispose { manager.removeTouchExplorationStateChangeListener(listener) }
     }
     var speedMenu by remember(state.path, fullscreen) { mutableStateOf(false) }
-    val pinned = !state.playing || exploring || scrub || speedMenu || (fullscreen && shell.ui.panel != null)
+    var queueMenu by remember(state.path, fullscreen) { mutableStateOf(false) }
+    val pinned = exploring || scrub || speedMenu || queueMenu
     val toggleIcon = when {
         state.error != null -> Icons.Rounded.Refresh
         state.wantsPlay -> Icons.Rounded.Pause
@@ -62,8 +69,15 @@ internal fun VideoStage(shell: Shell, activity: MoonActivity, modifier: Modifier
         state.wantsPlay -> "暂停视频"
         else -> "播放视频"
     }
-    LaunchedEffect(state.path, pinned, shown, interaction) {
-        if (pinned) shown = true else if (shown) { delay(3200); shown = false }
+    // 暂停或播放失败时提示一次，之后仍允许单击隐藏。缓冲变化不覆盖用户选择。
+    LaunchedEffect(state.wantsPlay, state.error) {
+        if (!state.wantsPlay || state.error != null) shown = true
+    }
+    LaunchedEffect(state.path, state.playing, pinned, shown, interaction) {
+        if (state.playing && !pinned && shown) {
+            delay(3200)
+            shown = false
+        }
     }
     LaunchedEffect(skip, interaction) { if (skip != null) { delay(750); skip = null } }
     fun seek(forward: Boolean) {
@@ -137,7 +151,10 @@ internal fun VideoStage(shell: Shell, activity: MoonActivity, modifier: Modifier
                                 }
                                 Spacer(Modifier.weight(1f))
                                 FullscreenSpeed(shell, speedMenu) { speedMenu = it }
-                                Glyph(Icons.AutoMirrored.Rounded.QueueMusic, "播放队列") { shell.panel(Panel.Queue) }
+                                Box {
+                                    Glyph(Icons.AutoMirrored.Rounded.QueueMusic, "播放队列") { queueMenu = true }
+                                    if (queueMenu) FullscreenQueue(shell) { queueMenu = false }
+                                }
                             }
                         }
                     }
@@ -152,6 +169,25 @@ internal fun VideoStage(shell: Shell, activity: MoonActivity, modifier: Modifier
                 LaunchedEffect(state.loading) { if (state.loading) delay(300); buffering = state.loading }
                 if (buffering) CircularProgressIndicator(Modifier.align(Alignment.Center)
                     .size(if (fullscreen) 64.dp else 54.dp), color = Color.White, strokeWidth = 2.dp)
+            }
+        }
+    }
+}
+
+/** 以队列按钮右下角为锚点向上展开。限制小窗高度，让列表独立滚动并保留视频画面。 */
+@Composable
+private fun FullscreenQueue(shell: Shell, close: () -> Unit) {
+    val size = LocalWindowInfo.current.containerSize
+    val density = LocalDensity.current
+    val width = with(density) { (size.width.toDp() - 32.dp).coerceIn(0.dp, 292.dp) }
+    val height = with(density) { (size.height.toDp() * .64f).coerceAtMost(308.dp) }
+    Popup(alignment = Alignment.BottomEnd, offset = IntOffset(0, with(density) { -52.dp.roundToPx() }),
+        onDismissRequest = close, properties = PopupProperties(focusable = true)) {
+        Surface(Modifier.width(width).heightIn(max = height), shape = RoundedCornerShape(18.dp),
+            color = nightColors.surface.copy(alpha = .65f), contentColor = Color.White, shadowElevation = 8.dp,
+            border = BorderStroke(1.dp, Color.White.copy(alpha = .12f))) {
+            Column(Modifier.padding(horizontal = 6.dp).padding(bottom = 6.dp)) {
+                QueueContent(shell, compact = true, close = close)
             }
         }
     }
