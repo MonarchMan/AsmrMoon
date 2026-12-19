@@ -84,6 +84,12 @@ internal fun BrowseScreen(shell: Shell, location: Location, directory: BrowseVie
     val state = model.state
     val list = if (search) resultList else directoryList
     val filter = if (search) resultFilter else directoryFilter
+    // 身份、搜索词、筛选和目录边界变化后不复用上一次选择。
+    var selecting by remember(user, location, target, filter) { mutableStateOf(false) }
+    if (selecting) DisposableEffect(shell.ui) {
+        shell.ui.selectingResources = true
+        onDispose { shell.ui.selectingResources = false }
+    }
     fun setFilter(value: Int) { if (search) resultFilter = value else directoryFilter = value }
     val author = !search && authorOf(folder) == folder
     fun closeSearch() {
@@ -114,8 +120,9 @@ internal fun BrowseScreen(shell: Shell, location: Location, directory: BrowseVie
         if (focused && hadIme && !imeVisible) closeSearch()
         hadIme = focused && imeVisible
     }
-    BackHandler(expanded && !shell.ui.expanded && shell.ui.detail == null && shell.ui.discussion == null && shell.ui.libraryPanel == null) {
-        closeSearch()
+    BackHandler((selecting || expanded) && !shell.ui.expanded && shell.ui.panel == null &&
+        shell.ui.detail == null && shell.ui.discussion == null && shell.ui.libraryPanel == null) {
+        if (selecting) selecting = false else closeSearch()
     }
 
     // 2、输入法组词结束后再查询。作用域或类型发生变化时从第一页开始。
@@ -147,7 +154,7 @@ internal fun BrowseScreen(shell: Shell, location: Location, directory: BrowseVie
     var pageLayout by remember { mutableStateOf<LayoutCoordinates?>(null) }
     var inputLayout by remember { mutableStateOf<LayoutCoordinates?>(null) }
     var listLayout by remember { mutableStateOf<LayoutCoordinates?>(null) }
-    val dismissOnBlank = if (!expanded) Modifier else Modifier.pointerInput(search, list) {
+    val dismissOnBlank = if (!expanded || selecting) Modifier else Modifier.pointerInput(search, list) {
         // 观察子控件处理后的短按。输入、筛选、结果操作、长按和滚动各走自己的手势。
         awaitEachGesture {
             val down = awaitFirstDown(pass = PointerEventPass.Final)
@@ -169,7 +176,14 @@ internal fun BrowseScreen(shell: Shell, location: Location, directory: BrowseVie
     Box(Modifier.fillMaxSize().onGloballyPositioned { pageLayout = it }.then(dismissOnBlank)) {
         Column(Modifier.fillMaxSize().then(if (root) Modifier.pageLight(PageLight.World, list) else Modifier)
             .padding(horizontal = if (root) 19.dp else 16.dp)) {
-            Header(title, if (root) null else if (expanded) ::closeSearch else shell::back, compact) {
+            if (!selecting) Header(title, if (root) null else if (expanded) ::closeSearch else shell::back, compact) {
+                if ((!expanded || search) && state.entries.isNotEmpty()) {
+                    Glyph(Icons.Rounded.Checklist, "多选", !busy && (!search || state.location == target)) {
+                        focused = false
+                        focus.clearFocus()
+                        selecting = true
+                    }
+                }
                 if (!expanded) DirectorySortButton(sort) {
                     sort = sort.next()
                     directoryList.requestScrollToItem(0)
@@ -192,7 +206,7 @@ internal fun BrowseScreen(shell: Shell, location: Location, directory: BrowseVie
                     ResourceMenu(shell, folder, filterEntries(directory.state.entries, directoryFilter), beforeOpen = ::closeSearch)
                 }
             }
-            Column(Modifier.fillMaxWidth().animateContentSize(tween(160))) {
+            if (!selecting) Column(Modifier.fillMaxWidth().animateContentSize(tween(160))) {
                 if (root && !expanded) Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
                     .background(if (LocalNight.current) colors.onSurface.copy(alpha = .06f) else colors.surface.copy(alpha = .78f))
                     .border(.7.dp, colors.onSurface.copy(alpha = .09f), RoundedCornerShape(16.dp))
@@ -223,7 +237,8 @@ internal fun BrowseScreen(shell: Shell, location: Location, directory: BrowseVie
                         else -> Modifier
                     }
                     BrowseResources(shell, folder, model, list, search, busy || search && state.location != target, filter, ::setFilter,
-                        activeSort.field, activeSort.descending, labels.orEmpty(), Modifier.fillMaxSize().then(interaction)) {
+                        activeSort.field, activeSort.descending, labels.orEmpty(), Modifier.fillMaxSize().then(interaction),
+                        selecting, { selecting = false }) {
                         if (root && !search) labelRefresh++
                         shell.vm.fetchArtwork(true)
                         submit(true)

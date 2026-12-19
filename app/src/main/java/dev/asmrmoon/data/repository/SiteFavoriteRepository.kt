@@ -58,9 +58,11 @@ class SiteFavoriteRepository(private val api: AsmrMoonApi) {
     suspend fun savedPaths(paths: List<String>) = api.status(FavoritePaths(paths)).checked().favorited.orEmpty().toSet()
     suspend fun contains(path: String) = path in savedPaths(listOf(path))
 
-    suspend fun change(item: MediaEntry, add: Boolean) {
+    suspend fun change(item: MediaEntry, add: Boolean, stillOwner: () -> Boolean = { true }) {
         val response = if (add) {
             val file = api.get(FileRequest(item.path)).checked()
+            // 批量操作获取文件元数据期间可能已切换账号，必须在发出写请求前再核对。
+            if (!stillOwner()) throw SiteError(401)
             val type = when (item.kind) {
                 MediaType.FOLDER -> 1
                 MediaType.VIDEO, MediaType.HLS -> 2

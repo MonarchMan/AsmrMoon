@@ -3,6 +3,9 @@ package dev.asmrmoon.ui.components
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material3.Checkbox
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -44,14 +47,25 @@ internal fun RememberGridAnchor(list: LazyListState, columns: Int, headerCount: 
     }
 }
 
+/** 选择模式下整项作为复选框，禁用独立播放、导航或菜单入口。 */
+internal class ResourceSelection(val checked: Set<String>, val allowed: Set<String>, val toggle: (String) -> Unit) {
+    fun target(path: String): Modifier = Modifier.toggleable(
+        value = path in checked, enabled = path in allowed, role = Role.Checkbox, onValueChange = { toggle(path) })
+
+    @Composable
+    fun Mark(path: String, modifier: Modifier = Modifier) {
+        Checkbox(checked = path in checked, onCheckedChange = null, enabled = path in allowed, modifier = modifier)
+    }
+}
+
 /** 作品使用统一的正方形视口，视频由封面组件等比居中裁切。作者只保留长按菜单。 */
 internal fun LazyListScope.resources(
     rows: List<MediaEntry>, shell: Shell, columns: Int, cloud: Boolean = false, showAuthor: Boolean = true,
-    grouped: Boolean = false, subtitle: (MediaEntry) -> String? = { null },
+    grouped: Boolean = false, selection: ResourceSelection? = null, subtitle: (MediaEntry) -> String? = { null },
 ) {
     if (columns == 1) {
         itemsIndexed(rows, key = { _, row -> row.path }) { index, row ->
-            TrackRow(row, shell, rows, subtitle(row), cloud, showAuthor, groupIndex = index.takeIf { grouped })
+            TrackRow(row, shell, rows, subtitle(row), cloud, showAuthor, groupIndex = index.takeIf { grouped }, selection = selection)
         }
         return
     }
@@ -64,22 +78,26 @@ internal fun LazyListScope.resources(
                     val folder = entry.kind == MediaType.FOLDER
                     val author = folder && authorOf(entry)?.path == entry.path
                     val open = resourceOpen(entry, shell, rows, cloud)
+                    val active = selection?.checked?.contains(entry.path) ?: (entry.path == shell.playback.path)
                     Column(Modifier.weight(1f).clip(RoundedCornerShape(12.dp))
-                        .then(if (entry.path == shell.playback.path) Modifier.background(selectedSurface()) else Modifier)
-                        .clickable(onClick = open),
+                        .then(if (active) Modifier.background(selectedSurface()) else Modifier)
+                        .then(selection?.target(entry.path) ?: Modifier.clickable(onClick = open)),
                         horizontalAlignment = Alignment.CenterHorizontally) {
                         val art = if (author) Modifier.widthIn(max = 68.dp) else Modifier
                         Box(art.fillMaxWidth().aspectRatio(1f)) {
-                            MoonArt(entry, Modifier.matchParentSize().combinedClickable(onClick = open, onLongClickLabel = "更多操作",
-                                onLongClick = { shell.ui.actions = anchor }), author)
-                            Box(Modifier.align(Alignment.TopEnd)) {
+                            MoonArt(entry, Modifier.matchParentSize().then(if (selection == null)
+                                Modifier.combinedClickable(onClick = open, onLongClickLabel = "更多操作",
+                                    onLongClick = { shell.ui.actions = anchor }) else Modifier), author)
+                            if (selection != null) selection.Mark(entry.path, Modifier.align(Alignment.TopEnd)
+                                .padding(3.dp).background(colors.surface.copy(alpha = .94f), RoundedCornerShape(7.dp)).padding(2.dp))
+                            else Box(Modifier.align(Alignment.TopEnd)) {
                                 ResourceMenu(shell, entry, rows, cloud, anchor = anchor,
                                     placement = if (author) MenuPlacement.LONG_PRESS else MenuPlacement.CORNER)
                             }
                         }
                         NameText(entry.title, Modifier.fillMaxWidth().padding(top = 5.dp), fontSize = 13.sp, lineHeight = 18.sp,
                             textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                            color = if (entry.path == shell.playback.path) colors.primary else colors.onSurface)
+                            color = if (active) colors.primary else colors.onSurface)
                         subtitle(entry)?.takeIf { it.isNotBlank() }?.let { Label(it) }
                         ResourceMeta(entry, shell)
                     }

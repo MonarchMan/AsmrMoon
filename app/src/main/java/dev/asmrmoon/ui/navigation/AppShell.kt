@@ -138,6 +138,7 @@ internal class ShellState(val playerTabs: PagerState, val selectPlayerTab: (Int)
     var actions by mutableStateOf<Any?>(null)
     var fullscreenVideo by mutableStateOf(false)
     var searchFocused by mutableStateOf(false)
+    var selectingResources by mutableStateOf(false)
     var videoBounds by mutableStateOf<android.graphics.Rect?>(null)
     var expanded by mutableStateOf(false)
     var thumbnail by mutableStateOf<MediaEntry?>(null)
@@ -375,7 +376,8 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, inboxRequest: B
                         }
                     }
                     // 搜索聚焦早于键盘弹出，失焦也可能早于键盘收起。两者都结束后再恢复播放入口。
-                    if (!WindowInsets.isImeVisible) {
+                    // 多选自带操作栏，横屏时保留足够的列表高度供滑动和连续勾选。
+                    if (!WindowInsets.isImeVisible && !ui.selectingResources) {
                         Column(Modifier.fillMaxWidth().navigationSurface()) {
                             if (current != null && !ui.searchFocused) MiniPlayer(shell, current)
                             MoonNavigation(tab, ::switch)

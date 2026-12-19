@@ -36,6 +36,10 @@ interface OfflineDao {
     @Upsert
     suspend fun update(task: Transfer)
 
+    /** 单个本地事务提交多选结果，队列观察者只见到完整批次。 */
+    @Insert
+    suspend fun insertTasks(tasks: List<Transfer>)
+
     @Query("SELECT * FROM transfer_files ORDER BY priority DESC, rowid")
     fun children(): Flow<List<TransferFile>>
 

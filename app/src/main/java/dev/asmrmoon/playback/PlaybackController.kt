@@ -78,11 +78,18 @@ class PlaybackController(private val app: MoonApp) : Player.Listener {
 
     /** 追加逻辑路径，空队列只建立时间线，已有会话保留播放状态与当前位置。 */
     fun append(entry: MediaEntry): Boolean {
-        val player = state.value.controller ?: return false
-        if ((0 until player.mediaItemCount).any { player.getMediaItemAt(it).mediaId == entry.path }) return false
+        return appendAll(listOf(entry)) > 0
+    }
+
+    /** 依照屏幕顺序一次追加，不重复加入已有条目或改变当前曲目。 */
+    fun appendAll(items: List<MediaEntry>): Int {
+        val player = state.value.controller ?: return 0
+        val existing = (0 until player.mediaItemCount).mapTo(hashSetOf()) { player.getMediaItemAt(it).mediaId }
+        val paths = queuePaths(items).filterNot(existing::contains)
+        if (paths.isEmpty()) return 0
         if (player.mediaItemCount == 0) player.pause()
-        player.addMediaItem(queueItem(entry.path))
-        return true
+        player.addMediaItems(paths.map { queueItem(it) })
+        return paths.size
     }
 
     /** 移动已有条目或插入新作品，不打断当前播放或丢弃原离线来源。 */

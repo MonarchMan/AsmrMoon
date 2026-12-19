@@ -40,7 +40,8 @@ import dev.asmrmoon.ui.navigation.Shell
 internal fun BrowseResources(
     shell: Shell, folder: MediaEntry, model: BrowseViewModel, list: LazyListState,
     search: Boolean, pending: Boolean, filter: Int, setFilter: (Int) -> Unit,
-    order: DirectoryOrder, descending: Boolean, labels: List<SiteLabel>, modifier: Modifier, refresh: () -> Unit,
+    order: DirectoryOrder, descending: Boolean, labels: List<SiteLabel>, modifier: Modifier,
+    selecting: Boolean, done: () -> Unit, refresh: () -> Unit,
 ) {
     val state = model.state
     val unlocked by shell.vm.unlocked.collectAsStateWithLifecycle()
@@ -84,60 +85,64 @@ internal fun BrowseResources(
         val columns = if (root) 1 else columnsFor(shell, maxWidth.value.toInt())
         val headers = (if (author) 1 else 0) + (if (root || filter != 0 || state.entries.any { it.kind != MediaType.FOLDER }) 1 else 0)
         RememberGridAnchor(list, columns, headers, rows.size)
-        RefreshArea(state.refreshing || pending, refresh) {
-            LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(top = 12.dp, bottom = 20.dp)) {
-                if (author) item { AuthorHeader(folder) { shell.details(folder, rows) } }
-                if (filter != 0 || state.entries.any { it.kind != MediaType.FOLDER }) item {
-                    Section(if (search) "搜索结果" else if (state.hasMore) "已加载内容" else "作品") {
-                        val first = rows.firstOrNull { it.kind != MediaType.FOLDER &&
-                            (it.restriction == null || (it.restriction.reason == "password" && it.path in unlocked)) }
-                        if (first != null) FilledTonalButton({ shell.start(first, rows) }) {
-                            Icon(Icons.Rounded.PlayArrow, null); Text(if (state.hasMore) "播放已加载" else "播放全部")
+        BatchFrame(shell, selecting, rows, unlocked, state.hasMore, done) { selection ->
+            RefreshArea(state.refreshing || pending, refresh) {
+                LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(top = 12.dp, bottom = 20.dp)) {
+                    if (!selecting && author) item { AuthorHeader(folder) { shell.details(folder, rows) } }
+                    if (!selecting && (filter != 0 || state.entries.any { it.kind != MediaType.FOLDER })) item {
+                        Section(if (search) "搜索结果" else if (state.hasMore) "已加载内容" else "作品") {
+                            val first = rows.firstOrNull { it.kind != MediaType.FOLDER &&
+                                (it.restriction == null || (it.restriction.reason == "password" && it.path in unlocked)) }
+                            if (first != null) FilledTonalButton({ shell.start(first, rows) }) {
+                                Icon(Icons.Rounded.PlayArrow, null); Text(if (state.hasMore) "播放已加载" else "播放全部")
+                            }
+                        }
+                        if (filters.isNotEmpty()) {
+                            val labels = filters.map { listOf("全部", "音频", "视频")[it] }
+                            SegmentedPicker(labels, filters.indexOf(filter).coerceAtLeast(0)) { setFilter(filters[it]) }
+                        }
+                    } else if (!selecting && root && rows.isNotEmpty()) item { Section("资源目录") }
+                    resources(rows, shell, columns, showAuthor = !author, grouped = root, selection = selection) { row ->
+                        if (search) row.path.substringBeforeLast('/') else null
+                    }
+                    item {
+                        when {
+                            state.refreshing || pending -> Unit
+                            state.loading -> LinearProgressIndicator(Modifier.fillMaxWidth())
+                            state.passwordRequired -> {
+                                Text("此目录需要访问密码")
+                                TextButton({
+                                    val locked = folder.copy(path = state.location.path, restriction = dev.asmrmoon.model.Restriction("password"))
+                                    shell.access(locked, refresh)
+                                }) { Text("输入密码") }
+                            }
+                            state.error != null -> {
+                                RetryHint(state.error)
+                            }
+                            state.hasMore && filter != 0 && rows.isEmpty() -> {
+                                Text("已加载的内容中没有匹配的作品", Modifier.padding(top = 16.dp))
+                                TextButton({ model.load() }) { Text("加载下一页") }
+                            }
+                            state.hasMore -> Unit
+                            rows.isEmpty() -> {
+                                Text(if (search) "没有找到相关作品" else "暂无可播放的作品", Modifier.padding(vertical = 20.dp))
+                                if (filter != 0) TextButton({ setFilter(0) }) { Text("清除筛选") }
+                            }
                         }
                     }
-                    if (filters.isNotEmpty()) {
-                        val labels = filters.map { listOf("全部", "音频", "视频")[it] }
-                        SegmentedPicker(labels, filters.indexOf(filter).coerceAtLeast(0)) { setFilter(filters[it]) }
-                    }
-                } else if (root && rows.isNotEmpty()) item { Section("资源目录") }
-                resources(rows, shell, columns, showAuthor = !author, grouped = root) { row -> if (search) row.path.substringBeforeLast('/') else null }
-                item {
-                    when {
-                        state.refreshing || pending -> Unit
-                        state.loading -> LinearProgressIndicator(Modifier.fillMaxWidth())
-                        state.passwordRequired -> {
-                            Text("此目录需要访问密码")
-                            TextButton({
-                                val locked = folder.copy(path = state.location.path, restriction = dev.asmrmoon.model.Restriction("password"))
-                                shell.access(locked, refresh)
-                            }) { Text("输入密码") }
+                    if (!selecting && root && labels.isNotEmpty() && !state.hasMore) item("site-labels") {
+                        Section("标签") {
+                            TextButton({ shell.ui.libraryPanel = LibraryTarget("标签") }) { Text("全部 ›") }
                         }
-                        state.error != null -> {
-                            RetryHint(state.error)
-                        }
-                        state.hasMore && filter != 0 && rows.isEmpty() -> {
-                            Text("已加载的内容中没有匹配的作品", Modifier.padding(top = 16.dp))
-                            TextButton({ model.load() }) { Text("加载下一页") }
-                        }
-                        state.hasMore -> Unit
-                        rows.isEmpty() -> {
-                            Text(if (search) "没有找到相关作品" else "暂无可播放的作品", Modifier.padding(vertical = 20.dp))
-                            if (filter != 0) TextButton({ setFilter(0) }) { Text("清除筛选") }
-                        }
-                    }
-                }
-                if (root && labels.isNotEmpty() && !state.hasMore) item("site-labels") {
-                    Section("标签") {
-                        TextButton({ shell.ui.libraryPanel = LibraryTarget("标签") }) { Text("全部 ›") }
-                    }
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        labels.take(4).forEach { label ->
-                            TextButton({ shell.ui.libraryPanel = LibraryTarget("标签", label) },
-                                shape = RoundedCornerShape(14.dp), contentPadding = PaddingValues(horizontal = 12.dp),
-                                colors = ButtonDefaults.textButtonColors(containerColor = colors.surface)) {
-                                Icon(Icons.Rounded.Tag, null, Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                NameText(label.name.orEmpty(), Modifier.widthIn(max = 132.dp), color = colors.onSurfaceVariant)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            labels.take(4).forEach { label ->
+                                TextButton({ shell.ui.libraryPanel = LibraryTarget("标签", label) },
+                                    shape = RoundedCornerShape(14.dp), contentPadding = PaddingValues(horizontal = 12.dp),
+                                    colors = ButtonDefaults.textButtonColors(containerColor = colors.surface)) {
+                                    Icon(Icons.Rounded.Tag, null, Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    NameText(label.name.orEmpty(), Modifier.widthIn(max = 132.dp), color = colors.onSurfaceVariant)
+                                }
                             }
                         }
                     }

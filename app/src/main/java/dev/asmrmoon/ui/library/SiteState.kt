@@ -67,6 +67,16 @@ class SiteState(private val scope: CoroutineScope, private val library: SiteFavo
         private set
     private var saved = 0L
     fun expire() { saved = 0L }
+
+    /** 已收藏的路径只校正图标。写入成功后按身份回填，下一次进入重新读取站点顺序。 */
+    internal suspend fun savedPaths(paths: List<String>) = library.savedPaths(paths)
+    internal suspend fun ensureFavorite(entry: MediaEntry, exists: Boolean, stillOwner: () -> Boolean) {
+        if (!stillOwner()) throw SiteError(401)
+        if (!exists) library.change(entry, true, stillOwner)
+        if (!stillOwner()) throw SiteError(401)
+        record(entry.path, true)
+        expire()
+    }
     fun enter() {
         if (!list.value.loading && System.currentTimeMillis() - saved !in 0 until 5 * MINUTE) load(true)
     }

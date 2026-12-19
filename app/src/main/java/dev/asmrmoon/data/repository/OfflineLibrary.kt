@@ -152,20 +152,46 @@ internal class OfflineLibrary(
     /** 2、任务入库后再启动前台服务。账号仅用于恢复时比对，绝不持久化播放链接。 */
     suspend fun enqueue(item: MediaEntry) {
         recovery.await()
-        gate.withLock { enqueueLocked(item) }
+        gate.withLock {
+            val owner = app.account.username.value
+            val task = prepareTask(item, owner, tasks.first(), batch = false) ?: return@withLock
+            dao.update(task)
+            queue.wakeUp()
+        }
     }
 
-    private suspend fun enqueueLocked(item: MediaEntry) {
+    /** 批量下载只读取一次活动任务。身份核对与任务准备都在写入锁内，复用原有暂停项。 */
+    suspend fun enqueueBatch(items: List<MediaEntry>, owner: String?): Int = withContext(Dispatchers.IO) {
+        recovery.await()
+        gate.withLock {
+            val existing = tasks.first()
+            val saved = files.value
+            val pending = items.distinctBy { it.path }.filterNot { it.path in saved }
+                .mapNotNull { prepareTask(it, owner, existing, batch = true) }
+            if (app.account.username.value != owner) throw ExportProblem("账号已切换，请重新选择")
+            if (pending.isNotEmpty()) {
+                dao.insertTasks(pending)
+                queue.wakeUp()
+            }
+            pending.size
+        }
+    }
+
+    /** 单项操作明确提示冲突。批次直接跳过已有任务，不恢复用户暂停的下载。 */
+    private suspend fun prepareTask(item: MediaEntry, owner: String?, existing: List<Transfer>, batch: Boolean): Transfer? {
         if (!item.path.startsWith('/') || !item.path.drop(1).split('/').all(::safeDownloadName))
             throw ExportProblem("无效下载路径")
-        val owner = app.account.username.value
-        val existing = tasks.first()
         // 自动订阅只覆盖实际入队的作品，音频订阅不能挡住同一目录的手动视频下载。
         if (existing.any { it.covers(item.path, owner) && (it.subscriptionId == null ||
-                dao.childStatus(it.id, item.path) == "queued") }) throw ExportProblem("已有下载任务包含此内容")
-        if (existing.any { it.path == item.path }) throw ExportProblem("任务已存在，请在本地下载中查看")
-        dao.update(Transfer(UUID.randomUUID().toString(), item.path, item.kind, owner, System.currentTimeMillis()))
-        queue.wakeUp()
+                dao.childStatus(it.id, item.path) == "queued") }) {
+            if (batch) return null
+            throw ExportProblem("已有下载任务包含此内容")
+        }
+        if (existing.any { it.path == item.path }) {
+            if (batch) return null
+            throw ExportProblem("任务已存在，请在本地下载中查看")
+        }
+        return Transfer(UUID.randomUUID().toString(), item.path, item.kind, owner, System.currentTimeMillis())
     }
 
     suspend fun change(id: String, action: String, path: String? = null) = withContext(Dispatchers.IO) {

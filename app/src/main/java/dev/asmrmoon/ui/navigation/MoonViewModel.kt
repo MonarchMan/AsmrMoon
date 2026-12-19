@@ -87,6 +87,7 @@ class MoonViewModel(application: android.app.Application) : AndroidViewModel(app
     internal val player = PlayerState(app, viewModelScope)
     internal val library = LibraryState(app, viewModelScope)
     internal val account = AccountState(app, viewModelScope) { player.playback.value.controller?.stop() }
+    internal val batches = dev.asmrmoon.ui.world.BatchRequests(app, viewModelScope, library) { account.authBusy.value }
     internal val catalog = CatalogRepository(app.account)
     internal val unlocked = app.account.access.unlocked
     internal suspend fun unlock(path: String, password: String) = app.account.access.unlock(path, password)

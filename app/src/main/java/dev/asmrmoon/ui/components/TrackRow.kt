@@ -69,9 +69,10 @@ internal fun ResourceMeta(entry: MediaEntry, shell: Shell) {
 
 @Composable
 internal fun TrackRow(entry: MediaEntry, shell: Shell, source: List<MediaEntry>, subtitle: String? = null,
-    cloud: Boolean = false, showAuthor: Boolean = true, groupIndex: Int? = null, preview: Boolean = false) {
+    cloud: Boolean = false, showAuthor: Boolean = true, groupIndex: Int? = null, preview: Boolean = false,
+    selection: ResourceSelection? = null) {
     val folder = entry.kind == MediaType.FOLDER
-    val active = shell.playback.path == entry.path
+    val active = selection?.checked?.contains(entry.path) ?: (shell.playback.path == entry.path)
     val author = authorOf(entry)
     val open = resourceOpen(entry, shell, source, cloud)
     val grouped = groupIndex != null
@@ -80,7 +81,8 @@ internal fun TrackRow(entry: MediaEntry, shell: Shell, source: List<MediaEntry>,
         else Modifier.resourceGroup(groupIndex, if (preview) minOf(3, source.size) else source.size)
     Row(Modifier.fillMaxWidth().then(container)
         .then(if (active) Modifier.background(selectedSurface(if (grouped) colors.surface else colors.background)) else Modifier)
-        .clickable(onClick = open).then(if (grouped) Modifier.padding(start = 12.dp, end = 3.dp) else Modifier)
+        .then(selection?.target(entry.path) ?: Modifier.clickable(onClick = open))
+        .then(if (grouped) Modifier.padding(start = 12.dp, end = 3.dp) else Modifier)
         .heightIn(min = if (grouped) 66.dp else 72.dp), verticalAlignment = Alignment.CenterVertically) {
         if (folder && author == null) {
             Box(Modifier.size(coverSize).clip(RoundedCornerShape(13.dp)).background(colors.surfaceVariant), Alignment.Center) {
@@ -93,7 +95,7 @@ internal fun TrackRow(entry: MediaEntry, shell: Shell, source: List<MediaEntry>,
                 color = if (active) colors.primary else colors.onSurface)
             val description = subtitle ?: if (folder || !showAuthor) null else author?.name ?: entry.name.substringAfterLast('.').uppercase()
             if (!description.isNullOrBlank()) {
-                if (showAuthor && author != null && author.path != entry.path) {
+                if (selection == null && showAuthor && author != null && author.path != entry.path) {
                     NameText(description, Modifier.clickable { shell.folder(author) },
                         color = colors.onSurfaceVariant, fontSize = MaterialTheme.typography.bodySmall.fontSize)
                 } else Label(description)
@@ -103,7 +105,8 @@ internal fun TrackRow(entry: MediaEntry, shell: Shell, source: List<MediaEntry>,
         val date = remember(entry.modified) { modifiedDate(entry.modified) }
         val inlineDate = folder && (author == null || author.path == entry.path)
         if (inlineDate && !preview && date != null) UpdatedDate(date)
-        Column(horizontalAlignment = Alignment.End) {
+        if (selection != null) selection.Mark(entry.path, Modifier.padding(12.dp))
+        else Column(horizontalAlignment = Alignment.End) {
             if (!inlineDate && !preview && date != null) UpdatedDate(date, Modifier.padding(end = 10.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (active) Icon(Icons.Rounded.GraphicEq, "当前作品", tint = colors.primary)
