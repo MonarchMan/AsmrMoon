@@ -99,11 +99,11 @@ private fun PlaylistName(shell: Shell, editing: Playlist? = null, paths: List<St
     var name by rememberSaveable(editing?.id) { mutableStateOf(editing?.name.orEmpty()) }
     val value = name.trim()
     val duplicate = items.any { it.id != editing?.id && it.name.equals(value, ignoreCase = true) }
-    AlertDialog(onDismissRequest = close, title = { Text(if (editing == null) "新建歌单" else "重命名歌单") },
+    FormDialog(onDismissRequest = close, singleField = true, title = { Text(if (editing == null) "新建歌单" else "重命名歌单") },
         text = {
             OutlinedTextField(value = name, onValueChange = { if (it.length <= 60) name = it },
                 singleLine = true, label = { Text("歌单名称") }, isError = duplicate,
-                supportingText = { if (duplicate) Text("歌单名称已存在") })
+                supportingText = if (duplicate) ({ Text("歌单名称已存在") }) else null)
         }, dismissButton = { TextButton(close) { Text("取消") } },
         confirmButton = {
             TextButton({
@@ -129,7 +129,7 @@ private fun PlaylistMenu(shell: Shell, item: Playlist) {
         }
     }
     if (editing) PlaylistName(shell, item) { editing = false }
-    if (deleting) AlertDialog(onDismissRequest = { deleting = false }, title = { Text("删除歌单？") },
+    if (deleting) FormDialog(onDismissRequest = { deleting = false }, title = { Text("删除歌单？") },
         text = { Text("仅移除「${item.name}」，保留下载、收藏与当前队列。") },
         confirmButton = { TextButton({
             deleting = false

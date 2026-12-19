@@ -88,7 +88,7 @@ internal fun DownloadSettings(shell: Shell) {
 
     // 2、确认时仅传分类，仓库在调度锁内重新排除已恢复的文件和仍在写入的断点。
     confirm?.let { group ->
-        AlertDialog(onDismissRequest = { confirm = null },
+        FormDialog(onDismissRequest = { confirm = null },
             title = { Text("清理${group.title()}？") },
             text = { Text(if (group == SpaceGroup.UNUSED) "保留已下载作品和所有有效任务的断点。"
                 else "将释放约 ${size(space?.get(group) ?: 0)}。任务和已下载作品保留，继续时需要重新获取未保存的内容。") },
@@ -108,7 +108,7 @@ internal fun DownloadSettings(shell: Shell) {
             dismissButton = { TextButton(onClick = { confirm = null }) { Text("取消") } })
     }
     shorten?.let { days ->
-        AlertDialog(onDismissRequest = { shorten = null },
+        FormDialog(onDismissRequest = { shorten = null },
             title = { Text("缩短断点保留时间？") },
             text = { Text(if (days == 0) "下次冷启动时将清理暂停断点，任务和已下载作品会保留。"
                 else "已暂停满 $days 天的断点会立即清理，任务和已下载作品会保留。") },

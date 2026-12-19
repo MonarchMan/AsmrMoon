@@ -29,6 +29,14 @@ import kotlinx.coroutines.CancellationException
 /** 目录只显示直接子项，音频与视频筛选可跨层检索。进入子目录时保留上级滚动位置。 */
 @Composable
 internal fun DownloadsScreen(shell: Shell, folder: String = "") {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        DownloadsContent(shell, folder, columnsFor(shell, (maxWidth - 32.dp).value.toInt()))
+    }
+}
+
+/** 用列表实际宽度决定横屏列数，并保持目录、媒体和附件的顺序。 */
+@Composable
+private fun DownloadsContent(shell: Shell, folder: String, columns: Int) {
     val vm = shell.vm
     val context = LocalContext.current
     var preview by rememberSaveable(folder) { mutableStateOf<String?>(null) }
@@ -49,8 +57,6 @@ internal fun DownloadsScreen(shell: Shell, folder: String = "") {
     var loading by remember { mutableStateOf(true) }
     var confirm by remember { mutableStateOf(false) }
     val list = androidx.compose.foundation.lazy.rememberLazyListState()
-    val width = androidx.compose.ui.platform.LocalWindowInfo.current.containerSize.width
-    val columns = columnsFor(shell, with(androidx.compose.ui.platform.LocalDensity.current) { width.toDp().value.toInt() } - 32)
     var query by rememberSaveable(folder) { mutableStateOf("") }
     val source = remember(files, folder, sort) {
         val rows = files.values.filter { folder.isEmpty() || it.folder.isNotEmpty() && it.path.startsWith("$folder/") }
@@ -81,6 +87,11 @@ internal fun DownloadsScreen(shell: Shell, folder: String = "") {
     val count = if (selecting) 1 else columns
     val groups = remember(rows, count) {
         rows.filter { it.entry != null }.chunked(count) + rows.filter { it.entry == null }.map { listOf(it) }
+    }
+    val showFolders = (filter == 0 && !searching) || filter == 3
+    if (tab == 0) {
+        val headers = 1 + (if (folder.isEmpty()) 1 else 0) + (if (showFolders) folders.size else 0)
+        RememberGridAnchor(list, count, headers, playable.size)
     }
     val choices = if (filter == 0) all else if (filter == 3) folders.values.flatten() else rows
     val available = if (filter == 0 || filter == 3) choices.mapNotNull { it.entry } else playable
@@ -133,7 +144,9 @@ internal fun DownloadsScreen(shell: Shell, folder: String = "") {
                 if (selecting) "结束选择" else "批量选择") { if (selecting) reset() else selecting = true }
         }) {
         if (folder.isEmpty()) item {
-            SegmentedPicker(listOf("已下载", "下载任务 · ${tasks.size}"), tab) { tab = it; reset() }
+            if (!compactSearch(shell.ui.searchFocused)) {
+                SegmentedPicker(listOf("已下载", "下载任务 · ${tasks.size}"), tab) { tab = it; reset() }
+            }
         }
         if (tab == 1) {
             item {
@@ -159,9 +172,11 @@ internal fun DownloadsScreen(shell: Shell, folder: String = "") {
             if (!selecting) LocalSearch(shell, query, "搜索本地下载") { query = it }
             if (all.isEmpty() && !loading && !failed) Label(if (searching) "没有匹配的下载" else "暂无下载，点作品旁的「更多」即可下载。", lines = 3)
             if (all.isNotEmpty()) {
-                Label("${all.size} 个文件 · " + Formatter.formatShortFileSize(context, all.sumOf { it.size }), Modifier.padding(vertical = 10.dp))
-                SegmentedPicker(listOf("全部", "音频", "视频", "目录"), filter) { filter = it; reset() }
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                val total = "${all.size} 个文件 · " + Formatter.formatShortFileSize(context, all.sumOf { it.size })
+                val filters: @Composable () -> Unit = {
+                    SegmentedPicker(listOf("全部", "音频", "视频", "目录"), filter) { filter = it; reset() }
+                }
+                val actions: @Composable RowScope.() -> Unit = {
                     if (selecting) {
                         TextButton(onClick = { toggle(choices) }) { Text("全选") }
                         Label("已选 ${selected.size}", Modifier.weight(1f))
@@ -177,11 +192,27 @@ internal fun DownloadsScreen(shell: Shell, folder: String = "") {
                         }
                     }
                 }
+                // 短横屏把筛选和操作放到同一行。大字或窄窗口放不下就回到分行。
+                BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    val font = androidx.compose.ui.platform.LocalDensity.current.fontScale
+                    if (isShortLandscape() && maxWidth >= 520.dp * font.coerceAtLeast(1f)) Column {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            filters()
+                            actions()
+                        }
+                        Label(total, Modifier.padding(vertical = 4.dp))
+                    } else Column {
+                        Label(total, Modifier.padding(vertical = 10.dp))
+                        filters()
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, content = actions)
+                    }
+                }
                 if (choices.isEmpty()) Label("此分类暂无内容")
             }
         }
         // 3、列表与网格使用相同的离线队列，分片、附属文档和压缩包不加入播放。
-        if (filter == 0 && !searching || filter == 3) items(folders.keys.toList(), key = { "folder:$it" }) { path ->
+        if (showFolders) items(folders.keys.toList(), key = { "folder:$it" }) { path ->
             val children = folders.getValue(path)
             val name = path.substringAfterLast('/')
             Row(Modifier.fillMaxWidth().clickable {

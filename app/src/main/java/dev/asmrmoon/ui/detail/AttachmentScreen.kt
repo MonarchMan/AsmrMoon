@@ -177,24 +177,37 @@ internal fun AttachmentPreview(shell: Shell, path: String, local: Boolean, close
     }
 }
 
-/** 以原图适应窗口为基准缩放，回到一倍时自动居中，避免平移后整张图离开屏幕。 */
+/** 旋转后按原图的适配比例换算位移，再按新视口限位，避免旧方向上的拖动把图片推到屏幕外。 */
+internal fun picturePan(image: IntSize, viewport: IntSize, zoom: Float, shift: Offset, previous: IntSize = viewport): Offset {
+    if (zoom <= 1f || image.width <= 0 || image.height <= 0) return Offset.Zero
+    fun fit(size: IntSize) = minOf(size.width.toFloat() / image.width, size.height.toFloat() / image.height)
+    val scale = fit(viewport)
+    val before = fit(previous)
+    if (scale <= 0f || before <= 0f) return Offset.Zero
+    val position = shift * (scale / before)
+    val x = ((image.width * scale * zoom - viewport.width) / 2).coerceAtLeast(0f)
+    val y = ((image.height * scale * zoom - viewport.height) / 2).coerceAtLeast(0f)
+    return Offset(position.x.coerceIn(-x, x), position.y.coerceIn(-y, y))
+}
+
+/** 手势基于触点缩放，窗口变化时尽量保留原图在视口中心的那一点。 */
 @Composable
 private fun ZoomPicture(picture: Preview.Picture, name: String) {
     var zoom by remember { mutableFloatStateOf(1f) }
     var shift by remember { mutableStateOf(Offset.Zero) }
     var size by remember { mutableStateOf(IntSize.Zero) }
+    val image = IntSize(picture.bitmap.width, picture.bitmap.height)
     val transform = rememberTransformableState { center, scale, delta, _ ->
         val anchor = if (center.isSpecified) center - Offset(size.width / 2f, size.height / 2f) else Offset.Zero
         val before = zoom
         zoom = (before * scale).coerceIn(1f, 5f)
         val position = anchor + (shift - anchor) * (zoom / before) + delta
-        val bitmap = picture.bitmap
-        val fit = minOf(size.width.toFloat() / bitmap.width, size.height.toFloat() / bitmap.height)
-        val x = ((bitmap.width * fit * zoom - size.width) / 2).coerceAtLeast(0f)
-        val y = ((bitmap.height * fit * zoom - size.height) / 2).coerceAtLeast(0f)
-        shift = Offset(position.x.coerceIn(-x, x), position.y.coerceIn(-y, y))
+        shift = picturePan(image, size, zoom, position)
     }
-    Box(Modifier.fillMaxSize().clipToBounds().onSizeChanged { size = it }.transformable(transform)) {
+    Box(Modifier.fillMaxSize().clipToBounds().onSizeChanged {
+        shift = picturePan(image, it, zoom, shift, size)
+        size = it
+    }.transformable(transform)) {
         Image(remember(picture) { picture.bitmap.asImageBitmap() }, name, Modifier.matchParentSize().graphicsLayer {
             scaleX = zoom; scaleY = zoom; translationX = shift.x; translationY = shift.y
         })

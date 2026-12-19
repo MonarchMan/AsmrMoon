@@ -2,9 +2,7 @@ package dev.asmrmoon.ui.settings
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
@@ -34,9 +32,9 @@ internal fun SubscriptionEditor(shell: Shell, path: String, current: Subscriptio
     var option by rememberSaveable { mutableIntStateOf(filters.indexOf(current?.filter).coerceAtLeast(0)) }
     var batch by rememberSaveable { mutableIntStateOf(current?.batch ?: 3) }
     var history by rememberSaveable { mutableStateOf(false) }
-    AlertDialog(onDismissRequest = close, title = { Text(if (current == null) "订阅下载" else "编辑订阅") },
+    FormDialog(onDismissRequest = close, title = { Text(if (current == null) "订阅下载" else "编辑订阅") },
         text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 NameText(path.substringAfterLast('/'))
                 Label("包含所有子目录。约每 6 小时检查一次，仅在 Wi-Fi 下下载，实际时间由系统决定。", lines = 5)
                 SegmentedPicker(titles, option) { option = it }

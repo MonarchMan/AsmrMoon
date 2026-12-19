@@ -7,7 +7,6 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -28,11 +27,22 @@ import dev.asmrmoon.util.clock
 import dev.asmrmoon.util.media
 import dev.asmrmoon.data.remote.dto.FavoriteAuthor
 import dev.asmrmoon.ui.components.SegmentedPicker
+import dev.asmrmoon.ui.components.compactSearch
+import dev.asmrmoon.ui.components.isShortLandscape
 import dev.asmrmoon.ui.components.describe
 import kotlinx.coroutines.CancellationException
 
+/** 用外壳实际分配的宽度分列，横屏开孔和分屏都会缩小这个宽度。 */
 @Composable
 internal fun LibraryScreen(shell: Shell, type: String, favorites: List<MediaEntry>) {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        LibraryContent(shell, type, favorites, (maxWidth - 32.dp).value.toInt())
+    }
+}
+
+/** 收藏和历史复用搜索与网格，切换列数保留第一个可见作品。 */
+@Composable
+private fun LibraryContent(shell: Shell, type: String, favorites: List<MediaEntry>, width: Int) {
     val vm = shell.vm
     val user by vm.account.username.collectAsStateWithLifecycle()
     val history by vm.library.recent.collectAsStateWithLifecycle()
@@ -75,8 +85,6 @@ internal fun LibraryScreen(shell: Shell, type: String, favorites: List<MediaEntr
         confirmButton = { TextButton({ vm.library.clearRecent(); confirm = false }) { Text("清空") } },
         dismissButton = { TextButton({ confirm = false }) { Text("取消") } })
     val list = rememberLazyListState()
-    val window = androidx.compose.ui.platform.LocalWindowInfo.current.containerSize
-    val width = with(LocalDensity.current) { window.width.toDp().value.toInt() }.coerceAtMost(760) - 32
     val columns = if (ordering) 1 else columnsFor(shell, width)
     val drag = remember(ordering, rows) { FavoriteDrag() }
     FollowDrag(drag, list)
@@ -103,7 +111,11 @@ internal fun LibraryScreen(shell: Shell, type: String, favorites: List<MediaEntr
             else -> ({ vm.library.site.load(true) })
         }) {
             if (type != "history") item {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                // 保留表头位置，输入时不让上一个标签的残边压在键盘与搜索框之间。
+                if (compactSearch(shell.ui.searchFocused)) return@item
+                FlowRow(maxItemsInEachRow = if (isShortLandscape()) 2 else 1,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     SegmentedPicker(listOf("本地收藏", "站点收藏"), if (online) 1 else 0) {
                         if (it == 1 && user == null) shell.account(true) else online = it == 1
                     }

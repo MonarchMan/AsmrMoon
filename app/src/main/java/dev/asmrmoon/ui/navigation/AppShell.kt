@@ -55,7 +55,7 @@ import dev.asmrmoon.ui.library.SiteConfirmation
 import dev.asmrmoon.ui.listen.ListenScreen
 import dev.asmrmoon.ui.mine.MineScreen
 import dev.asmrmoon.ui.player.FullPlayer
-import dev.asmrmoon.ui.player.MiniPlayer
+import dev.asmrmoon.ui.components.isShortLandscape
 import dev.asmrmoon.ui.player.PlayerSheet
 import dev.asmrmoon.ui.player.CoverMotion
 import dev.asmrmoon.ui.player.LocalCoverMotion
@@ -344,6 +344,7 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, inboxRequest: B
         .takeIf { current?.kind == MediaType.AUDIO && playerTabs.currentPage == 1 && !pip }
     val window = LocalWindowInfo.current.containerSize
     val wide = window.width > window.height
+    val short = isShortLandscape()
     // 各层在自己的背景内避让状态栏，开合播放器时不移动底页和唱片转场的坐标原点。
     val contentInsets = if (wide) WindowInsets.systemBars.union(WindowInsets.ime).union(WindowInsets.waterfall)
         .union(WindowInsets.displayCutout.only(WindowInsetsSides.Vertical))
@@ -359,7 +360,6 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, inboxRequest: B
     val backdrop = if (coverage == 0f) colors.background
         else lerp(colors.background, nightColors.background, coverage * (1f - depth))
     SystemBarAppearance(backdrop.luminance() < .45f, wide, fullscreen = theatre, pip = pip)
-    val sideCutout = WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)
     val showNavigation = !WindowInsets.isImeVisible && !ui.selectingResources
     val topAndSides = contentInsets.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
     Box(Modifier.fillMaxSize().background(backdrop)
@@ -374,9 +374,9 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, inboxRequest: B
                     Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
                         CompositionLocalProvider(LocalNavigationEventDispatcherOwner provides browseBack) {
                             holder.SaveableStateProvider(tab) {
-                                NavHost(nav, "root", Modifier.widthIn(max = 760.dp).fillMaxSize().clipToBounds()
+                                NavHost(nav, "root", Modifier.widthIn(max = if (short) 960.dp else 760.dp).fillMaxSize().clipToBounds()
                                     // 居中栏已有的侧边空隙计入避让距离，宽屏不会重复缩进。
-                                    .then(if (wide) Modifier.recalculateWindowInsets().windowInsetsPadding(sideCutout) else Modifier)
+                                    .then(if (wide) Modifier.recalculateWindowInsets() else Modifier)
                                     .graphicsLayer { alpha = pageAlpha.value },
                                     enterTransition = { slideInHorizontally(tween(PageMillis, easing = LinearOutSlowInEasing)) { it } },
                                     exitTransition = { ExitTransition.None },
@@ -428,9 +428,9 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, inboxRequest: B
                     // 多选自带操作栏，横屏时保留足够的列表高度供滑动和连续勾选。
                     if (showNavigation) {
                         Column(Modifier.fillMaxWidth().navigationSurface()
-                            .windowInsetsPadding(contentInsets.only(WindowInsetsSides.Bottom))) {
-                            if (current != null && !ui.searchFocused) MiniPlayer(shell, current)
-                            MoonNavigation(tab, ::switch)
+                            .windowInsetsPadding(contentInsets.only(WindowInsetsSides.Bottom)),
+                            horizontalAlignment = Alignment.CenterHorizontally) {
+                            PlaybackNavigation(shell, current?.takeUnless { ui.searchFocused }, tab, short, ::switch)
                         }
                     }
                 }

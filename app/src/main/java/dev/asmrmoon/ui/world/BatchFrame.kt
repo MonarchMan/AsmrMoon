@@ -18,7 +18,9 @@ import dev.asmrmoon.model.FavoriteDestination
 import dev.asmrmoon.model.MediaEntry
 import dev.asmrmoon.model.MediaType
 import dev.asmrmoon.ui.components.Header
+import dev.asmrmoon.ui.components.FormDialog
 import dev.asmrmoon.ui.components.ResourceSelection
+import dev.asmrmoon.ui.components.isShortLandscape
 import dev.asmrmoon.ui.navigation.Shell
 import dev.asmrmoon.ui.theme.colors
 import kotlinx.coroutines.launch
@@ -56,7 +58,7 @@ internal fun BatchFrame(shell: Shell, selecting: Boolean, rows: List<MediaEntry>
     }
     confirm?.let { batch ->
         val downloading = batch.destination == null
-        AlertDialog(onDismissRequest = { confirm = null },
+        FormDialog(onDismissRequest = { confirm = null },
             title = { Text(if (downloading) "下载所选内容？" else "确认收藏") },
             text = {
                 Text(if (downloading) "已选 ${batch.items.size} 项。目录包含全部子目录和文件，已有内容会复用。"
@@ -83,8 +85,10 @@ internal fun BatchFrame(shell: Shell, selecting: Boolean, rows: List<MediaEntry>
                 selected = if (path in selected) selected - path else selected + path
             })
         }
-        Surface(shape = RoundedCornerShape(18.dp), color = colors.surface, modifier = Modifier.padding(vertical = 6.dp)) {
-            Row(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+        val short = isShortLandscape()
+        Surface(shape = RoundedCornerShape(18.dp), color = colors.surface,
+            modifier = Modifier.padding(vertical = if (short) 4.dp else 6.dp)) {
+            Row(Modifier.fillMaxWidth().padding(vertical = if (short) 0.dp else 4.dp)) {
                 val canEdit = !processing && chosen.isNotEmpty()
                 val canPlay = canEdit && tracks.isNotEmpty() && shell.playback.controller != null
                 BatchButton(Icons.Rounded.PlayArrow, "播放", canPlay) {
@@ -114,11 +118,13 @@ internal fun BatchFrame(shell: Shell, selecting: Boolean, rows: List<MediaEntry>
     }
 }
 
-/** 四个等宽入口，在小屏或大字体下固定图标位置，保留独立触控区域。 */
+/** 四个等宽入口。矮横屏图文并排，字号较大时允许文字落到图标下方。 */
 @Composable
 private fun RowScope.BatchButton(icon: ImageVector, label: String, enabled: Boolean, action: () -> Unit) {
-    TextButton(action, Modifier.weight(1f).heightIn(min = 56.dp), enabled = enabled, contentPadding = PaddingValues(0.dp)) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+    val short = isShortLandscape()
+    TextButton(action, Modifier.weight(1f).heightIn(min = if (short) 48.dp else 56.dp), enabled = enabled, contentPadding = PaddingValues(0.dp)) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+            itemVerticalAlignment = Alignment.CenterVertically, maxItemsInEachRow = if (short) 2 else 1) {
             Icon(icon, null)
             Text(label, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }

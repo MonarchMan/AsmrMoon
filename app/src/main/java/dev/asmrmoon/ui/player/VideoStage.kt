@@ -22,6 +22,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.IntOffset
@@ -29,6 +30,7 @@ import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -36,6 +38,8 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.Lifecycle
 import androidx.media3.common.Player
 import dev.asmrmoon.MoonActivity
+import dev.asmrmoon.playback.ExternalSubtitles
+import dev.asmrmoon.ui.components.FormDialog
 import dev.asmrmoon.ui.components.Glyph
 import androidx.compose.ui.layout.ContentScale
 import dev.asmrmoon.ui.components.Cover
@@ -112,7 +116,20 @@ internal fun VideoStage(shell: Shell, activity: MoonActivity, modifier: Modifier
     }
     val videoColors = remember { darkColorScheme(primary = Color(0xffddd5ff), secondary = Color(0xff8cdbca), onSurfaceVariant = Color.White,
         outlineVariant = Color.White.copy(alpha = .28f)) }
-    Box(modifier.background(Color.Black).videoBounds(shell.ui)) {
+    BoxWithConstraints(modifier.background(Color.Black).videoBounds(shell.ui)) {
+        // 1、使用实际底栏高度，包括系统手势区、倍速和错误提示。通常仍居中，空间不足才向上避让。
+        val density = LocalDensity.current
+        val controls = (shown || pinned) && !locked && !boosting
+        val active by shell.vm.attachments.subtitles.collectAsStateWithLifecycle()
+        val subtitles = active?.takeIf { it.video == state.path }
+        var footerHeight by remember { mutableIntStateOf(0) }
+        val footer = if (fullscreen) with(density) { footerHeight.toDp().coerceAtLeast(104.dp) } else 0.dp
+        val captionSpace = if (subtitles != null) with(density) {
+            MaterialTheme.typography.titleMedium.lineHeight.toDp() + 10.dp
+        } else 0.dp
+        val lift = if (fullscreen) fullscreenControlLift(maxHeight, footer + captionSpace) else 0.dp
+        // 2、很窄的内嵌横向视频把两个角标分开，避免画中画与中间的播放键重叠。
+        val splitActions = !fullscreen && maxWidth < 254.dp && maxHeight < 146.dp
         val ratio = frame.ratio
         val viewport = when {
             ratio != null -> Modifier.align(Alignment.Center).aspectRatio(ratio)
@@ -136,7 +153,8 @@ internal fun VideoStage(shell: Shell, activity: MoonActivity, modifier: Modifier
                 })
             }
         }
-        VideoSubtitles(shell, player, fullscreen, (shown || pinned) && !locked && !boosting)
+        if (subtitles != null) VideoSubtitles(subtitles, player, fullscreen,
+            bottom = if (fullscreen && controls) footer + 4.dp else 14.dp)
         Box(Modifier.matchParentSize().pointerInput(player, state.path, state.seekable, locked) {
             detectTapGestures(onTap = { shown = !shown; interaction++ },
                 onDoubleTap = if (locked) null else { point -> seek(point.x >= size.width / 2f) },
@@ -180,16 +198,17 @@ internal fun VideoStage(shell: Shell, activity: MoonActivity, modifier: Modifier
                                         }
                                     }
                                 }
-                            } else Spacer(Modifier.weight(1f))
+                            } else if (!splitActions) Spacer(Modifier.weight(1f))
                             if (state.videoReady && activity.supportsPip) Glyph(Icons.Rounded.PictureInPictureAlt, "小窗播放") {
                                 if (!activity.enterVideoWindow(state.aspect, shell.ui.videoBounds)) {
                                     shell.ui.message("请在系统设置中允许画中画")
                                 }
                             }
+                            if (splitActions) Spacer(Modifier.weight(1f))
                             if (!fullscreen) Glyph(Icons.Rounded.Fullscreen, "全屏") { shell.ui.fullscreenVideo = true }
                             else VideoOptions(shell, activity, moreMenu) { moreMenu = it }
                         }
-                        Row(Modifier.align(Alignment.Center), horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        Row(Modifier.align(Alignment.Center).offset(y = -lift), horizontalArrangement = Arrangement.spacedBy(16.dp),
                             verticalAlignment = Alignment.CenterVertically) {
                             if (fullscreen && state.seekable) Glyph(Icons.Rounded.FastRewind, "快退15秒") { seek(false) }
                             FilledIconButton(shell::toggle, modifier = Modifier.size(if (fullscreen) 60.dp else 50.dp),
@@ -199,12 +218,14 @@ internal fun VideoStage(shell: Shell, activity: MoonActivity, modifier: Modifier
                             }
                             if (fullscreen && state.seekable) Glyph(Icons.Rounded.FastForward, "快进15秒") { seek(true) }
                         }
-                        if (fullscreen) Column(Modifier.align(Alignment.BottomCenter).displayCutoutPadding()
+                        if (fullscreen) Column(Modifier.align(Alignment.BottomCenter).onSizeChanged { footerHeight = it.height }
+                            .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
                             .windowInsetsPadding(WindowInsets.mandatorySystemGestures.only(WindowInsetsSides.Bottom))
                             .fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
                             horizontalAlignment = Alignment.CenterHorizontally) {
                             Column(Modifier.widthIn(max = 820.dp).padding(horizontal = 8.dp)) {
-                                state.error?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                                state.error?.let { Text(it, style = MaterialTheme.typography.bodySmall,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis) }
                                 SeekBar(state, player, inlineTime = true) { scrub = it }
                             }
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -243,7 +264,7 @@ internal fun VideoStage(shell: Shell, activity: MoonActivity, modifier: Modifier
                 }
                 var buffering by remember(state.path) { mutableStateOf(false) }
                 LaunchedEffect(state.loading) { if (state.loading) delay(300); buffering = state.loading }
-                if (buffering) CircularProgressIndicator(Modifier.align(Alignment.Center)
+                if (buffering) CircularProgressIndicator(Modifier.align(Alignment.Center).offset(y = if (controls) -lift else 0.dp)
                     .size(if (fullscreen) 64.dp else 54.dp), color = Color.White, strokeWidth = 2.dp)
             }
         }
@@ -257,9 +278,7 @@ private enum class VideoFrame(val label: String, val ratio: Float? = null) {
 
 /** 只在视频层可见且已选字幕时采样。手动进度跳转和倍速直接跟随同一播放器。 */
 @Composable
-private fun BoxScope.VideoSubtitles(shell: Shell, player: Player, fullscreen: Boolean, controls: Boolean) {
-    val active by shell.vm.attachments.subtitles.collectAsStateWithLifecycle()
-    val track = active?.takeIf { it.video == shell.playback.path } ?: return
+private fun BoxScope.VideoSubtitles(track: ExternalSubtitles, player: Player, fullscreen: Boolean, bottom: Dp) {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     var line by remember(track) { mutableStateOf("") }
     LaunchedEffect(track, player, lifecycle) {
@@ -271,7 +290,8 @@ private fun BoxScope.VideoSubtitles(shell: Shell, player: Player, fullscreen: Bo
         }
     }
     if (line.isNotBlank()) Text(line, Modifier.align(Alignment.BottomCenter)
-        .padding(horizontal = 12.dp).padding(bottom = if (fullscreen && controls) 112.dp else 14.dp)
+        .then(if (fullscreen) Modifier.windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)) else Modifier)
+        .padding(horizontal = 12.dp).padding(bottom = bottom)
         .background(Color.Black.copy(alpha = .68f), RoundedCornerShape(6.dp))
         .padding(horizontal = 8.dp, vertical = 3.dp), color = Color.White,
         style = if (fullscreen) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodyMedium,
@@ -289,7 +309,7 @@ private fun VideoOptions(shell: Shell, activity: MoonActivity, expanded: Boolean
     fun close() { confirm = false; subtitles = false; change(false) }
     if (subtitles && path != null) dev.asmrmoon.ui.detail.SubtitleDialog(shell, path, ::close)
     if (confirm && path != null) {
-        AlertDialog(onDismissRequest = ::close,
+        FormDialog(onDismissRequest = ::close,
             title = { Text("用其他播放器打开？") },
             text = { Text("将向你选择的应用提供本地文件读取权限或临时播放地址。请只使用可信播放器。") },
             confirmButton = {
@@ -322,7 +342,9 @@ private fun FullscreenQueue(shell: Shell, close: () -> Unit) {
     val size = LocalWindowInfo.current.containerSize
     val density = LocalDensity.current
     val width = with(density) { (size.width.toDp() - 32.dp).coerceIn(0.dp, 292.dp) }
-    val height = with(density) { (size.height.toDp() * .64f).coerceAtMost(308.dp) }
+    val cutout = WindowInsets.displayCutout
+    val bottom = maxOf(cutout.getBottom(density), WindowInsets.mandatorySystemGestures.getBottom(density))
+    val height = with(density) { fullscreenQueueHeight(size.height.toDp(), cutout.getTop(density).toDp(), bottom.toDp()) }
     Popup(alignment = Alignment.BottomEnd, offset = IntOffset(0, with(density) { -52.dp.roundToPx() }),
         onDismissRequest = close, properties = PopupProperties(focusable = true)) {
         Surface(Modifier.width(width).heightIn(max = height), shape = RoundedCornerShape(18.dp),

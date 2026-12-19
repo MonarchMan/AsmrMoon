@@ -76,8 +76,10 @@ internal fun LevelCard(stats: Listening) {
             }
             listOf("本月等级时长" to stats.played_seconds, "实际收听" to stats.actual_played_seconds,
                 "奖励时长" to stats.bonus_seconds, "上月结转" to stats.carryover_seconds).forEach { (label, seconds) ->
-                if (seconds != null) Row(verticalAlignment = Alignment.CenterVertically) {
-                    Label(label, Modifier.weight(1f))
+                // 分栏后超长时长或大字可自然换行，避免右侧数值挤掉整项名称。
+                if (seconds != null) FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+                    itemVerticalAlignment = Alignment.CenterVertically) {
+                    Label(label, Modifier.padding(end = 8.dp))
                     Text(duration(seconds.toLong()))
                 }
             }

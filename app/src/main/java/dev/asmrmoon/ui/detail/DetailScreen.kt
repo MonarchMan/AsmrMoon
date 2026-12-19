@@ -13,6 +13,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.asmrmoon.data.remote.dto.RemoteFile
 import dev.asmrmoon.domain.authorOf
@@ -27,6 +28,7 @@ import dev.asmrmoon.ui.components.MoonArt
 import dev.asmrmoon.ui.components.RefreshArea
 import dev.asmrmoon.ui.components.RetryHint
 import dev.asmrmoon.ui.components.describe
+import dev.asmrmoon.ui.components.isShortLandscape
 import dev.asmrmoon.ui.navigation.Shell
 import dev.asmrmoon.ui.theme.colors
 import kotlinx.coroutines.CancellationException
@@ -34,6 +36,10 @@ import dev.asmrmoon.data.remote.dto.names
 import dev.asmrmoon.model.Restriction
 import dev.asmrmoon.data.remote.PasswordRequired
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+
+/** 独立详情与播放详情使用同一分栏条件，低矮横屏也给正文留出完整高度。 */
+internal fun useSplitDetail(width: Dp, height: Dp): Boolean =
+    width > height && (width >= 600.dp || (width >= 480.dp && height < 480.dp))
 
 /** 独立详情页负责播放、进入目录和管理收藏。 */
 @Composable
@@ -49,7 +55,7 @@ internal fun Details(
         else -> "作品详情"
     }
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val split = !folder && maxWidth > maxHeight && maxWidth >= 600.dp
+        val split = !folder && useSplitDetail(maxWidth, maxHeight)
         FullPage(close, title, actions = { FavoriteButton(shell, item) }) {
             DetailContent(item, shell, open, comments, landscape = split) { checked ->
                 Button(onClick = { shell.access(checked) { if (folder) open(checked) else play() } },
@@ -57,7 +63,7 @@ internal fun Details(
                     Text(if (folder) "查看作品" else "播放")
                 }
                 MenuRow(Icons.Rounded.BookmarkBorder, "管理站点收藏", onClick = favorite)
-                if (move != null) Row {
+                if (move != null) FlowRow {
                     TextButton({ move(-1) }, enabled = above) { Text("上移收藏") }
                     TextButton({ move(1) }, enabled = below) { Text("下移收藏") }
                 }
@@ -106,7 +112,7 @@ internal fun DetailContent(
                 if (!landscape) {
                     val cover = if (inPlayer) Modifier.align(Alignment.CenterHorizontally)
                         .widthIn(max = 400.dp).fillMaxWidth(.75f).aspectRatio(1f)
-                    else Modifier.fillMaxWidth().height(208.dp)
+                    else Modifier.fillMaxWidth().height(if (isShortLandscape()) 104.dp else 208.dp)
                     MoonArt(null, cover.clip(RoundedCornerShape(22.dp)))
                 }
                 // 2、正在播放只显示一行，切到详情后可通读完整标题。

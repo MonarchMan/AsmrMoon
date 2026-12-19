@@ -118,8 +118,11 @@ internal fun NavGraphBuilder.moonPage(
         val beneath = entry in stack && (entry != stack.lastOrNull() || visible.any { it !in stack })
         val distance by transition.animateFloat({ tween(PageMillis, easing = LinearOutSlowInEasing) },
             label = "页面层级") { if (it == EnterExitState.Visible) 0f else 1f }
+        // 每层底板都延伸到开孔下方。一级页还要绘制渐变，由 pageLight 在绘制后避让。
+        val inset = if (route == "root") Modifier
+            else Modifier.windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
         Box(Modifier.fillMaxSize().pageDepth { if (beneath) distance else 0f }
-            .pageSurface { if (beneath) 0f else distance }) {
+            .pageSurface { if (beneath) 0f else distance }.then(inset)) {
             content(entry)
         }
     }

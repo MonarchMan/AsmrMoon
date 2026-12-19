@@ -12,18 +12,22 @@ import androidx.compose.foundation.text.input.TextObfuscationMode
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import dev.asmrmoon.data.remote.SiteError
+import dev.asmrmoon.ui.components.FormDialog
 import dev.asmrmoon.ui.components.Header
 import dev.asmrmoon.ui.components.describe
+import dev.asmrmoon.ui.components.isShortLandscape
 import dev.asmrmoon.ui.navigation.Shell
 import kotlinx.coroutines.*
 
 /** 邮箱验证码与登录 OTP 独立。成功后返回原登录页，不保存或自动回填新密码。 */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun EmailScreen(shell: Shell, reset: Boolean) {
     val account = shell.vm.account
@@ -66,9 +70,10 @@ internal fun EmailScreen(shell: Shell, reset: Boolean) {
             } finally { busy = false }
         }
     }
-    Column(Modifier.fillMaxSize().padding(horizontal = 20.dp).imePadding()) {
-        Header(title, shell::back)
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = 16.dp),
+    Column(Modifier.fillMaxSize().padding(horizontal = 20.dp).imePadding(), horizontalAlignment = Alignment.CenterHorizontally) {
+        // 横屏键盘弹起后可能只剩一行输入空间，收起键盘即可恢复顶栏。
+        if (!isShortLandscape() || !WindowInsets.isImeVisible) Header(title, shell::back)
+        Column(Modifier.widthIn(max = 440.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             if (!reset) OutlinedTextField(username, { username = it }, Modifier.fillMaxWidth(), label = { Text("用户名") },
                 singleLine = true, enabled = !busy)
@@ -126,7 +131,7 @@ internal fun GoogleButton(shell: Shell, link: Boolean, enabled: Boolean) {
         text = { Text("请在系统浏览器中选择本人账号，授权完成后将与当前站点账号绑定。") },
         dismissButton = { TextButton({ confirm = false }) { Text("取消") } },
         confirmButton = { TextButton({ confirm = false; start() }) { Text("继续") } })
-    if (settings) AlertDialog(onDismissRequest = { settings = false }, title = { Text("允许从浏览器返回") },
+    if (settings) FormDialog(onDismissRequest = { settings = false }, title = { Text("允许从浏览器返回") },
         text = { Text("Google 授权后会返回 asmrmoon.com。请在「默认打开」中允许打开支持的链接，添加该域名，再回来重试。") },
         confirmButton = { TextButton({
             settings = false

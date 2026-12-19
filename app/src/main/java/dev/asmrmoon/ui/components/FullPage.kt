@@ -10,11 +10,12 @@ import androidx.compose.ui.unit.dp
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun FullPage(close: () -> Unit, title: String, actions: @Composable RowScope.() -> Unit = {},
+                      hideHeader: Boolean = false,
                       content: @Composable ColumnScope.() -> Unit) {
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-        Column(Modifier.widthIn(max = 740.dp).fillMaxSize().padding(horizontal = 18.dp)
+        Column(Modifier.widthIn(max = if (isShortLandscape()) 960.dp else 740.dp).fillMaxSize().padding(horizontal = 18.dp)
             .recalculateWindowInsets().windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))) {
-            Header(title, close, actions = actions)
+            if (!hideHeader) Header(title, close, actions = actions)
             content()
         }
     }

@@ -36,7 +36,7 @@ internal fun DeviceScreen(shell: Shell) {
         finally { loading = false }
     }
     target?.let { device ->
-        AlertDialog(onDismissRequest = { target = null }, title = { Text("让这台设备退出登录？") },
+        FormDialog(onDismissRequest = { target = null }, title = { Text("让这台设备退出登录？") },
             text = { Text(device.agent.ifBlank { "其他设备" } + "\n退出后，该设备需要重新登录。") },
             confirmButton = { TextButton({
                 target = null

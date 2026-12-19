@@ -43,6 +43,8 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.asmrmoon.R
 import dev.asmrmoon.ui.components.Glyph
+import dev.asmrmoon.ui.components.RefreshArea
+import dev.asmrmoon.ui.components.isShortLandscape
 import dev.asmrmoon.ui.navigation.Shell
 import dev.asmrmoon.ui.theme.colors
 import kotlinx.coroutines.flow.drop
@@ -74,7 +76,44 @@ internal fun SecureForm() {
     }
 }
 
+/** 横竖屏共用登录标识，站点收藏登录额外标注返回目标。 */
+@Composable
+private fun LoginIntro(site: Boolean) {
+    AccountMark(Modifier.size(72.dp))
+    Spacer(Modifier.height(18.dp))
+    Text("登录 ASMR Moon", fontWeight = FontWeight.Bold, fontSize = 26.sp,
+        lineHeight = 34.sp, textAlign = TextAlign.Center, modifier = Modifier.semantics { heading() })
+    Spacer(Modifier.height(6.dp))
+    Text(if (site) "登录后继续查看站点收藏" else "查看站点收藏、听音时长和社区消息",
+        color = colors.onSurfaceVariant, fontSize = 14.sp, textAlign = TextAlign.Center)
+}
+
+/** 矮横屏左右分栏，表单始终位于相同的组合位置，旋转或切换键盘不销毁输入框。 */
+@Composable
+private fun LoginLayout(site: Boolean, typing: Boolean, back: () -> Unit, form: @Composable (Boolean) -> Unit) {
+    BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
+        val split = isShortLandscape() && maxWidth >= 576.dp
+        val formWidth = if (split) minOf(440.dp, maxWidth * .60f) else 440.dp
+        Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.Center) {
+            if (split) Column(Modifier.weight(1f).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally) {
+                Box(Modifier.align(Alignment.Start)) { BackChevron(back) }
+                Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 12.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                    LoginIntro(site)
+                }
+            }
+            Column(Modifier.widthIn(max = formWidth).fillMaxSize()) {
+                if (!split && !typing) Box(Modifier.fillMaxWidth().heightIn(min = 52.dp), contentAlignment = Alignment.CenterStart) {
+                    BackChevron(back)
+                }
+                form(split)
+            }
+        }
+    }
+}
+
 /** 只有身份核验通过后才离开登录页。密码与动态码只在本次页面内存活。 */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun LoginScreen(shell: Shell, site: Boolean) {
     val vm = shell.vm
@@ -101,9 +140,10 @@ internal fun LoginScreen(shell: Shell, site: Boolean) {
     val scroll = rememberScrollState()
     val submitArea = remember { BringIntoViewRequester() }
     var lastFieldFocused by remember { mutableStateOf(false) }
-    // 输入法和动态码展开都会改变可见高度，让最后一个输入框与提交按钮一起可见。
-    LaunchedEffect(lastFieldFocused, scroll.maxValue) {
-        if (lastFieldFocused && scroll.maxValue > 0) submitArea.bringIntoView()
+    val typing = isShortLandscape() && WindowInsets.isImeVisible
+    // 横屏键盘可能只留一行输入高度，优先跟随焦点，不把正在编辑的密码或动态码推到屏外。
+    LaunchedEffect(lastFieldFocused, scroll.maxValue, typing) {
+        if (lastFieldFocused && scroll.maxValue > 0 && !typing) submitArea.bringIntoView()
     }
     val valid = name.isNotBlank() && password.text.isNotEmpty() && (!twoStep || otp.isNotBlank()) && !busy && user == null
     fun clearError() { vm.account.authNotice.value = null }
@@ -134,21 +174,15 @@ internal fun LoginScreen(shell: Shell, site: Boolean) {
         unfocusedBorderColor = colors.outlineVariant, disabledBorderColor = colors.outlineVariant,
         focusedLeadingIconColor = colors.primary, unfocusedLeadingIconColor = colors.onSurfaceVariant,
     )
-    Column(Modifier.fillMaxSize().padding(horizontal = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(Modifier.fillMaxWidth().heightIn(min = 52.dp), contentAlignment = Alignment.CenterStart) {
-            BackChevron(shell::back)
-        }
-        dev.asmrmoon.ui.components.RefreshArea(settingsLoading && settings == null, { vm.fetchArtwork(force = true) }) {
-            Column(Modifier.widthIn(max = 440.dp).fillMaxWidth().verticalScroll(scroll)
-                .padding(horizontal = 12.dp, vertical = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                AccountMark(Modifier.size(72.dp))
-                Spacer(Modifier.height(18.dp))
-                Text("登录 ASMR Moon", fontWeight = FontWeight.Bold, fontSize = 26.sp,
-                    lineHeight = 34.sp, textAlign = TextAlign.Center, modifier = Modifier.semantics { heading() })
-                Spacer(Modifier.height(6.dp))
-                Text(if (site) "登录后继续查看站点收藏" else "查看站点收藏、听音时长和社区消息",
-                    color = colors.onSurfaceVariant, fontSize = 14.sp, textAlign = TextAlign.Center)
-                Spacer(Modifier.height(30.dp))
+    LoginLayout(site, typing, shell::back) { split ->
+        RefreshArea(settingsLoading && settings == null, { vm.fetchArtwork(force = true) }) {
+            Column(Modifier.fillMaxWidth().verticalScroll(scroll)
+                .padding(horizontal = 12.dp, vertical = if (split) 8.dp else 16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally) {
+                if (!split) {
+                    LoginIntro(site)
+                    Spacer(Modifier.height(30.dp))
+                }
                 OutlinedTextField(name, { name = it; clearError() }, Modifier.fillMaxWidth(),
                     label = { Text("用户名") }, leadingIcon = { Icon(Icons.Rounded.PersonOutline, null) },
                     trailingIcon = if (name.isNotEmpty() && !busy) {
@@ -209,7 +243,7 @@ internal fun LoginScreen(shell: Shell, site: Boolean) {
                     }
                     Text(if (busy) "正在登录…" else "登录", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                 }
-                if (settings?.allow_register == "true") Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                if (settings?.allow_register == "true") FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     TextButton({ shell.nav.navigate("register") }, enabled = !busy) { Text("注册账号") }
                     TextButton({ shell.nav.navigate("recover") }, enabled = !busy) { Text("忘记密码") }
                 }

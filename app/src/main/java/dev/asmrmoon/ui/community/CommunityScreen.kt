@@ -14,8 +14,11 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
 import dev.asmrmoon.data.repository.Mention
 import dev.asmrmoon.data.repository.Face
@@ -41,13 +44,16 @@ import dev.asmrmoon.data.repository.text
 import dev.asmrmoon.model.Comment
 import dev.asmrmoon.model.CommentOrder
 import dev.asmrmoon.ui.detail.shareResource
+import dev.asmrmoon.ui.components.FormDialog
 import dev.asmrmoon.ui.components.FullPage
 import dev.asmrmoon.ui.components.NameText
 import dev.asmrmoon.ui.components.RefreshArea
 import dev.asmrmoon.ui.components.RetryHint
 import dev.asmrmoon.ui.components.SegmentedPicker
 import dev.asmrmoon.ui.components.TierIcon
+import dev.asmrmoon.ui.components.compactSearch
 import dev.asmrmoon.ui.components.describe
+import dev.asmrmoon.ui.components.isShortLandscape
 import kotlinx.coroutines.*
 
 private fun plain(html: String?) = Html.fromHtml(html.orEmpty(), Html.FROM_HTML_MODE_COMPACT).toString().trim()
@@ -157,7 +163,7 @@ internal fun Community(chat: CommentRepository, inbox: InboxState, openInbox: ()
     // 3、写入只在确认后进行。失败时保留当前列表和开关原值。
     pending?.let { row ->
         val remove = feed == Feed.MINE
-        AlertDialog(onDismissRequest = { pending = null }, title = { Text(if (remove) "删除这条评论？" else "解除屏蔽？") },
+        FormDialog(onDismissRequest = { pending = null }, title = { Text(if (remove) "删除这条评论？" else "解除屏蔽？") },
             text = { Text(row.summary(), maxLines = 4) }, dismissButton = { TextButton({ pending = null }) { Text("取消") } },
             confirmButton = { TextButton({
                 pending = null
@@ -174,7 +180,11 @@ internal fun Community(chat: CommentRepository, inbox: InboxState, openInbox: ()
                 }
             }) { Text("确认") } })
     }
-    FullPage(close, "我的社区", actions = {
+    // 4、横屏键盘弹出时让标题和标签暂时让位。输入框保持原组合位置，查询与焦点不丢失。
+    val focus = LocalFocusManager.current
+    var focused by remember { mutableStateOf(false) }
+    val typing = compactSearch(focused && feed == Feed.MINE)
+    FullPage(close, "我的社区", hideHeader = typing, actions = {
         Box {
             TextButton({ menu = true }, enabled = !writing) { Text("社区设置") }
             DropdownMenu(menu, { menu = false }) {
@@ -189,7 +199,7 @@ internal fun Community(chat: CommentRepository, inbox: InboxState, openInbox: ()
         }
     }) {
         Column {
-            FlowRow(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface, RoundedCornerShape(18.dp))
+            if (!typing) FlowRow(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface, RoundedCornerShape(18.dp))
                 .padding(horizontal = 8.dp, vertical = 3.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 TextButton({ select(Feed.MINE) }, enabled = !writing, colors = ButtonDefaults.textButtonColors(
                     containerColor = if (feed == Feed.MINE) MaterialTheme.colorScheme.surfaceVariant
@@ -199,13 +209,15 @@ internal fun Community(chat: CommentRepository, inbox: InboxState, openInbox: ()
                 }
             }
             if (feed == Feed.MINE) OutlinedTextField(query, { query = it; reset() },
-                Modifier.fillMaxWidth().padding(vertical = 8.dp), singleLine = true, enabled = !writing,
+                Modifier.fillMaxWidth().padding(vertical = if (typing) 0.dp else 8.dp).onFocusChanged { focused = it.isFocused },
+                singleLine = true, enabled = !writing, keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() }),
                 shape = RoundedCornerShape(16.dp), placeholder = { Text("搜索我的评论") })
             else Text(feed.title, Modifier.padding(vertical = 10.dp), style = MaterialTheme.typography.titleMedium)
             if (writing) LinearProgressIndicator(Modifier.fillMaxWidth())
-            error?.let { RetryHint(it) }
             RefreshArea(busy && cursor == null, { if (!writing) { cursor = null; retry++ } }) {
                 LazyColumn(Modifier.fillMaxSize(), state = scroll) {
+                    error?.let { message -> item { RetryHint(message) } }
                     items(rows) { row ->
                         val user = row.obj("user")
                         val comment = row.obj("comment")
@@ -323,6 +335,8 @@ fun Comments(chat: CommentRepository, path: String, signedIn: Boolean, focusId: 
         if (parent == null) close() else levels.removeAt(levels.lastIndex)
     }
     androidx.activity.compose.BackHandler(parent != null, ::back)
+    val short = isShortLandscape()
+    val quoted = remember(parent) { parent?.let { plain(it.html) } }
     FullPage(::back, if (parent != null) "回复" else "评论 · ${current?.rights?.comment_count ?: "…"}",
         actions = {
             if (writable) TextButton({ target = parent; action = if (parent == null) "发表" else "回复" }) { Text("写评论") }
@@ -346,12 +360,14 @@ fun Comments(chat: CommentRepository, path: String, signedIn: Boolean, focusId: 
                     level.loaded = false
                 }
 
-            } else Text(plain(parent.html), maxLines = 3)
+            } else if (!short) Text(quoted.orEmpty(), maxLines = 3)
             RefreshArea(loading && cursor == null, {
                 if (!loading) reload(retryPage = error != null && cursor != null)
             }) {
             key(level, order) {
                 LazyColumn(Modifier.fillMaxSize(), state = level.scroll) {
+                    // 矮横屏的父评论随回复一起滚动，大字引用不能占满回复区域。
+                    if (short && !quoted.isNullOrEmpty()) item(key = "quoted") { Text(quoted, maxLines = 3) }
                     items(rows, key = { it.id }) { item ->
                         var menu by remember { mutableStateOf(false) }
                         val uuid = item.author?.uuid
@@ -505,7 +521,7 @@ private fun UserCard(session: Discussion, uuid: String, close: () -> Unit, chang
     val user = data?.obj("user")
     val blocked = data?.text("blocked") == "true"
     val label = if (blocked) "解除屏蔽" else "屏蔽用户"
-    AlertDialog(onDismissRequest = { if (!saving) close() }, title = { Text(user?.text("name") ?: "用户资料") },
+    FormDialog(onDismissRequest = { if (!saving) close() }, title = { NameText(user?.text("name") ?: "用户资料") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (data == null && error == null) LinearProgressIndicator()
@@ -545,7 +561,6 @@ private fun Editor(session: Discussion, action: String, target: Comment?, prepar
     var faces by remember { mutableStateOf<List<Face>>(emptyList()) }
     var showFaces by remember { mutableStateOf(false) }
     var preview by remember { mutableStateOf(false) }
-    val focus = LocalFocusManager.current
     var image by remember { mutableStateOf<ByteArray?>(null) }
     var uploaded by remember { mutableStateOf<String?>(null) }
     var choices by remember { mutableStateOf<List<Mention>>(emptyList()) }
@@ -580,9 +595,10 @@ private fun Editor(session: Discussion, action: String, target: Comment?, prepar
         }
     }
     val length = field.text.codePointCount(0, field.text.length)
-    AlertDialog(onDismissRequest = { if (!busy) close() }, title = { Text(if (undo) "取消$action" else action) },
+    FormDialog(onDismissRequest = { if (!busy) close() }, title = { Text(if (undo) "取消$action" else action) },
         text = {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
+            val focus = LocalFocusManager.current
+            Column {
                 target?.let { Text(plain(it.html), maxLines = 3) }
                 if (compose) {
                     SegmentedPicker(listOf("撰写", "预览"), if (preview) 1 else 0) { index ->

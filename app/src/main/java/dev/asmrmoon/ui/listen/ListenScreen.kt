@@ -15,6 +15,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.draw.shadow
 import dev.asmrmoon.ui.components.compactHeader
+import dev.asmrmoon.ui.components.isShortLandscape
 import dev.asmrmoon.ui.theme.PageLight
 import dev.asmrmoon.ui.theme.pageLight
 import dev.asmrmoon.ui.theme.colors
@@ -48,6 +49,7 @@ internal fun ListenScreen(shell: Shell, favorites: List<MediaEntry>, explore: ()
     }
     val list = rememberLazyListState()
     val compact by compactHeader(list)
+    val short = isShortLandscape()
     LaunchedEffect(list) { shell.ui.scrollToTop.collect { list.animateScrollToItem(0) } }
     Column(Modifier.fillMaxSize().pageLight(PageLight.Listen, list).padding(horizontal = 19.dp)) {
         Header("听听", compact = compact) {
@@ -60,15 +62,19 @@ internal fun ListenScreen(shell: Shell, favorites: List<MediaEntry>, explore: ()
         }
         LazyColumn(state = list, contentPadding = PaddingValues(bottom = 24.dp)) {
             if (authors.isNotEmpty()) item("authors") {
-                Section(if (recent.isEmpty()) "当前作者" else "最近听过的作者")
+                val title = if (recent.isEmpty()) "当前作者" else "最近听过的作者"
+                if (short) Text(title, Modifier.padding(vertical = 6.dp), fontWeight = FontWeight.SemiBold)
+                else Section(title)
                 BoxWithConstraints(Modifier.fillMaxWidth()) {
-                    val capacity = authorCapacity(maxWidth.value.toInt())
+                    // 留出名字宽度，避免短横屏一味增加列数而令大部分作者只剩两个字。
+                    val capacity = if (short) ((maxWidth.value + 10) / 88).toInt().coerceAtLeast(1)
+                        else authorCapacity(maxWidth.value.toInt())
                     val tileWidth = (maxWidth - 10.dp * (capacity - 1)) / capacity
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         authors.take(capacity).forEach { entry ->
                             Column(Modifier.width(tileWidth)
                                 .clickable { shell.folder(entry) }, horizontalAlignment = Alignment.CenterHorizontally) {
-                                MoonArt(entry, Modifier.size(64.dp).shadow(2.dp, CircleShape)
+                                MoonArt(entry, Modifier.size(if (short) 52.dp else 64.dp).shadow(2.dp, CircleShape)
                                     .border(1.5.dp, colors.surface.copy(alpha = .68f), CircleShape), true)
                                 NameText(entry.name, Modifier.padding(top = 6.dp), fontSize = 13.sp)
                             }
@@ -86,10 +92,12 @@ internal fun ListenScreen(shell: Shell, favorites: List<MediaEntry>, explore: ()
                     }) { Text("全部 ›") }
                 }
                 BoxWithConstraints(Modifier.fillMaxWidth()) {
-                    val tileSize = ((maxWidth - 24.dp) / 3).coerceIn(82.dp, 124.dp)
+                    val tileSize = if (short) 64.dp else ((maxWidth - 24.dp) / 3).coerceIn(82.dp, 124.dp)
+                    val columns = ((maxWidth.value + 12) / 206).toInt().coerceAtLeast(1)
+                    val tileWidth = if (short) ((maxWidth + 12.dp) / columns - 12.dp).coerceAtMost(256.dp) else tileSize
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         items(tiles, key = { it.path }) { entry ->
-                            Column(Modifier.width(tileSize).clickable {
+                            val open = Modifier.width(tileWidth).clickable {
                                 if (queuePreview) {
                                     vm.player.jump(shell.playback.queue.indexOf(entry.path))
                                     shell.ui.expanded = true
@@ -97,13 +105,22 @@ internal fun ListenScreen(shell: Shell, favorites: List<MediaEntry>, explore: ()
                                     // 打开当前作品时保留原队列和进度。
                                     shell.ui.expanded = true
                                 } else shell.start(entry, recent)
-                            }) {
-                                MoonArt(entry, Modifier.size(tileSize).clip(RoundedCornerShape(15.dp)))
-                                Spacer(Modifier.height(7.dp))
+                            }
+                            val info: @Composable () -> Unit = {
                                 NameText(entry.title, fontSize = 14.sp, fontWeight = FontWeight.Medium)
                                 Label(authorOf(entry)?.name ?: entry.name.substringAfterLast('.'))
                                 val ms = vm.library.resumeAt(entry.path)
                                 if (ms > 0) Label("已听 " + clock(ms))
+                            }
+                            val art = Modifier.size(tileSize).clip(RoundedCornerShape(15.dp))
+                            if (short) Row(open, verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                MoonArt(entry, art)
+                                Column(Modifier.weight(1f)) { info() }
+                            } else Column(open) {
+                                MoonArt(entry, art)
+                                Spacer(Modifier.height(7.dp))
+                                info()
                             }
                         }
                     }

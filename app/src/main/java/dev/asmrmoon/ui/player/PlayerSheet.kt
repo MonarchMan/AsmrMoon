@@ -18,6 +18,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import dev.asmrmoon.ui.theme.selectedSurface
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardType
@@ -29,10 +30,12 @@ import dev.asmrmoon.model.Mode
 import dev.asmrmoon.model.title
 import dev.asmrmoon.playback.SleepTimer
 import dev.asmrmoon.playback.sleepMinutes
+import dev.asmrmoon.ui.components.FormDialog
 import dev.asmrmoon.ui.components.Glyph
 import dev.asmrmoon.ui.components.Label
 import dev.asmrmoon.ui.components.MoonArt
 import dev.asmrmoon.ui.components.NameText
+import dev.asmrmoon.ui.components.isShortLandscape
 import dev.asmrmoon.ui.navigation.Panel
 import dev.asmrmoon.ui.navigation.Shell
 import dev.asmrmoon.ui.settings.CachePanel
@@ -42,16 +45,41 @@ import dev.asmrmoon.util.media
 /** 全屏快捷菜单和常规倍速面板共用同一组选项。 */
 internal val playbackSpeeds = listOf(.5f, .75f, 1f, 1.25f, 1.5f, 2f, 3f, 4f)
 
+/** 分列的选项把勾放在同一格内紧邻名称的位置，避免被误读为下一项的标记。 */
 @Composable
-private fun Choice(title: String, selected: Boolean, icon: ImageVector? = null, action: () -> Unit) {
-    Row(Modifier.fillMaxWidth().clickable(onClick = action).heightIn(min = 54.dp),
+private fun Choice(title: String, selected: Boolean, icon: ImageVector? = null, cell: Boolean = false, action: () -> Unit) {
+    val tile = if (!cell) Modifier else Modifier.clip(RoundedCornerShape(12.dp))
+        .then(if (selected) Modifier.background(selectedSurface(colors.surface)) else Modifier)
+    Row(Modifier.fillMaxWidth().then(tile).clickable(onClick = action).heightIn(min = if (cell) 48.dp else 54.dp),
+        horizontalArrangement = if (cell) Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally) else Arrangement.Start,
         verticalAlignment = Alignment.CenterVertically) {
         if (icon != null) {
             Icon(icon, null, tint = if (selected) colors.primary else colors.onSurfaceVariant)
             Spacer(Modifier.width(14.dp))
         }
-        Text(title, Modifier.weight(1f), color = if (selected) colors.primary else colors.onSurface)
+        Text(title, if (cell) Modifier.weight(1f, fill = false) else Modifier.weight(1f),
+            color = if (selected) colors.primary else colors.onSurface)
         if (selected) Icon(Icons.Rounded.Check, "已选择", tint = colors.primary)
+    }
+}
+
+/** 短横屏按面板实际宽度并排同类数值，给选中勾和放大后的数字留足空间。 */
+@Composable
+private fun NumberChoices(labels: List<String>, selected: Int = -1, choose: (Int) -> Unit) {
+    val short = isShortLandscape()
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val scale = LocalDensity.current.fontScale.coerceAtLeast(1f)
+        val columns = if (!short) 1 else (maxWidth / (40.dp + 64.dp * scale)).toInt().coerceIn(1, 4)
+        Column {
+            for (first in labels.indices step columns) Row(Modifier.fillMaxWidth()) {
+                repeat(columns) { offset ->
+                    val index = first + offset
+                    Box(Modifier.weight(1f).padding(horizontal = if (columns > 1) 6.dp else 0.dp)) {
+                        if (index < labels.size) Choice(labels[index], selected == index, cell = columns > 1) { choose(index) }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -62,37 +90,48 @@ internal fun PlayerSheet(shell: Shell, panel: Panel) {
     val state = shell.playback
     val options by vm.player.options.collectAsStateWithLifecycle()
     val timer by vm.player.timer.collectAsStateWithLifecycle()
+    val short = isShortLandscape()
+    val shortQueue = panel == Panel.Queue && state.controller != null && short
+    // 保存点击瞬间的队列，旋转切换标题布局时继续保留歌单选择框。
+    var selection by remember(panel) { mutableStateOf<List<String>?>(null) }
+    val saveQueue: @Composable () -> Unit = {
+        if (state.queue.isNotEmpty()) Glyph(Icons.Rounded.LibraryAdd, "保存到歌单") { selection = state.queue }
+    }
     fun close() { shell.ui.panel = null }
     fun setTimer(value: SleepTimer, label: String) {
         vm.player.setTimer(value)
         close()
         shell.ui.message(label)
     }
-    ModalBottomSheet(onDismissRequest = ::close, sheetState = rememberBottomSheetState(
+    // 1、先给面板本身留出状态栏和圆角间距。仅给内容加内边距会让长队列的底板伸到系统图标后面。
+    val sheetBounds = if (short) Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
+        .padding(top = 12.dp) else Modifier
+    ModalBottomSheet(onDismissRequest = ::close, modifier = sheetBounds, sheetState = rememberBottomSheetState(
         initialValue = SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)),
+        dragHandle = if (short) null else ({ BottomSheetDefaults.DragHandle() }),
         scrimColor = androidx.compose.ui.graphics.Color.Black.copy(alpha = .32f),
         containerColor = colors.surface, shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 16.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = if (short) 8.dp else 16.dp)) {
+            // 2、短横屏只保留拖动提示，下拉由整张面板处理，关闭按钮仍有独立的 48 dp 热区。
+            if (short) Box(Modifier.align(Alignment.CenterHorizontally).padding(top = 8.dp, bottom = 2.dp)
+                .size(32.dp, 4.dp).background(colors.onSurfaceVariant.copy(alpha = .65f), RoundedCornerShape(2.dp)))
+            if (!shortQueue) Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(panel.title + if (panel == Panel.Queue) " · " + state.queue.size else "",
-                    Modifier.weight(1f), fontSize = 21.sp, fontWeight = FontWeight.Bold)
-                if (panel == Panel.Queue && state.queue.isNotEmpty()) {
-                    var selection by remember { mutableStateOf<List<String>?>(null) }
-                    Glyph(Icons.Rounded.LibraryAdd, "保存到歌单") { selection = state.queue }
-                    selection?.let { paths ->
-                        dev.asmrmoon.ui.library.AddToPlaylist(shell, paths) { selection = null }
-                    }
-                }
+                    Modifier.weight(1f), fontSize = 21.sp, fontWeight = FontWeight.Bold,
+                    maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                if (panel == Panel.Queue) saveQueue()
                 Glyph(Icons.Rounded.Close, "关闭", action = ::close)
             }
-            if (panel == Panel.Queue) QueueContent(shell, close = ::close)
+            selection?.let { paths -> dev.asmrmoon.ui.library.AddToPlaylist(shell, paths) { selection = null } }
+            if (panel == Panel.Queue) QueueContent(shell, save = if (shortQueue) saveQueue else null, close = ::close)
             else Column(Modifier.verticalScroll(rememberScrollState())) {
                 when (panel) {
                     Panel.ModePicker -> Mode.entries.forEach { value ->
                         Choice(value.title, options.mode == value, value.icon) { vm.player.configure(options.copy(mode = value)); close() }
                     }
-                    Panel.Speed -> playbackSpeeds.forEach { speed ->
-                        Choice(speedLabel(speed), options.speed == speed) { vm.player.configure(options.copy(speed = speed)); close() }
+                    Panel.Speed -> NumberChoices(playbackSpeeds.map(::speedLabel), playbackSpeeds.indexOf(options.speed)) { index ->
+                        vm.player.configure(options.copy(speed = playbackSpeeds[index]))
+                        close()
                     }
                     Panel.Timer -> {
                         val fade by vm.player.sleepFade.collectAsStateWithLifecycle()
@@ -103,18 +142,33 @@ internal fun PlayerSheet(shell: Shell, panel: Panel) {
                                 .format(java.util.Date(System.currentTimeMillis() + ms))
                             setTimer(SleepTimer.Deadline(SystemClock.elapsedRealtime() + ms), "将在 $time 暂停")
                         }
-                        Label(if (timer == SleepTimer.Off) "到时暂停，保留播放进度" else "当前定时 · " + timerLabel(timer))
-                        Row(Modifier.fillMaxWidth().toggleable(fade, role = Role.Switch, onValueChange = vm.player::setSleepFade)
-                            .heightIn(min = 54.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text("最后 30 秒渐弱", Modifier.weight(1f))
-                            Switch(checked = fade, onCheckedChange = null)
+                        val actions: @Composable () -> Unit = {
+                            Label(if (timer == SleepTimer.Off) "到时暂停，保留播放进度" else "当前定时 · " + timerLabel(timer))
+                            Row(Modifier.fillMaxWidth().toggleable(fade, role = Role.Switch, onValueChange = vm.player::setSleepFade)
+                                .heightIn(min = 54.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Text("最后 30 秒渐弱", Modifier.weight(1f))
+                                Switch(checked = fade, onCheckedChange = null)
+                            }
+                            if (timer != SleepTimer.Off) Choice("关闭定时", false) { setTimer(SleepTimer.Off, "已关闭定时") }
+                            Choice("本首结束", timer == SleepTimer.EndOfTrack) { setTimer(SleepTimer.EndOfTrack, "播完当前作品后暂停") }
+                            Choice("自定义时长", false) { custom = true }
                         }
-                        if (timer != SleepTimer.Off) Choice("关闭定时", false) { setTimer(SleepTimer.Off, "已关闭定时") }
-                        Choice("本首结束", timer == SleepTimer.EndOfTrack) { setTimer(SleepTimer.EndOfTrack, "播完当前作品后暂停") }
-                        Choice("自定义时长", false) { custom = true }
                         if (custom) CustomSleepDialog({ custom = false }, ::start)
-                        listOf(1, 15, 30, 45, 60, 90, 120).forEach { minutes ->
-                            Choice("$minutes 分钟", false) { start(minutes) }
+                        val presets = listOf(1, 15, 30, 45, 60, 90, 120)
+                        val choices: @Composable () -> Unit = {
+                            NumberChoices(presets.map { "$it 分钟" }) { start(presets[it]) }
+                        }
+                        // 宽度足够时，左侧切换定时方式，右侧直接挑选时长。放大字体后仍可整页滚动。
+                        BoxWithConstraints(Modifier.fillMaxWidth()) {
+                            if (isShortLandscape() && maxWidth >= 480.dp) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                                    Column(Modifier.weight(.4f)) { actions() }
+                                    Column(Modifier.weight(.6f)) { choices() }
+                                }
+                            } else Column {
+                                actions()
+                                choices()
+                            }
                         }
                     }
                     Panel.Cache -> CachePanel(vm)
@@ -132,11 +186,14 @@ internal fun PlayerSheet(shell: Shell, panel: Panel) {
 private fun CustomSleepDialog(dismiss: () -> Unit, start: (Int) -> Unit) {
     var input by rememberSaveable { mutableStateOf("") }
     val minutes = sleepMinutes(input)
-    AlertDialog(onDismissRequest = dismiss, title = { Text("自定义时长") },
+    val short = isShortLandscape()
+    FormDialog(onDismissRequest = dismiss, singleField = true, title = { Text("自定义时长") },
         text = {
-            OutlinedTextField(input, { input = it }, singleLine = true, label = { Text("分钟") },
+            OutlinedTextField(input, { input = it }, singleLine = true,
+                label = { Text(if (short) "分钟（1–1440）" else "分钟") },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                isError = input.isNotEmpty() && minutes == null, supportingText = { Text("1 至 1440 分钟") })
+                isError = input.isNotEmpty() && minutes == null,
+                supportingText = if (short) null else ({ Text("1 至 1440 分钟") }))
         },
         confirmButton = {
             TextButton({ minutes?.let(start) }, enabled = minutes != null) { Text("开始定时") }
@@ -146,35 +203,41 @@ private fun CustomSleepDialog(dismiss: () -> Unit, start: (Int) -> Unit) {
 
 /** 全屏小窗与常规面板共享选曲、移除和撤销逻辑。小窗省略封面，保留当前项和曲序。 */
 @Composable
-internal fun QueueContent(shell: Shell, compact: Boolean = false, close: () -> Unit) {
+internal fun QueueContent(shell: Shell, compact: Boolean = false, save: (@Composable () -> Unit)? = null, close: () -> Unit) {
     val state = shell.playback
     if (state.controller == null) return
     val player = shell.vm.player
     val options by player.options.collectAsStateWithLifecycle()
     val list = rememberLazyListState(state.index.coerceAtLeast(0))
     val drag = rememberQueueDrag(list, state.queue)
+    val merged = compact || save != null
     var removed by remember { mutableStateOf<Pair<Int, String>?>(null) }
     Row(verticalAlignment = Alignment.CenterVertically) {
-        if (compact) {
+        // 横屏面板把工具入口并入标题行，给列表多留一行；全屏小窗仍然点图标直接切换。
+        if (merged) {
             Text("播放队列 · ${state.queue.size}", Modifier.weight(1f).padding(start = 10.dp),
-                style = MaterialTheme.typography.titleSmall, maxLines = 1,
+                style = if (compact) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleMedium,
+                maxLines = 1,
                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-            Glyph(options.mode.icon, options.mode.title) { shell.vm.player.cycleMode() }
+            Glyph(options.mode.icon, options.mode.title) {
+                if (compact) shell.vm.player.cycleMode() else shell.panel(Panel.ModePicker)
+            }
         } else TextButton({ shell.panel(Panel.ModePicker) }) {
             Icon(options.mode.icon, null)
             Spacer(Modifier.width(6.dp))
             Text(options.mode.title)
         }
-        if (!compact) Spacer(Modifier.weight(1f))
+        if (!merged) Spacer(Modifier.weight(1f))
         removed?.let { (index, path) ->
             val undo = {
                 if (path !in state.queue) player.restore(path, index)
                 removed = null
             }
-            if (compact) Glyph(Icons.AutoMirrored.Rounded.Undo, "撤销移除", action = undo)
+            if (merged) Glyph(Icons.AutoMirrored.Rounded.Undo, "撤销移除", action = undo)
             else TextButton(undo) { Text("撤销移除") }
         }
-        if (compact) Glyph(Icons.Rounded.Close, "关闭队列", action = close)
+        save?.invoke()
+        if (merged) Glyph(Icons.Rounded.Close, if (compact) "关闭队列" else "关闭", action = close)
     }
     LazyColumn(state = list, modifier = Modifier.heightIn(max = 460.dp)) {
         itemsIndexed(drag.preview, key = { _, path -> path }) { index, path ->

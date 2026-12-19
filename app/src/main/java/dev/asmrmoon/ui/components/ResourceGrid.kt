@@ -33,17 +33,30 @@ internal fun columnsFor(shell: Shell, width: Int): Int {
     return if (grid) gridColumns(width) else 1
 }
 
-/** 切换布局时保留当前可见资源，页头不计入资源行号。 */
+/** 以换列前的资源序号为锚点，页头和网格后的附件、加载提示都不参与折算。 */
+internal fun gridAnchorRow(index: Int, oldColumns: Int, columns: Int, headers: Int, count: Int): Int? {
+    if (oldColumns <= 0 || columns <= 0 || oldColumns == columns || index < headers) return null
+    val offset = (index - headers) * oldColumns
+    return if (offset in 0 until count) headers + offset / columns else null
+}
+
+/** 在新网格测量前调整首行，避免 LazyColumn 已按稳定键找回原资源后再次换算行号。 */
 @Composable
 internal fun RememberGridAnchor(list: LazyListState, columns: Int, headerCount: Int, count: Int) {
     var previous by rememberSaveable { mutableIntStateOf(0) }
-    LaunchedEffect(columns, count > 0) {
-        if (count == 0) return@LaunchedEffect
-        if (previous > 0 && previous != columns && list.firstVisibleItemIndex >= headerCount) {
-            val first = ((list.firstVisibleItemIndex - headerCount) * previous).coerceAtMost(count - 1)
-            list.scrollToItem(headerCount + first / columns)
+    if (count > 0 && previous != columns) {
+        SideEffect {
+            val first = list.firstVisibleItemIndex
+            val row = list.layoutInfo.visibleItemsInfo.firstOrNull { it.index == first }
+            // 上一行有时只剩下少量底边，在下一行已经可见时优先保留整行作品。
+            val nextVisible = row != null && list.firstVisibleItemScrollOffset > row.size * .75f &&
+                list.layoutInfo.visibleItemsInfo.any { it.index == first + 1 }
+            val index = if (nextVisible && first >= headerCount) first + 1 else first
+            val target = gridAnchorRow(index, previous, columns, headerCount, count)
+                ?: gridAnchorRow(first, previous, columns, headerCount, count)
+            if (target != null) list.requestScrollToItem(target)
+            previous = columns
         }
-        previous = columns
     }
 }
 

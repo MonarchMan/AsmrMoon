@@ -42,8 +42,14 @@ internal fun Label(text: String, modifier: Modifier = Modifier, lines: Int = 1) 
 @Composable
 internal fun Header(title: String, back: (() -> Unit)? = null, compact: Boolean = false,
                     actions: @Composable RowScope.() -> Unit = {}) {
-    val large = back == null && !compact
-    val height by androidx.compose.animation.core.animateDpAsState(if (large) 72.dp else 52.dp, label = "标题高度")
+    // 短横屏直接使用收起态，避免列表一滚动就改变可见高度。
+    val short = isShortLandscape()
+    val large = back == null && !compact && !short
+    val height by androidx.compose.animation.core.animateDpAsState(when {
+        short -> 48.dp
+        large -> 72.dp
+        else -> 52.dp
+    }, label = "标题高度")
     val size by androidx.compose.animation.core.animateFloatAsState(if (large) 32f else 20f, label = "标题字号")
     Row(Modifier.fillMaxWidth().heightIn(min = height),
         verticalAlignment = Alignment.CenterVertically) {
@@ -79,7 +85,8 @@ internal fun MenuIcon(icon: ImageVector, tint: Color = colors.primary) {
 
 @Composable
 internal fun MenuRow(icon: ImageVector, title: String, value: String = "", tint: Color = colors.primary, onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).heightIn(min = 54.dp).padding(horizontal = MenuRowInset, vertical = 5.dp),
+    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).heightIn(min = if (isShortLandscape()) 48.dp else 54.dp)
+        .padding(horizontal = MenuRowInset, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         MenuIcon(icon, tint)
         Text(title, Modifier.weight(1f), fontSize = 15.sp, lineHeight = 21.sp)

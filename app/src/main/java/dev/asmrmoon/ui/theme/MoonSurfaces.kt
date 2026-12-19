@@ -4,6 +4,7 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -32,6 +33,7 @@ internal fun Modifier.pageLight(page: PageLight, list: LazyListState): Modifier 
     val night = LocalNight.current
     val sky = animateColorAsState(if (night) page.night else page.day, tween(300), label = "页首光色")
     val edge = animateColorAsState(if (night) page.nightEdge else page.dayEdge, tween(300), label = "页首侧光")
+    // 渐变画满窗口。正文原有的 19 dp 侧边距计入开孔避让，额外留出 7 dp 间隙。
     return drawWithCache {
         val h = 260.dp.toPx()
         val fade = 160.dp.toPx()
@@ -48,7 +50,8 @@ internal fun Modifier.pageLight(page: PageLight, list: LazyListState): Modifier 
                 drawRect(side, size = Size(size.width, h), alpha = intensity * .76f)
             }
         }
-    }
+    }.consumeWindowInsets(PaddingValues(horizontal = 12.dp))
+        .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
 }
 
 /** 选中和未读都混合到实际底板，避免透明层叠加后遮住文字。 */

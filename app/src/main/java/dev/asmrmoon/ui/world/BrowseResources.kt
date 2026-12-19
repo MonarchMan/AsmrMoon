@@ -15,6 +15,7 @@ import dev.asmrmoon.ui.components.RefreshArea
 import androidx.compose.runtime.*
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import dev.asmrmoon.domain.DirectoryOrder
 import dev.asmrmoon.domain.orderDirectory
@@ -31,6 +32,7 @@ import dev.asmrmoon.ui.components.RetryHint
 import dev.asmrmoon.ui.components.Section
 import dev.asmrmoon.ui.components.SegmentedPicker
 import dev.asmrmoon.ui.components.columnsFor
+import dev.asmrmoon.ui.components.isShortLandscape
 import dev.asmrmoon.ui.components.resources
 import dev.asmrmoon.ui.navigation.Shell
 
@@ -83,24 +85,32 @@ internal fun BrowseResources(
     }
     BoxWithConstraints(modifier) {
         val columns = if (root) 1 else columnsFor(shell, maxWidth.value.toInt())
-        val headers = (if (author) 1 else 0) + (if (root || filter != 0 || state.entries.any { it.kind != MediaType.FOLDER }) 1 else 0)
+        // 旋转时只扣除实际展示的表头。多选隐藏了作者和筛选行，不应多跳两行作品。
+        val mediaHeader = filter != 0 || state.entries.any { it.kind != MediaType.FOLDER }
+        val headers = if (selecting) 0 else (if (author) 1 else 0) +
+            (if (mediaHeader || (root && rows.isNotEmpty())) 1 else 0)
+        val short = isShortLandscape()
+        val inline = short && maxWidth >= 420.dp * LocalDensity.current.fontScale && filters.isNotEmpty()
         RememberGridAnchor(list, columns, headers, rows.size)
         BatchFrame(shell, selecting, rows, unlocked, state.hasMore, done) { selection ->
             RefreshArea(state.refreshing || pending, refresh) {
-                LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(top = 12.dp, bottom = 20.dp)) {
+                LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(top = if (short) 4.dp else 12.dp, bottom = 20.dp)) {
                     if (!selecting && author) item { AuthorHeader(folder) { shell.details(folder, rows) } }
-                    if (!selecting && (filter != 0 || state.entries.any { it.kind != MediaType.FOLDER })) item {
+                    if (!selecting && mediaHeader) item {
+                        val picker: @Composable () -> Unit = {
+                            val options = filters.map { listOf("全部", "音频", "视频")[it] }
+                            SegmentedPicker(options, filters.indexOf(filter).coerceAtLeast(0)) { setFilter(filters[it]) }
+                        }
                         Section(if (search) "搜索结果" else if (state.hasMore) "已加载内容" else "作品") {
+                            if (inline) picker()
                             val first = rows.firstOrNull { it.kind != MediaType.FOLDER &&
                                 (it.restriction == null || (it.restriction.reason == "password" && it.path in unlocked)) }
+                            if (inline && first != null) Spacer(Modifier.width(12.dp))
                             if (first != null) FilledTonalButton({ shell.start(first, rows) }) {
                                 Icon(Icons.Rounded.PlayArrow, null); Text(if (state.hasMore) "播放已加载" else "播放全部")
                             }
                         }
-                        if (filters.isNotEmpty()) {
-                            val labels = filters.map { listOf("全部", "音频", "视频")[it] }
-                            SegmentedPicker(labels, filters.indexOf(filter).coerceAtLeast(0)) { setFilter(filters[it]) }
-                        }
+                        if (!inline && filters.isNotEmpty()) picker()
                     } else if (!selecting && root && rows.isNotEmpty()) item { Section("资源目录") }
                     resources(rows, shell, columns, showAuthor = !author, grouped = root, selection = selection) { row ->
                         if (search) row.path.substringBeforeLast('/') else null

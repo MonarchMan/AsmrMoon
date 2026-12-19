@@ -14,6 +14,7 @@ import androidx.compose.ui.window.SecureFlagPolicy
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.asmrmoon.data.remote.PasswordRequired
 import dev.asmrmoon.model.MediaEntry
+import dev.asmrmoon.ui.components.FormDialog
 import dev.asmrmoon.ui.components.describe
 import kotlinx.coroutines.*
 
@@ -36,7 +37,7 @@ internal fun AccessDialog(shell: Shell, request: AccessRequest) {
         catch (_: Exception) { ensureActive() }
     }
     fun dismiss() { shell.ui.accessRequest = null }
-    AlertDialog(onDismissRequest = ::dismiss, properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
+    FormDialog(onDismissRequest = ::dismiss, properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
         icon = { Icon(Icons.Rounded.Lock, null) }, title = { Text(lock.message(names)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {

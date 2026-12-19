@@ -21,17 +21,21 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
+import dev.asmrmoon.data.remote.dto.Listening
 import dev.asmrmoon.model.Account
 import dev.asmrmoon.ui.components.Header
 import dev.asmrmoon.ui.components.Label
+import dev.asmrmoon.ui.components.NameText
 import dev.asmrmoon.ui.components.RefreshArea
 import dev.asmrmoon.ui.components.RetryHint
 import dev.asmrmoon.ui.components.describe
+import dev.asmrmoon.ui.components.isShortLandscape
 import dev.asmrmoon.ui.navigation.Shell
 import dev.asmrmoon.ui.theme.colors
 import kotlinx.coroutines.CancellationException
 import okhttp3.HttpUrl.Companion.toHttpUrl
 
+/** 资料与等级共用一次刷新，横屏下同一滚动区域内并排展示。 */
 @Composable
 internal fun ProfileScreen(shell: Shell) {
     val vm = shell.vm
@@ -43,6 +47,8 @@ internal fun ProfileScreen(shell: Shell) {
     var loading by remember { mutableStateOf(false) }
     var account by remember(user) { mutableStateOf(vm.account.cachedProfile()) }
     var stats by remember(user) { mutableStateOf(vm.account.cachedListening()) }
+    // 旋转时移动同一张卡片，保留等级详情的展开状态和圆环进度。切换账号时重建。
+    val levelCard = remember(user) { movableContentOf<Listening> { LevelCard(it) } }
     var error by remember(user) { mutableStateOf<String?>(null) }
     var confirm by remember { mutableStateOf(false) }
     LaunchedEffect(user, refresh) {
@@ -63,12 +69,11 @@ internal fun ProfileScreen(shell: Shell) {
     Column(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
         Header("个人中心", shell::back) { dev.asmrmoon.ui.community.InboxBell(shell) }
         RefreshArea(loading, { refresh++ }) {
-            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(vertical = 18.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            val identity: @Composable () -> Unit = {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(15.dp)) {
                     Box(Modifier.clickable { shell.nav.navigate("security") }) { Avatar(user, account) }
                     Column(Modifier.weight(1f)) {
-                        Text(account?.username ?: user, style = MaterialTheme.typography.headlineSmall)
+                        ProvideTextStyle(MaterialTheme.typography.headlineSmall) { NameText(account?.username ?: user) }
                         Label("个人账号")
                     }
                 }
@@ -78,7 +83,8 @@ internal fun ProfileScreen(shell: Shell) {
                     GroupDivider()
                     MenuRow(Icons.Rounded.Devices, "登录设备", tint = skyTint) { shell.nav.navigate("devices") }
                 }
-                stats?.let { LevelCard(it) }
+            }
+            val actions: @Composable () -> Unit = {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("同步听音时长到站点", Modifier.weight(1f))
                     Switch(sync, vm.settings::enableSync)
@@ -88,6 +94,22 @@ internal fun ProfileScreen(shell: Shell) {
                 HorizontalDivider()
                 TextButton({ confirm = true }, Modifier.fillMaxWidth(), enabled = !busy) {
                     Text("退出登录", color = colors.error)
+                }
+            }
+            BoxWithConstraints(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                val listening = stats
+                if (isShortLandscape() && maxWidth >= 600.dp && listening != null) {
+                    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            identity()
+                            actions()
+                        }
+                        Box(Modifier.weight(1f)) { levelCard(listening) }
+                    }
+                } else Column(Modifier.fillMaxWidth().padding(vertical = 18.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    identity()
+                    if (listening != null) levelCard(listening)
+                    actions()
                 }
             }
         }

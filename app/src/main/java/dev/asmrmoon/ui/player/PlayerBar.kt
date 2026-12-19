@@ -17,7 +17,9 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.text.TextAutoSize
 import dev.asmrmoon.ui.detail.DetailContent
+import dev.asmrmoon.ui.detail.useSplitDetail
 import dev.asmrmoon.ui.components.SegmentedPicker
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -179,12 +181,14 @@ private fun PlayButton(shell: Shell, large: Boolean = false, compact: Boolean = 
 }
 
 @Composable
-internal fun MiniPlayer(shell: Shell, item: MediaEntry) {
+internal fun MiniPlayer(shell: Shell, item: MediaEntry, compact: Boolean = false) {
     val state = shell.playback
     var displacement by remember { mutableFloatStateOf(0f) }
     val translation by animateFloatAsState(displacement,
         if (displacement == 0f) spring(dampingRatio = .84f, stiffness = 460f) else snap(), label = "迷你条回弹")
-    Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(top = 8.dp, bottom = 6.dp)
+    val padding = if (compact) PaddingValues(horizontal = 6.dp, vertical = 4.dp)
+        else PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 6.dp)
+    Box(Modifier.fillMaxWidth().padding(padding)
         .semantics {
             customActions = buildList {
                 if (state.previous >= 0) add(CustomAccessibilityAction("上一首") { shell.vm.player.jump(state.previous); true })
@@ -215,10 +219,10 @@ internal fun MiniPlayer(shell: Shell, item: MediaEntry) {
             } finally { displacement = 0f }
         }.graphicsLayer { translationX = translation }
         .miniSurface(state.playing)) {
-        Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(start = 10.dp, end = 3.dp), verticalAlignment = Alignment.CenterVertically) {
-            Row(Modifier.weight(1f).clickable { shell.ui.expanded = true }.padding(vertical = 9.dp),
+        Row(Modifier.fillMaxWidth().heightIn(min = if (compact) 56.dp else 64.dp).padding(start = 10.dp, end = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.weight(1f).clickable { shell.ui.expanded = true }.padding(vertical = if (compact) 5.dp else 9.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Crossfade(item, Modifier.size(44.dp).coverAnchor(mini = true), animationSpec = tween(180), label = "迷你封面") {
+                Crossfade(item, Modifier.size(if (compact) 40.dp else 44.dp).coverAnchor(mini = true), animationSpec = tween(180), label = "迷你封面") {
                     MoonArt(it.takeUnless { track -> track.kind == MediaType.AUDIO }, Modifier.fillMaxSize())
                 }
                 Column(Modifier.weight(1f)) {
@@ -236,7 +240,15 @@ internal fun MiniPlayer(shell: Shell, item: MediaEntry) {
     }
 }
 
-/** 全屏将时间放在轨道两端，普通详情放在下方。两种布局共用拖动预览和定位逻辑。 */
+/** 窄横屏大字体遇到小时级时长时，优先保留可拖动的轨道宽度。 */
+@Composable
+private fun InlineClock(value: String, modifier: Modifier) {
+    val adaptive = if (LocalDensity.current.fontScale > 1.3f) remember { TextAutoSize.StepBased(8.sp, 12.sp, 1.sp) } else null
+    Text(value, modifier, color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall,
+        maxLines = 1, autoSize = adaptive, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+}
+
+/** 全屏与横屏详情将时间放在轨道两端，竖屏详情放在下方。两种布局共用拖动预览和定位逻辑。 */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun SeekBar(state: PlaybackState, player: Player, inlineTime: Boolean = false, onScrub: (Boolean) -> Unit = {}) {
@@ -278,11 +290,14 @@ internal fun SeekBar(state: PlaybackState, player: Player, inlineTime: Boolean =
     }
     val toggleTime = Modifier.clickable { remaining = !remaining }
     if (inlineTime) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Label(clock(shown))
-            track(Modifier.weight(1f).padding(horizontal = 4.dp))
-            Box(toggleTime.sizeIn(minWidth = 48.dp, minHeight = 48.dp), contentAlignment = Alignment.CenterEnd) {
-                Label(end)
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val timeWidth = Modifier.widthIn(max = ((maxWidth - 80.dp) / 2).coerceAtLeast(48.dp))
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                InlineClock(clock(shown), timeWidth)
+                track(Modifier.weight(1f).padding(horizontal = 4.dp))
+                Box(toggleTime.sizeIn(minWidth = 48.dp, minHeight = 48.dp), contentAlignment = Alignment.CenterEnd) {
+                    InlineClock(end, timeWidth)
+                }
             }
         }
     } else Column {
@@ -363,7 +378,7 @@ internal fun FullPlayer(shell: Shell, item: MediaEntry, progress: State<Float>, 
         .pageSurface(player = !wide) { 1f - openness + offset / (320f * density) }
     ) {
         PlayerBackdrop(Modifier.matchParentSize())
-        val landscape = maxWidth > maxHeight && maxWidth >= 600.dp
+        val landscape = useSplitDetail(maxWidth, maxHeight)
         val showVideo = video && !audioOnly && (state.videoReady || state.loading || state.error != null || player.playbackState == Player.STATE_IDLE)
         val frame: @Composable (Modifier) -> Unit = { modifier ->
             Box(if (showVideo) modifier.clip(RoundedCornerShape(22.dp)) else modifier, contentAlignment = Alignment.Center) {
@@ -381,7 +396,8 @@ internal fun FullPlayer(shell: Shell, item: MediaEntry, progress: State<Float>, 
         val margins = PaddingValues(horizontal = 16.dp)
         Column(Modifier.fillMaxSize().windowInsetsPadding(contentInsets)
             .padding(margins).consumeWindowInsets(margins)) {
-            Row(Modifier.fillMaxWidth().heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically,
+            Row(Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
+                .heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween) {
                 Glyph(Icons.Rounded.KeyboardArrowDown, "收起播放器", action = ::close)
                 SegmentedPicker(listOf("作品详情", "正在播放"), shell.ui.playerTabs.currentPage,
@@ -413,6 +429,7 @@ internal fun FullPlayer(shell: Shell, item: MediaEntry, progress: State<Float>, 
                                 if (item.path in saved) Text("本地播放", style = MaterialTheme.typography.labelSmall, color = colors.primary)
                                 if (author != null) NameText(author.name + " ›", Modifier.clickable { shell.folder(author) }.padding(vertical = if (landscape) 2.dp else 6.dp),
                                     fontSize = if (landscape) 13.sp else androidx.compose.ui.unit.TextUnit.Unspecified,
+                                    lineHeight = if (landscape) 17.sp else androidx.compose.ui.unit.TextUnit.Unspecified,
                                     color = colors.onSurfaceVariant)
                             }
                             if (landscape && toggle) Glyph(
@@ -422,7 +439,7 @@ internal fun FullPlayer(shell: Shell, item: MediaEntry, progress: State<Float>, 
                             FavoriteButton(shell, item)
                         }
                         state.error?.let { Text(it, color = colors.error) }
-                    }) {
+                    }) { iconsOnly ->
                         if (!detached) SeekBar(state, player, inlineTime = landscape)
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             Glyph(Icons.Rounded.SkipPrevious, "上一首", state.previous >= 0) { shell.vm.player.jump(state.previous) }
@@ -437,10 +454,10 @@ internal fun FullPlayer(shell: Shell, item: MediaEntry, progress: State<Float>, 
                         }
                         Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp))
                             .background(Color.White.copy(alpha = .075f)).padding(vertical = if (landscape) 0.dp else 6.dp)) {
-                            Tool(options.mode.icon, options.mode.title) { shell.vm.player.cycleMode() }
-                            Tool(Icons.Rounded.Speed, speedLabel(options.speed)) { shell.panel(Panel.Speed) }
-                            Tool(Icons.Rounded.Bedtime, timerLabel(timer), timer != SleepTimer.Off) { shell.panel(Panel.Timer) }
-                            Tool(Icons.AutoMirrored.Rounded.QueueMusic, "队列") { shell.panel(Panel.Queue) }
+                            Tool(options.mode.icon, options.mode.title, iconsOnly) { shell.vm.player.cycleMode() }
+                            Tool(Icons.Rounded.Speed, speedLabel(options.speed), iconsOnly) { shell.panel(Panel.Speed) }
+                            Tool(Icons.Rounded.Bedtime, timerLabel(timer), iconsOnly, timer != SleepTimer.Off) { shell.panel(Panel.Timer) }
+                            Tool(Icons.AutoMirrored.Rounded.QueueMusic, "队列", iconsOnly) { shell.panel(Panel.Queue) }
                         }
                     }
                 }
@@ -489,12 +506,13 @@ private fun VideoToggle(audioOnly: Boolean, toggle: () -> Unit) {
 }
 
 @Composable
-private fun RowScope.Tool(icon: ImageVector, name: String, active: Boolean = false, action: () -> Unit) {
+private fun RowScope.Tool(icon: ImageVector, name: String, iconsOnly: Boolean, active: Boolean = false, action: () -> Unit) {
     val color = if (active) colors.secondary else colors.onSurface
     Column(Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).clickable(onClick = action)
-        .heightIn(min = 48.dp).padding(vertical = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Crossfade(icon, animationSpec = tween(140), label = "工具状态") { Icon(it, null, tint = color) }
-        NameText(name, color = color, fontSize = 12.sp, lineHeight = 18.sp)
+        .heightIn(min = 48.dp).padding(vertical = 6.dp), horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center) {
+        Crossfade(icon, animationSpec = tween(140), label = "工具状态") { Icon(it, name.takeIf { iconsOnly }, tint = color) }
+        if (!iconsOnly) NameText(name, color = color, fontSize = 12.sp, lineHeight = 18.sp)
     }
 }
 

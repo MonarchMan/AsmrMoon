@@ -147,11 +147,11 @@ private fun ChangeDialog(kind: Change, original: String, image: ByteArray?, setu
         Change.Otp -> code.length == 6
         else -> true
     }
-    AlertDialog(onDismissRequest = { if (!busy) close() },
+    FormDialog(onDismissRequest = { if (!busy) close() },
         properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
         title = { Text(kind.title) },
         text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 when (kind) {
                     Change.Picture -> AsyncImage(image, "头像预览", Modifier.align(Alignment.CenterHorizontally).size(160.dp))
                     Change.Remove -> Text("删除站点头像后，其他设备也将同步。")

@@ -41,9 +41,11 @@ import dev.asmrmoon.model.SearchKind
 import dev.asmrmoon.model.MediaEntry
 import dev.asmrmoon.model.MediaType
 import dev.asmrmoon.ui.components.Glyph
+import dev.asmrmoon.ui.components.FormDialog
 import dev.asmrmoon.ui.components.NameText
 import dev.asmrmoon.ui.components.compactHeader
 import dev.asmrmoon.ui.components.compactSearch
+import dev.asmrmoon.ui.components.isShortLandscape
 import dev.asmrmoon.ui.library.LibraryTarget
 import dev.asmrmoon.data.remote.dto.SiteLabel
 import dev.asmrmoon.ui.theme.PageLight
@@ -154,6 +156,8 @@ internal fun BrowseScreen(shell: Shell, location: Location, directory: BrowseVie
         }
     }
     val compact by compactHeader(list)
+    val short = isShortLandscape()
+    val openSearch = { expanded = true; requestFocus = true }
     val title = when { root -> "世界"; author -> if (compact) folder.name else ""; else -> folder.name }
     var pageLayout by remember { mutableStateOf<LayoutCoordinates?>(null) }
     var inputLayout by remember { mutableStateOf<LayoutCoordinates?>(null) }
@@ -181,6 +185,7 @@ internal fun BrowseScreen(shell: Shell, location: Location, directory: BrowseVie
         Column(Modifier.fillMaxSize().then(if (root) Modifier.pageLight(PageLight.World, list) else Modifier)
             .padding(horizontal = if (root) 19.dp else 16.dp)) {
             if (!selecting && !compactSearch(focused)) Header(title, if (root) null else if (expanded) ::closeSearch else shell::back, compact) {
+                if (root && !expanded && short) RootSearchEntry(Modifier.weight(3f).padding(end = 8.dp), true, openSearch)
                 if ((!expanded || search) && state.entries.isNotEmpty()) {
                     Glyph(Icons.Rounded.Checklist, "多选", !busy && (!search || state.location == target)) {
                         focused = false
@@ -195,7 +200,7 @@ internal fun BrowseScreen(shell: Shell, location: Location, directory: BrowseVie
                 }
                 if (root && labels == null) TextButton({ closeSearch(); shell.ui.libraryPanel = LibraryTarget("标签") }) { Text("标签") }
                 if (!root) {
-                    if (!expanded) Glyph(Icons.Rounded.Search, "搜索当前目录") { expanded = true; requestFocus = true }
+                    if (!expanded) Glyph(Icons.Rounded.Search, "搜索当前目录", action = openSearch)
                     Box {
                         Glyph(Icons.Rounded.AccountTree, "路径层级") { closeSearch(); crumbs = true }
                         DropdownMenu(crumbs, { crumbs = false }) {
@@ -212,14 +217,7 @@ internal fun BrowseScreen(shell: Shell, location: Location, directory: BrowseVie
                 }
             }
             if (!selecting) Column(Modifier.fillMaxWidth().animateContentSize(tween(160))) {
-                if (root && !expanded) Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
-                    .background(if (LocalNight.current) colors.onSurface.copy(alpha = .06f) else colors.surface.copy(alpha = .78f))
-                    .border(.7.dp, colors.onSurface.copy(alpha = .09f), RoundedCornerShape(16.dp))
-                    .clickable { expanded = true; requestFocus = true }.padding(horizontal = 14.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Icon(Icons.Rounded.Search, null, tint = colors.onSurfaceVariant)
-                    Text("搜索作品或作者", color = colors.onSurfaceVariant)
-                }
+                if (root && !expanded && !short) RootSearchEntry(Modifier.fillMaxWidth(), false, openSearch)
                 if (expanded) SearchField(field, requester, siteWide, kind, { field = it }, { siteWide = it }, { kind = it },
                     { focused = it }, {
                         focus.clearFocus()
@@ -276,6 +274,20 @@ internal fun BrowseScreen(shell: Shell, location: Location, directory: BrowseVie
     }
 }
 
+/** 根页的搜索入口。矮横屏放在标题和操作之间，保留整行 48 dp 的点击范围。 */
+@Composable
+private fun RootSearchEntry(modifier: Modifier, compact: Boolean, open: () -> Unit) {
+    val shape = RoundedCornerShape(16.dp)
+    Row(modifier.clip(shape)
+        .background(if (LocalNight.current) colors.onSurface.copy(alpha = .06f) else colors.surface.copy(alpha = .78f))
+        .border(.7.dp, colors.onSurface.copy(alpha = .09f), shape)
+        .clickable(onClick = open).heightIn(min = 48.dp).padding(horizontal = 14.dp, vertical = if (compact) 6.dp else 13.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Icon(Icons.Rounded.Search, null, tint = colors.onSurfaceVariant)
+        Text("搜索作品或作者", color = colors.onSurfaceVariant, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+    }
+}
+
 /** 搜索框留空时在遮罩之上显示可滚动的记录，选择记录保留当前目录范围与分类。 */
 @Composable
 private fun SearchHistory(words: List<String>, choose: (String) -> Unit, remove: (String?) -> Unit) {
@@ -300,7 +312,7 @@ private fun SearchHistory(words: List<String>, choose: (String) -> Unit, remove:
             }
         }
     }
-    if (confirming) AlertDialog(onDismissRequest = { confirming = false }, title = { Text("清空搜索历史？") },
+    if (confirming) FormDialog(onDismissRequest = { confirming = false }, title = { Text("清空搜索历史？") }, text = {},
         confirmButton = { TextButton({ confirming = false; remove(null) }) { Text("清空") } },
         dismissButton = { TextButton({ confirming = false }) { Text("取消") } })
 }

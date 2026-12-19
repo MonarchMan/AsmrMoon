@@ -5,12 +5,13 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import dev.asmrmoon.ui.components.FormDialog
 import dev.asmrmoon.ui.components.Label
 
 @Composable
 fun SiteConfirmation(action: SiteAction, site: SiteState, username: String?) {
     val target = if (action.localSaved == null) "站点收藏" else "本地和站点收藏"
-    AlertDialog(onDismissRequest = site::dismiss, title = { Text(target) },
+    FormDialog(onDismissRequest = site::dismiss, title = { Text(target) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (username != null) Label("站点账号 · $username")
