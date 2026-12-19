@@ -40,7 +40,7 @@ internal fun PlayerLayout(
         }
         // 1、进度、主控和工具栏均按实际字号测量。它们不在滚动容器内，位置不依赖媒体的比例。
         Column(Modifier.weight(1f).fillMaxHeight().padding(horizontal = 6.dp).padding(bottom = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(if (landscape) 6.dp else 16.dp, Alignment.Bottom),
+            verticalArrangement = Arrangement.spacedBy(if (landscape) 2.dp else 16.dp, Alignment.Bottom),
             horizontalAlignment = Alignment.CenterHorizontally) {
             BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
                 // 2、只在小窗或大字体挤压说明区时允许局部滚动，保留可操作的画面区域。

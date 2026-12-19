@@ -26,6 +26,7 @@ internal fun NameText(
     fontSize: TextUnit = TextUnit.Unspecified, lineHeight: TextUnit = TextUnit.Unspecified,
     fontWeight: FontWeight? = null, textAlign: TextAlign? = null,
     dragging: Boolean = false,
+    maxLines: Int = 1,
 ) {
     var clipped by remember(text) { mutableStateOf(false) }
     var shown by remember(text) { mutableStateOf(false) }
@@ -47,7 +48,7 @@ internal fun NameText(
                 }
             }
         }, color = color, fontSize = fontSize, lineHeight = lineHeight, fontWeight = fontWeight,
-            textAlign = textAlign, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            textAlign = textAlign, maxLines = maxLines, overflow = TextOverflow.Ellipsis,
             onTextLayout = { clipped = it.hasVisualOverflow })
         if (shown) Popup(popupPositionProvider = NamePosition,
             properties = PopupProperties(focusable = false, dismissOnClickOutside = false)) {

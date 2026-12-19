@@ -147,7 +147,7 @@ private fun ProgressTrack(time: PlaybackTimeline, shown: Long, modifier: Modifie
 }
 
 @Composable
-private fun PlayButton(shell: Shell, large: Boolean = false) {
+private fun PlayButton(shell: Shell, large: Boolean = false, compact: Boolean = false) {
     val state = shell.playback
     val (icon, label) = when {
         state.error != null -> Icons.Rounded.Refresh to "重试"
@@ -159,11 +159,11 @@ private fun PlayButton(shell: Shell, large: Boolean = false) {
         val pressed by source.collectIsPressedAsState()
         val scale by animateFloatAsState(if (pressed) .96f else 1f, tween(if (pressed) 80 else 130),
             label = "主播放键")
-        FilledIconButton(shell::toggle, Modifier.size(68.dp).graphicsLayer { scaleX = scale; scaleY = scale },
+        FilledIconButton(shell::toggle, Modifier.size(if (compact) 54.dp else 68.dp).graphicsLayer { scaleX = scale; scaleY = scale },
             interactionSource = source,
             colors = IconButtonDefaults.filledIconButtonColors(containerColor = colors.onBackground, contentColor = colors.background)) {
             Crossfade(icon, animationSpec = tween(120), label = "播放状态") {
-                Icon(it, if (it == icon) label else null, Modifier.size(36.dp))
+                Icon(it, if (it == icon) label else null, Modifier.size(if (compact) 30.dp else 36.dp))
             }
         }
     } else {
@@ -388,36 +388,44 @@ internal fun FullPlayer(shell: Shell, item: MediaEntry, progress: State<Float>, 
                 } else {
                     PlayerLayout(landscape, if (showVideo) state.aspect else null, frame, metadata = {
                         // 未准备时可以预选仅听。轨道就绪后，继续由真实音轨能力决定是否显示开关。
-                        if (video && (player.playbackState == Player.STATE_IDLE || state.audioAvailable || audioOnly)) {
+                        val toggle = video && (player.playbackState == Player.STATE_IDLE || state.audioAvailable || audioOnly)
+                        if (!landscape && toggle) {
                             VideoToggle(audioOnly) { setAudioOnly(!audioOnly) }
                         }
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
                                 NameText(item.title, Modifier.clickable { shell.ui.selectPlayerTab(0) },
-                                    fontSize = 24.sp, lineHeight = 30.sp, fontWeight = FontWeight.Bold)
+                                    fontSize = if (landscape) 18.sp else 24.sp,
+                                    lineHeight = if (landscape) 23.sp else 30.sp,
+                                    maxLines = if (landscape) 2 else 1, fontWeight = FontWeight.Bold)
                                 val saved by shell.vm.offline.collectAsStateWithLifecycle()
                                 if (item.path in saved) Text("本地播放", style = MaterialTheme.typography.labelSmall, color = colors.primary)
-                                if (author != null) NameText(author.name + " ›", Modifier.clickable { shell.folder(author) }.padding(vertical = 6.dp),
+                                if (author != null) NameText(author.name + " ›", Modifier.clickable { shell.folder(author) }.padding(vertical = if (landscape) 2.dp else 6.dp),
+                                    fontSize = if (landscape) 13.sp else androidx.compose.ui.unit.TextUnit.Unspecified,
                                     color = colors.onSurfaceVariant)
                             }
+                            if (landscape && toggle) Glyph(
+                                if (audioOnly) Icons.Rounded.Videocam else Icons.Rounded.VideocamOff,
+                                if (audioOnly) "显示画面" else "仅听音频",
+                            ) { setAudioOnly(!audioOnly) }
                             FavoriteButton(shell, item)
                         }
                         state.error?.let { Text(it, color = colors.error) }
                     }) {
-                        if (!detached) SeekBar(state, player)
+                        if (!detached) SeekBar(state, player, inlineTime = landscape)
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             Glyph(Icons.Rounded.SkipPrevious, "上一首", state.previous >= 0) { shell.vm.player.jump(state.previous) }
                             if (state.seekable && player.duration > 0) SeekInterval(forward = false) {
                                 player.seekTo((player.currentPosition - 15000).coerceAtLeast(0))
                             }
-                            PlayButton(shell, true)
+                            PlayButton(shell, true, compact = landscape)
                             if (state.seekable && player.duration > 0) SeekInterval(forward = true) {
                                 player.seekTo((player.currentPosition + 15000).coerceAtMost(player.duration.coerceAtLeast(0)))
                             }
                             Glyph(Icons.Rounded.SkipNext, "下一首", state.next >= 0) { shell.vm.player.jump(state.next) }
                         }
                         Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp))
-                            .background(Color.White.copy(alpha = .075f)).padding(vertical = 6.dp)) {
+                            .background(Color.White.copy(alpha = .075f)).padding(vertical = if (landscape) 0.dp else 6.dp)) {
                             Tool(options.mode.icon, options.mode.title) { shell.vm.player.cycleMode() }
                             Tool(Icons.Rounded.Speed, speedLabel(options.speed)) { shell.panel(Panel.Speed) }
                             Tool(Icons.Rounded.Bedtime, timerLabel(timer), timer != SleepTimer.Off) { shell.panel(Panel.Timer) }
