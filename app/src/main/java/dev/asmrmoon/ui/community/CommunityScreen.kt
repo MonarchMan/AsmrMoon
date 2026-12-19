@@ -42,14 +42,23 @@ import dev.asmrmoon.model.Comment
 import dev.asmrmoon.model.CommentOrder
 import dev.asmrmoon.ui.detail.shareResource
 import dev.asmrmoon.ui.components.FullPage
+import dev.asmrmoon.ui.components.NameText
 import dev.asmrmoon.ui.components.RefreshArea
 import dev.asmrmoon.ui.components.RetryHint
 import dev.asmrmoon.ui.components.SegmentedPicker
+import dev.asmrmoon.ui.components.TierIcon
 import dev.asmrmoon.ui.components.describe
 import kotlinx.coroutines.*
 
 private fun plain(html: String?) = Html.fromHtml(html.orEmpty(), Html.FROM_HTML_MODE_COMPACT).toString().trim()
 private fun JsonObject.obj(key: String) = get(key)?.takeIf { it.isJsonObject }?.asJsonObject
+
+/** 资料卡和社区摘要只采用用户本身的等级，忽略机器人及不完整的非数字标识。 */
+private fun JsonObject.userTier(): Int? {
+    val kind = text("kind")
+    return if (kind == null || kind == "user") text("tier")?.toIntOrNull() else null
+}
+
 private fun JsonObject.summary(): String {
     val body = obj("comment") ?: obj("user") ?: this
     val name = body.obj("author")?.text("name") ?: body.text("name", "username", "display_name")
@@ -202,7 +211,11 @@ internal fun Community(chat: CommentRepository, inbox: InboxState, openInbox: ()
                         val comment = row.obj("comment")
                         val page = row.obj("page")?.text("key")?.takeIf { resourceUrl(it) != null }
                         val id = comment?.text("id")?.toLongOrNull()?.takeIf { it > 0 }
-                        Text(row.summary(), Modifier.padding(vertical = 12.dp))
+                        Row(Modifier.padding(vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            val identity = comment?.obj("author") ?: user ?: row
+                            TierIcon(identity.userTier(), describe = true)
+                            Text(row.summary())
+                        }
                         Row {
                             if (feed == Feed.BLOCKS && user?.text("kind") == "user" && validUser(user.text("uuid").orEmpty()))
                                 TextButton({ pending = row }, enabled = !writing && !busy) { Text("解除屏蔽") }
@@ -345,7 +358,7 @@ fun Comments(chat: CommentRepository, path: String, signedIn: Boolean, focusId: 
                         TextButton({
                             if (!uuid.isNullOrBlank() && current != null) card = uuid
                         }, enabled = signedIn && !uuid.isNullOrBlank()) {
-                            Text((item.author?.name ?: "匿名") + " · " + item.created_at.orEmpty().take(10))
+                            CommentAuthor(item, showDate = true)
                         }
                         CommentBody(item.html)
                         Row(Modifier.horizontalScroll(rememberScrollState())) {
@@ -426,7 +439,7 @@ private fun CommentContext(chat: CommentRepository, path: String, session: Discu
                                 Surface(shape = RoundedCornerShape(14.dp),
                                     color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = .45f)) {
                                     Column(Modifier.fillMaxWidth().padding(12.dp)) {
-                                        Text(focus.author?.name ?: "匿名", style = MaterialTheme.typography.titleSmall)
+                                        ProvideTextStyle(MaterialTheme.typography.titleSmall) { CommentAuthor(focus) }
                                         CommentBody(focus.html)
                                     }
                                 }
@@ -435,13 +448,24 @@ private fun CommentContext(chat: CommentRepository, path: String, session: Discu
                         val parents = result?.ancestors.orEmpty()
                         if (parents.isNotEmpty()) item { Text("上文", style = MaterialTheme.typography.titleSmall) }
                         items(parents) { row ->
-                            Text(row.author?.name ?: "匿名", style = MaterialTheme.typography.labelMedium)
+                            ProvideTextStyle(MaterialTheme.typography.labelMedium) { CommentAuthor(row) }
                             CommentBody(row.html)
                         }
                     }
                 }
             }
         }, confirmButton = { TextButton(close) { Text("关闭") } })
+}
+
+/** 作者名与等级在评论、回复和上下文中共用同一布局。长用户名给图标和日期留出空间。 */
+@Composable
+private fun CommentAuthor(comment: Comment, showDate: Boolean = false) {
+    val author = comment.author
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+        NameText(author?.name ?: "匿名", Modifier.weight(1f, fill = false))
+        if (author?.kind == null || author.kind == "user") TierIcon(author?.tier, 16.dp, describe = true)
+        if (showDate) comment.created_at?.take(10)?.takeIf(String::isNotBlank)?.let { Text("· $it") }
+    }
 }
 
 /** 图片和表情按正文出现顺序渲染，不执行站点 HTML 中的脚本。 */
@@ -486,7 +510,12 @@ private fun UserCard(session: Discussion, uuid: String, close: () -> Unit, chang
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (data == null && error == null) LinearProgressIndicator()
                 chatImage(user?.text("pic"))?.let { AsyncImage(it, "用户头像", Modifier.size(64.dp)) }
-                user?.text("tier")?.let { Text("Lv.$it") }
+                user?.userTier()?.takeIf { it > 0 }?.let { level ->
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        TierIcon(level, 20.dp)
+                        Text("Lv.$level")
+                    }
+                }
                 if (user == null) data?.let { Text(it.summary()) }
                 if (confirm) Text(if (blocked) "恢复显示这位用户的评论？" else "屏蔽后将隐藏这位用户的评论。")
                 error?.let { Text(it) }

@@ -19,6 +19,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.asmrmoon.playback.SleepTimer
 import dev.asmrmoon.ui.components.GroupDivider
 import dev.asmrmoon.ui.components.NameText
+import dev.asmrmoon.ui.components.TierIcon
 import dev.asmrmoon.ui.theme.PageLight
 import dev.asmrmoon.ui.theme.roseTint
 import dev.asmrmoon.ui.theme.skyTint
@@ -78,10 +79,13 @@ internal fun MineScreen(shell: Shell) {
                         else -> user ?: "登录 ASMR Moon" }, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
                     val info = stats
                     FlowRow(Modifier.padding(top = 5.dp), verticalArrangement = Arrangement.spacedBy(3.dp),
-                        horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                        if (level != null) Text("Lv. ${level.level}  ${level.name}",
-                            Modifier.background(colors.surfaceVariant, RoundedCornerShape(7.dp)).padding(horizontal = 6.dp),
-                            color = colors.primary, style = MaterialTheme.typography.labelMedium)
+                        horizontalArrangement = Arrangement.spacedBy(7.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+                        if (level != null) Row(Modifier.background(colors.surfaceVariant, RoundedCornerShape(7.dp))
+                            .padding(horizontal = 7.dp, vertical = 3.dp), verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            TierIcon(level.level, 16.dp)
+                            Text("Lv.${level.level}  ${level.name}", color = colors.primary, style = MaterialTheme.typography.labelMedium)
+                        }
                         val seconds = info?.actual_played_seconds ?: info?.played_seconds
                         Label(when {
                             seconds != null -> "已听 " + duration(seconds.toLong())

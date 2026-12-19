@@ -18,11 +18,13 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
 import dev.asmrmoon.data.remote.dto.Listening
 import dev.asmrmoon.domain.levelInfo
 import dev.asmrmoon.ui.components.Label
+import dev.asmrmoon.ui.components.TierIcon
 import dev.asmrmoon.ui.theme.colors
 import dev.asmrmoon.util.duration
 
@@ -48,6 +50,8 @@ internal fun LevelRing(progress: Float?, large: Boolean = false, content: @Compo
 @Composable
 internal fun LevelCard(stats: Listening) {
     val info = remember(stats) { stats.levelInfo() }
+    // 大字号将称号移到环外，详情中的门槛换行，四级图标始终使用一致的大小。
+    val largeText = LocalDensity.current.fontScale > 1.35f
     var open by rememberSaveable { mutableStateOf(false) }
     Surface(shape = MaterialTheme.shapes.extraLarge, color = colors.surface) {
         Column(Modifier.fillMaxWidth().animateContentSize()
@@ -56,11 +60,14 @@ internal fun LevelCard(stats: Listening) {
             horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
             if (info != null) {
                 LevelRing(info.progress, true) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.widthIn(max = 118.dp)) {
-                        Text("Lv.${info.level}", style = MaterialTheme.typography.headlineMedium)
-                        Label(info.name)
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.widthIn(max = 114.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        TierIcon(info.level, 32.dp)
+                        Text("Lv.${info.level}", style = MaterialTheme.typography.headlineSmall, maxLines = 1)
+                        if (!largeText && info.name.isNotBlank()) Label(info.name)
                     }
                 }
+                if (largeText && info.name.isNotBlank()) Text(info.name, style = MaterialTheme.typography.titleMedium)
                 if (info.complete) Text("已达到最高等级")
                 else info.remaining?.let {
                     val next = info.steps.getOrNull(info.level)?.name?.ifBlank { null } ?: "下一级"
@@ -82,11 +89,15 @@ internal fun LevelCard(stats: Listening) {
                     Icon(if (open) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, if (open) "收起" else "展开")
                 }
                 if (open) info.steps.forEach { step ->
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
                         val active = step.level == info.level
-                        Text("Lv.${step.level}  ${step.name}" + if (active) " · 当前" else "", Modifier.weight(1f),
-                            color = if (active) colors.primary else colors.onSurface)
-                        step.seconds?.let { Label(duration(it)) }
+                        TierIcon(step.level, 22.dp, if (active) colors.primary else colors.onSurfaceVariant)
+                        Column(Modifier.weight(1f)) {
+                            Text("Lv.${step.level}  ${step.name}" + if (active) " · 当前" else "",
+                                color = if (active) colors.primary else colors.onSurface)
+                            if (largeText) step.seconds?.let { Label(duration(it)) }
+                        }
+                        if (!largeText) step.seconds?.let { Label(duration(it)) }
                     }
                 }
             }

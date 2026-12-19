@@ -14,6 +14,8 @@
 
 个人中心使用 `GET /api/me/listening` 返回的等级、门槛与计入时长。Listening.levelInfo 将相邻等级之间的每一段映射到等长圆弧，段内比例为（计入秒数 − 本级门槛）÷（下级门槛 − 本级门槛）。计算只使用 played_seconds，不重复加奖励或结转。剩余时长向上取整至分钟。等级不参与社区权限判断。
 
+[TierIcon](../../app/src/main/java/dev/asmrmoon/ui/components/TierIcon.kt) 将账号和社区用户的 `tier`、等级详情的 `level` 映射到应用内矢量图。图标取自 [ASMR Moon](https://asmrmoon.com/) 个人中心和社区共用的 SVG，保留原始路径、视口和填充规则。按[站点等级表](https://asmrmoon.com/api/public/analytics/tier-names)的编号，1–4 依次对应月球基地、猎鹰五号、猎鹰九号和星舰。称号和门槛仍由接口提供，图标不依赖额外请求。新等级上线后先显示文字，核对图标再补充映射。资源访问所需等级不作为用户等级使用。
+
 ## 2. 用户认证状态机
 
 `Checking` 包括启动校验及登录后校验。网络故障单独显示，只有明确的身份失效才按失效规则清理已验证会话。

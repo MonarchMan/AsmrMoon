@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- ASMR Moon 等级图标「星舰」，转为 Android 矢量并分隔弧线参数。
+     Rocket · Font Awesome Free by Fonticons, Inc. · CC BY 4.0
+     https://fontawesome.com/icons/rocket · https://creativecommons.org/licenses/by/4.0/ -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="512"
+    android:viewportHeight="512">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M 156.6 384.9 l -30.9 -31.8 c -8.5 -7.6 -11.5 -20 -8.6 -31.3 3 -8.9 7 -20.5 12.7 -33.8 H 24 c -8.62 0 -16.586 -4.6 -20.854 -12.1 a 23.961 23.961 0 0 1 0.211 -24.1 l 52.473 -88.5 c 12.96 -21.9 36.5 -36.2 61.97 -36.2 H 200 c 2.4 -3.1 4.8 -6.8 7.2 -10.4 C 289.1 -4.07 411.1 -8.142 483.9 5.275 c 11.7 2.139 20.7 11.155 22.8 22.785 13.4 72.84 9.4 194.84 -111.4 276.74 -3.5 2.4 -8.2 4.8 -11.3 6.3 v 83.1 c 0 25.5 -13.4 49 -35.3 62 l -88.5 52.4 c -7.4 4.4 -16.6 4.5 -24.1 0.3 -7.5 -4.3 -12.1 -12.3 -12.1 -20.9 V 380.8 c -14.1 4.8 -26.4 8.9 -35.7 11.9 -11.2 3.6 -23.4 0.5 -31.7 -7.8 z M 384 167.1 c 22.1 0 40 -17 40 -40 0 -21.2 -17.9 -40 -40 -40 s -40 18.8 -40 40 c 0 23 17.9 40 40 40 z" />
+</vector>
