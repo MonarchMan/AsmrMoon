@@ -481,11 +481,17 @@ private fun RowScope.Tool(icon: ImageVector, name: String, active: Boolean = fal
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 @Composable
-internal fun VideoSurface(player: Player, modifier: Modifier, crop: Boolean = false, playing: Boolean) {
+internal fun VideoSurface(
+    player: Player, modifier: Modifier, crop: Boolean = false, playing: Boolean, fixedRatio: Boolean = false,
+) {
     AndroidView(factory = { PlayerView(it).apply { useController = false; isFocusable = false } },
         update = {
-            it.resizeMode = if (crop) androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_ZOOM
-                else androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT
+            // 指定画幅时外层已计算好 16:9 或 4:3 视口，保留整幅画面，只有主动选择铺满才裁切。
+            it.resizeMode = when {
+                fixedRatio -> androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FILL
+                crop -> androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                else -> androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT
+            }
             it.keepScreenOn = playing
             it.player = player
         }, onRelease = { it.keepScreenOn = false; it.player = null }, modifier = modifier)

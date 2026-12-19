@@ -2,6 +2,7 @@ package dev.asmrmoon.ui.player
 
 import android.content.Context
 import android.view.accessibility.AccessibilityManager
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
@@ -11,6 +12,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -46,7 +48,10 @@ internal fun VideoStage(shell: Shell, activity: MoonActivity, modifier: Modifier
     val player = state.controller ?: return
     var shown by remember(state.path, fullscreen) { mutableStateOf(true) }
     var scrub by remember(state.path) { mutableStateOf(false) }
-    var crop by rememberSaveable { mutableStateOf(false) }
+    var frame by rememberSaveable(state.path, fullscreen) { mutableStateOf(VideoFrame.FIT) }
+    var locked by rememberSaveable(fullscreen) { mutableStateOf(false) }
+    var boosting by remember(state.path, fullscreen) { mutableStateOf(false) }
+    var boostSpeed by remember { mutableFloatStateOf(2f) }
     var skip by remember(state.path) { mutableStateOf<String?>(null) }
     var interaction by remember { mutableIntStateOf(0) }
     val manager = remember(activity) { activity.getSystemService(Context.ACCESSIBILITY_SERVICE) as AccessibilityManager }
@@ -58,7 +63,22 @@ internal fun VideoStage(shell: Shell, activity: MoonActivity, modifier: Modifier
     }
     var speedMenu by remember(state.path, fullscreen) { mutableStateOf(false) }
     var queueMenu by remember(state.path, fullscreen) { mutableStateOf(false) }
-    val pinned = exploring || scrub || speedMenu || queueMenu
+    var ratioMenu by remember(state.path, fullscreen) { mutableStateOf(false) }
+    var moreMenu by remember(state.path, fullscreen) { mutableStateOf(false) }
+    val pinned = exploring || scrub || speedMenu || queueMenu || ratioMenu || moreMenu
+    BackHandler(locked) { locked = false; shown = true; interaction++ }
+    // 长按只对本次手势生效。释放、取消、切歌或退出视频层时全部走同一条恢复路径。
+    if (boosting) DisposableEffect(player, state.path) {
+        val saved = player.playbackParameters
+        boostSpeed = (saved.speed * 2f).coerceIn(2f, 4f)
+        player.setPlaybackSpeed(boostSpeed)
+        onDispose {
+            if (player.playbackParameters.speed == boostSpeed) player.playbackParameters = saved
+        }
+    }
+    LaunchedEffect(state.wantsPlay, locked) {
+        if (!state.wantsPlay || locked) boosting = false
+    }
     val toggleIcon = when {
         state.error != null -> Icons.Rounded.Refresh
         state.wantsPlay -> Icons.Rounded.Pause
@@ -90,23 +110,45 @@ internal fun VideoStage(shell: Shell, activity: MoonActivity, modifier: Modifier
     val videoColors = remember { darkColorScheme(primary = Color(0xffddd5ff), secondary = Color(0xff8cdbca), onSurfaceVariant = Color.White,
         outlineVariant = Color.White.copy(alpha = .28f)) }
     Box(modifier.background(Color.Black).videoBounds(shell.ui)) {
-        VideoSurface(player, Modifier.matchParentSize(), crop = fullscreen && crop, playing = state.playing)
+        val ratio = frame.ratio
+        val viewport = when {
+            ratio != null -> Modifier.align(Alignment.Center).aspectRatio(ratio)
+            frame == VideoFrame.NATIVE && player.videoSize.width > 0 -> {
+                val size = player.videoSize
+                val width = with(LocalDensity.current) { (size.width * size.pixelWidthHeightRatio).toDp() }
+                Modifier.align(Alignment.Center).widthIn(max = width).aspectRatio(state.aspect)
+            }
+            else -> Modifier.matchParentSize()
+        }
+        VideoSurface(player, viewport, crop = frame == VideoFrame.ZOOM, playing = state.playing,
+            fixedRatio = frame.ratio != null)
         // 暂停恢复时封面沿用视频的等比适应方式，竖向内容保留上下边缘，详情与全屏不再各自裁切。
         if (player.playbackState == Player.STATE_IDLE && !state.wantsPlay) {
             state.path?.let { path ->
                 val item = shell.ui.thumbnail?.takeIf { it.path == path } ?: media(path)
-                if (item != null) Cover(item, Modifier.matchParentSize(), ContentScale.Fit)
+                if (item != null) Cover(item, viewport, when {
+                    frame == VideoFrame.ZOOM -> ContentScale.Crop
+                    frame.ratio != null -> ContentScale.FillBounds
+                    else -> ContentScale.Fit
+                })
             }
         }
-        Box(Modifier.matchParentSize().pointerInput(state.path, state.seekable) {
+        Box(Modifier.matchParentSize().pointerInput(player, state.path, state.seekable, locked) {
             detectTapGestures(onTap = { shown = !shown; interaction++ },
-                onDoubleTap = { seek(it.x >= size.width / 2f) })
+                onDoubleTap = if (locked) null else { point -> seek(point.x >= size.width / 2f) },
+                onLongPress = if (locked) null else { _ ->
+                    if (player.isPlaying && player.playbackParameters.speed < 4f) boosting = true
+                },
+                onPress = {
+                    try { tryAwaitRelease() } finally { boosting = false }
+                })
         }.semantics {
             onClick(if (shown) "隐藏视频控件" else "显示视频控件") { shown = !shown; interaction++; true }
         })
         MaterialTheme(colorScheme = videoColors) {
             CompositionLocalProvider(LocalContentColor provides Color.White) {
-                AnimatedVisibility(shown || pinned, enter = fadeIn(tween(140)), exit = fadeOut(tween(180))) {
+                if (!locked) AnimatedVisibility((shown || pinned) && !boosting,
+                    enter = fadeIn(tween(140)), exit = fadeOut(tween(180))) {
                     Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(
                         Color.Black.copy(alpha = .68f), Color.Transparent, Color.Black.copy(alpha = .72f))))) {
                         Row(Modifier.align(Alignment.TopCenter).fillMaxWidth().displayCutoutPadding()
@@ -115,8 +157,23 @@ internal fun VideoStage(shell: Shell, activity: MoonActivity, modifier: Modifier
                                 Glyph(Icons.Rounded.FullscreenExit, "退出全屏") { shell.ui.fullscreenVideo = false }
                                 Text(state.path.orEmpty().substringAfterLast('/'), Modifier.weight(1f),
                                     maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
-                                Glyph(if (crop) Icons.Rounded.FitScreen else Icons.Rounded.CropFree,
-                                    if (crop) "适应画面" else "铺满画面") { crop = !crop; interaction++ }
+                                Glyph(Icons.Rounded.LockOpen, "锁定画面") {
+                                    locked = true
+                                    shown = true
+                                    interaction++
+                                }
+                                Box {
+                                    Glyph(Icons.Rounded.AspectRatio, "画面比例") { ratioMenu = true }
+                                    DropdownMenu(ratioMenu, onDismissRequest = { ratioMenu = false }) {
+                                        VideoFrame.entries.forEach { choice ->
+                                            val active = frame == choice
+                                            DropdownMenuItem(text = { Text(choice.label) },
+                                                trailingIcon = { if (active) Icon(Icons.Rounded.Check, null) },
+                                                modifier = Modifier.semantics { selected = active },
+                                                onClick = { frame = choice; ratioMenu = false; interaction++ })
+                                        }
+                                    }
+                                }
                             } else Spacer(Modifier.weight(1f))
                             if (state.videoReady && activity.supportsPip) Glyph(Icons.Rounded.PictureInPictureAlt, "小窗播放") {
                                 if (!activity.enterVideoWindow(state.aspect, shell.ui.videoBounds)) {
@@ -124,6 +181,7 @@ internal fun VideoStage(shell: Shell, activity: MoonActivity, modifier: Modifier
                                 }
                             }
                             if (!fullscreen) Glyph(Icons.Rounded.Fullscreen, "全屏") { shell.ui.fullscreenVideo = true }
+                            else VideoOptions(shell, activity, moreMenu) { moreMenu = it }
                         }
                         Row(Modifier.align(Alignment.Center), horizontalArrangement = Arrangement.spacedBy(16.dp),
                             verticalAlignment = Alignment.CenterVertically) {
@@ -159,6 +217,18 @@ internal fun VideoStage(shell: Shell, activity: MoonActivity, modifier: Modifier
                         }
                     }
                 }
+                if (locked && (shown || exploring)) {
+                    Surface(Modifier.align(Alignment.CenterStart).displayCutoutPadding().padding(start = 12.dp),
+                        shape = CircleShape, color = Color.Black.copy(alpha = .62f), contentColor = Color.White) {
+                        Glyph(Icons.Rounded.Lock, "解除锁定") { locked = false; shown = true; interaction++ }
+                    }
+                }
+                if (boosting) {
+                    Surface(Modifier.align(Alignment.TopCenter).displayCutoutPadding().padding(top = 16.dp),
+                        shape = CircleShape, color = Color.Black.copy(alpha = .72f), contentColor = Color.White) {
+                        Text(speedLabel(boostSpeed) + " 快进中", Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+                    }
+                }
                 skip?.let {
                     Surface(Modifier.align(if (it.startsWith("+")) Alignment.CenterEnd else Alignment.CenterStart)
                         .padding(horizontal = 12.dp), shape = CircleShape, color = Color.Black.copy(alpha = .72f)) {
@@ -170,6 +240,45 @@ internal fun VideoStage(shell: Shell, activity: MoonActivity, modifier: Modifier
                 if (buffering) CircularProgressIndicator(Modifier.align(Alignment.Center)
                     .size(if (fullscreen) 64.dp else 54.dp), color = Color.White, strokeWidth = 2.dp)
             }
+        }
+    }
+}
+
+/** 画面比例只影响当前全屏视频，切歌和画中画继续按实际媒体尺寸决定方向。 */
+private enum class VideoFrame(val label: String, val ratio: Float? = null) {
+    FIT("适应画面"), NATIVE("原始尺寸"), ZOOM("铺满画面"), WIDE("16:9", 16f / 9), CLASSIC("4:3", 4f / 3),
+}
+
+/** 连播开关与启动外部播放器共用一个锚点，不占用底部进度区。 */
+@Composable
+private fun VideoOptions(shell: Shell, activity: MoonActivity, expanded: Boolean, change: (Boolean) -> Unit) {
+    val player = shell.vm.player
+    val autoNext by player.videoAutoNext.collectAsStateWithLifecycle()
+    val path = shell.playback.path
+    var confirm by remember(path) { mutableStateOf(false) }
+    fun close() { confirm = false; change(false) }
+    if (confirm && path != null) {
+        AlertDialog(onDismissRequest = ::close,
+            title = { Text("用其他播放器打开？") },
+            text = { Text("将向你选择的应用提供本地文件读取权限或临时播放地址。请只使用可信播放器。") },
+            confirmButton = {
+                TextButton({
+                    close()
+                    player.openExternal(activity, path) { shell.ui.message(it) }
+                }) { Text("继续") }
+            },
+            dismissButton = { TextButton(::close) { Text("取消") } })
+    }
+    Box {
+        Glyph(Icons.Rounded.MoreHoriz, "更多播放选项") { change(true) }
+        DropdownMenu(expanded && !confirm, onDismissRequest = { change(false) }) {
+            DropdownMenuItem(text = { Text("自动连播") },
+                trailingIcon = { if (autoNext) Icon(Icons.Rounded.Check, null) },
+                modifier = Modifier.semantics { selected = autoNext },
+                onClick = { player.setVideoAutoNext(!autoNext); change(false) })
+            DropdownMenuItem(text = { Text("用其他播放器打开") }, enabled = path != null,
+                trailingIcon = { Icon(Icons.AutoMirrored.Rounded.OpenInNew, null) },
+                onClick = { confirm = true })
         }
     }
 }

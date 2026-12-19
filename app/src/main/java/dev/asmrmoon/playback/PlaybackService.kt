@@ -118,9 +118,10 @@ class PlaybackService : MediaSessionService(), Player.Listener {
             }
         }
         scope.launch { memory.videoPreferenceChanges.collect { applyVideoPreference() } }
+        scope.launch { memory.videoAutoNext.collect { updateEndPolicy() } }
         scope.launch {
             memory.timer.collectLatest { timer ->
-                player.pauseAtEndOfMediaItems = timer == SleepTimer.EndOfTrack
+                updateEndPolicy()
                 if (timer is SleepTimer.Deadline) {
                     while (true) {
                         val left = timer.remaining(SystemClock.elapsedRealtime())
@@ -131,6 +132,14 @@ class PlaybackService : MediaSessionService(), Player.Listener {
                 }
             }
         }
+    }
+
+    /** 定时优先。视频关闭连播仅阻止自动切歌，显式单曲循环和手动切歌仍可用。 */
+    private fun updateEndPolicy() {
+        val kind = player.currentMediaItem?.mediaId?.let { dev.asmrmoon.util.media(it) }?.kind
+        val video = kind == dev.asmrmoon.model.MediaType.VIDEO || kind == dev.asmrmoon.model.MediaType.HLS
+        player.pauseAtEndOfMediaItems = memory.timer.value == SleepTimer.EndOfTrack ||
+            (video && !memory.videoAutoNext.value && player.repeatMode != Player.REPEAT_MODE_ONE)
     }
 
     /** 有可播放音轨时暂停视频解码。恢复画面、换曲或切换到纯视频资源时重新选择轨道。 */
@@ -254,6 +263,7 @@ class PlaybackService : MediaSessionService(), Player.Listener {
             else -> 0
         }
         if (events.containsAny(Player.EVENT_TRACKS_CHANGED, Player.EVENT_MEDIA_ITEM_TRANSITION)) applyVideoPreference()
+        if (events.containsAny(Player.EVENT_MEDIA_ITEM_TRANSITION, Player.EVENT_REPEAT_MODE_CHANGED)) updateEndPolicy()
         // 服务在后台也能换曲。首帧和分辨率变化时记录真实画幅，空尺寸和纯音频不能抹掉历史结果。
         if (events.containsAny(Player.EVENT_VIDEO_SIZE_CHANGED, Player.EVENT_RENDERED_FIRST_FRAME)) {
             val path = player.currentMediaItem?.mediaId

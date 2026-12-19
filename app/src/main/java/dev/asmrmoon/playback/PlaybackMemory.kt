@@ -69,6 +69,11 @@ class PlaybackMemory(context: Context) {
         save(player, queueChanged = true)
     }
     val timer = MutableStateFlow<SleepTimer>(SleepTimer.Off)
+    internal val videoAutoNext = MutableStateFlow(prefs.getBoolean("videoAutoNext", true))
+    internal fun setVideoAutoNext(value: Boolean) {
+        prefs.edit { putBoolean("videoAutoNext", value) }
+        videoAutoNext.value = value
+    }
     fun position(path: String) = prefs.getLong("position:$path", 0L)
 
     fun mark(path: String, ms: Long, completed: Boolean = false) {

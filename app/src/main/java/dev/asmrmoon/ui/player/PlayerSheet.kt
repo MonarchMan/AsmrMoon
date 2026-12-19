@@ -34,7 +34,7 @@ import dev.asmrmoon.ui.theme.colors
 import dev.asmrmoon.util.media
 
 /** 全屏快捷菜单和常规倍速面板共用同一组选项。 */
-internal val playbackSpeeds = listOf(.5f, .75f, 1f, 1.25f, 1.5f, 2f)
+internal val playbackSpeeds = listOf(.5f, .75f, 1f, 1.25f, 1.5f, 2f, 3f, 4f)
 
 @Composable
 private fun Choice(title: String, selected: Boolean, icon: ImageVector? = null, action: () -> Unit) {

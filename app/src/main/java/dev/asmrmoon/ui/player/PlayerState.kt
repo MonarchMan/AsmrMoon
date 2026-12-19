@@ -25,6 +25,37 @@ internal class PlayerState(private val app: MoonApp, private val scope: Coroutin
     val options = app.preferences.options.stateIn(scope, SharingStarted.Eagerly, Options())
 
     val timer = app.memory.timer.asStateFlow()
+    val videoAutoNext = app.memory.videoAutoNext.asStateFlow()
+    fun setVideoAutoNext(value: Boolean) = app.memory.setVideoAutoNext(value)
+
+    /** 用户确认后交给系统选择播放器。只传单项内容 URI 或刚解析的临时地址。 */
+    fun openExternal(activity: android.app.Activity, path: String, message: (String) -> Unit) {
+        val owner = app.account.username.value
+        scope.launch {
+            try {
+                val local = app.downloads.files.value[path]
+                val hls = dev.asmrmoon.util.media(path)?.kind == dev.asmrmoon.model.MediaType.HLS
+                if (app.memory.localOnly(path) && (hls || local == null)) {
+                    message("离线分片或缺失的文件无法交给其他播放器")
+                    return@launch
+                }
+                val uri = if (local != null && !hls) android.net.Uri.parse(local.uri)
+                    else android.net.Uri.parse(app.resolver.resolve(path))
+                if (activity.isFinishing || activity.isDestroyed || playback.value.path != path ||
+                    app.account.username.value != owner) return@launch
+                val intent = android.content.Intent(android.content.Intent.ACTION_VIEW).apply {
+                    setDataAndType(uri, if (hls) "application/vnd.apple.mpegurl" else "video/*")
+                    if (uri.scheme == "content") addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    putExtra("position", playback.value.controller?.currentPosition?.toInt() ?: 0)
+                }
+                activity.startActivity(android.content.Intent.createChooser(intent, "选择视频播放器"))
+                playback.value.controller?.pause()
+            } catch (e: Exception) {
+                ensureActive()
+                message("无法打开外部播放器，请检查文件和网络")
+            }
+        }
+    }
     fun setTimer(value: SleepTimer) { app.memory.timer.value = value }
     fun audioOnly(path: String) = app.memory.audioOnly(path)
     fun setAudioOnly(path: String, enabled: Boolean) = app.memory.setAudioOnly(path, enabled)
