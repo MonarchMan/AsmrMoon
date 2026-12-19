@@ -18,3 +18,16 @@ fun queuePaths(entries: List<MediaEntry>): List<String> =
 
 fun savedPosition(position: Long, completed: Boolean) =
     if (completed) 0L else position.coerceAtLeast(0L)
+
+/** 以当前作品开头随机排列其余作品，当前项不会因为打乱而被跳过。 */
+internal fun randomized(paths: List<String>, current: String): List<String> =
+    listOf(current) + paths.filterNot { it == current }.shuffled()
+
+/** 退出随机模式时恢复原序，移除的作品不复活，新加的作品按出现次序放在末尾。 */
+internal fun orderedPaths(original: List<String>, queue: List<String>): List<String> {
+    val rest = queue.toMutableSet()
+    return original.filter { rest.remove(it) } + rest
+}
+
+/** 已在当前项之前的作品移走后，当前下标也会前移。 */
+internal fun nextSlot(current: Int, from: Int) = if (from in 0 until current) current else current + 1

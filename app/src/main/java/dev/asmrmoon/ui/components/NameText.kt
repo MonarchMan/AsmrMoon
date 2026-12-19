@@ -25,12 +25,13 @@ internal fun NameText(
     text: String, modifier: Modifier = Modifier, color: Color = Color.Unspecified,
     fontSize: TextUnit = TextUnit.Unspecified, lineHeight: TextUnit = TextUnit.Unspecified,
     fontWeight: FontWeight? = null, textAlign: TextAlign? = null,
+    dragging: Boolean = false,
 ) {
     var clipped by remember(text) { mutableStateOf(false) }
     var shown by remember(text) { mutableStateOf(false) }
     Box(modifier, contentAlignment = if (textAlign == TextAlign.Center) Alignment.Center else Alignment.CenterStart) {
-        Text(text, Modifier.pointerInput(text, clipped) {
-            if (!clipped) return@pointerInput
+        Text(text, Modifier.pointerInput(text, clipped, dragging) {
+            if (!clipped || dragging) return@pointerInput
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false)
                 awaitLongPressOrCancellation(down.id) ?: return@awaitEachGesture

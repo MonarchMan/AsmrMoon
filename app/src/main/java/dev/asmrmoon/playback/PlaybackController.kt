@@ -69,7 +69,9 @@ class PlaybackController(private val app: MoonApp) : Player.Listener {
         val position = if (player.currentMediaItem?.mediaId == entry.path && player.playbackState != Player.STATE_ENDED) {
             player.currentPosition
         } else app.memory.position(entry.path)
-        player.setMediaItems(paths.map { queueItem(it, localOnly) }, index, position)
+        removed = null
+        val order = app.memory.newOrder(paths, entry.path)
+        player.setMediaItems(order.map { queueItem(it, localOnly) }, order.indexOf(entry.path), position)
         player.prepare()
         player.play()
     }
@@ -81,6 +83,48 @@ class PlaybackController(private val app: MoonApp) : Player.Listener {
         if (player.mediaItemCount == 0) player.pause()
         player.addMediaItem(queueItem(entry.path))
         return true
+    }
+
+    /** 移动已有条目或插入新作品，不打断当前播放或丢弃原离线来源。 */
+    fun playNext(entry: MediaEntry): Boolean {
+        val player = state.value.controller ?: return false
+        if (player.mediaItemCount == 0) return append(entry)
+        val current = player.currentMediaItemIndex
+        val from = indexOf(player, entry.path)
+        if (current == from) return false
+        val target = nextSlot(current, from)
+        if (from < 0) player.addMediaItem(target, queueItem(entry.path))
+        else if (from != target) player.moveMediaItem(from, target)
+        return true
+    }
+
+    private fun indexOf(player: Player, path: String) =
+        (0 until player.mediaItemCount).firstOrNull { player.getMediaItemAt(it).mediaId == path } ?: -1
+
+    /** 移动只改变队列顺序，不触发重新选曲。 */
+    fun move(from: Int, to: Int) {
+        val player = state.value.controller ?: return
+        if (from in 0 until player.mediaItemCount && to in 0 until player.mediaItemCount && from != to)
+            player.moveMediaItem(from, to)
+    }
+
+    private var removed: MediaItem? = null
+
+    /** 撤销只针对本轮最后移出的条目。 */
+    fun remove(path: String) {
+        val player = state.value.controller ?: return
+        val index = indexOf(player, path)
+        if (index < 0 || index == player.currentMediaItemIndex) return
+        // MediaController 跨会话读取的 MediaItem 可能不含 localConfiguration。
+        removed = queueItem(path, app.memory.localOnly(path))
+        player.removeMediaItem(index)
+    }
+
+    fun restore(path: String, index: Int) {
+        val player = state.value.controller ?: return
+        val item = removed?.takeIf { it.mediaId == path } ?: return
+        removed = null
+        if (indexOf(player, path) < 0) player.addMediaItem(index.coerceIn(0, player.mediaItemCount), item)
     }
 
     fun jump(index: Int) {

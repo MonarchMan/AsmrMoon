@@ -61,13 +61,25 @@ internal fun ResourceMenu(shell: Shell, item: MediaEntry, rows: List<MediaEntry>
             MenuPlacement.LONG_PRESS -> Unit
         }
         DropdownMenu(ui.actions === anchor, ::close) {
-            if (item.kind != MediaType.FOLDER && !item.unavailable) ActionItem(Icons.AutoMirrored.Rounded.PlaylistAdd, "加入队列") {
-                close()
-                shell.access(item) { ui.message(when {
-                    shell.playback.controller == null -> "正在连接播放服务"
-                    shell.vm.player.append(item) -> "已添加到播放队列"
-                    else -> "已在播放队列中"
-                }) }
+            if (item.kind != MediaType.FOLDER && !item.unavailable) {
+                ActionItem(Icons.AutoMirrored.Rounded.PlaylistAdd, "加入队列") {
+                    close()
+                    shell.access(item) { ui.message(when {
+                        shell.playback.controller == null -> "正在连接播放服务"
+                        shell.vm.player.append(item) -> "已添加到播放队列"
+                        else -> "已在播放队列中"
+                    }) }
+                }
+                // 当前作品不能插入自身之后，其他已排队的作品可直接提前。
+                if (item.path != shell.playback.path) ActionItem(Icons.Rounded.SkipNext, "下一首播放") {
+                    close()
+                    shell.access(item) { ui.message(when {
+                        shell.playback.controller == null -> "正在连接播放服务"
+                        !shell.vm.player.playNext(item) -> "已在播放队列中"
+                        shell.playback.path == null -> "已添加到播放队列"
+                        else -> "已设为下一首"
+                    }) }
+                }
             }
             ActionItem(Icons.Rounded.Info, "详情") {
                 close()

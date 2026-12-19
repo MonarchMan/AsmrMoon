@@ -5,6 +5,7 @@ import android.content.Intent
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.HttpDataSource
 import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.SystemClock
 import androidx.media3.common.*
 import androidx.media3.common.util.UnstableApi
@@ -39,7 +40,7 @@ class PlaybackService : MediaSessionService(), Player.Listener {
     private fun sample(seek: Boolean = false) {
         val id = player.currentMediaItem?.mediaId?.takeUnless { it in app.downloads.files.value }
         tracker.tick(SystemClock.elapsedRealtime(), id, player.currentPosition, player.duration,
-            player.isPlaying, id?.let(app.resolver::signature), player.shuffleModeEnabled, seek)
+            player.isPlaying, id?.let(app.resolver::signature), memory.randomOrder, seek)
         if (player.playbackState == Player.STATE_ENDED || player.playbackState == Player.STATE_IDLE) tracker.finish()
     }
 
@@ -48,6 +49,9 @@ class PlaybackService : MediaSessionService(), Player.Listener {
     private val failedDecoder = ConcurrentHashMap<String, String>()
     private var coverJob: Job? = null
     private var pendingCover: String? = null
+    private val failedTracks = FailedTracks()
+    private var pendingSkip: Job? = null
+    private var stablePlayback: Job? = null
 
     /** 只更新当前项的媒体元数据，换曲时丢弃迟到的封面。 */
     private fun updateCover() {
@@ -103,7 +107,7 @@ class PlaybackService : MediaSessionService(), Player.Listener {
         scope.launch {
             app.preferences.options.collect {
                 player.repeatMode = it.mode.mediaRepeatMode
-                player.shuffleModeEnabled = it.mode == Mode.RANDOM
+                memory.applyOrder(player, it.mode == Mode.RANDOM)
                 player.setPlaybackSpeed(it.speed)
             }
         }
@@ -140,6 +144,7 @@ class PlaybackService : MediaSessionService(), Player.Listener {
     }
 
     override fun onPlayerError(error: PlaybackException) {
+        pendingSkip?.cancel()
         // 1、部分硬解在初始化成功后才报错。每种 MIME 在本会话最多自动恢复一次。
         val decoder = generateSequence<Throwable>(error) { it.cause }.filterIsInstance<MediaCodecDecoderException>()
             .firstOrNull()?.codecInfo
@@ -155,12 +160,14 @@ class PlaybackService : MediaSessionService(), Player.Listener {
         // 2、穷尽候选后提供可操作的错误提示。
         val causes = generateSequence<Throwable>(error) { it.cause }
         val siteStatus = causes.filterIsInstance<SiteError>().firstOrNull()?.status
+            ?: causes.filterIsInstance<retrofit2.HttpException>().firstOrNull()?.code()
         val mediaStatus = causes.filterIsInstance<HttpDataSource.InvalidResponseCodeException>().firstOrNull()?.responseCode
+        val missing = causes.any { it is OfflineMissing }
         memory.error = when {
-            causes.any { it is OfflineMissing } -> "本地文件不可用，请刷新本地下载或重新下载"
+            missing -> "本地文件不可用，请刷新本地下载或重新下载"
             siteStatus == 403 || siteStatus == 401 -> "当前账号无权访问，请检查登录状态或会员权限"
             mediaStatus == 403 || mediaStatus == 401 -> "媒体地址已被拒绝，可重新获取后播放"
-            mediaStatus == 404 || mediaStatus == 410 -> "媒体文件暂不可用，可切换作品"
+            (siteStatus ?: mediaStatus) in setOf(404, 410) -> "媒体文件暂不可用，可切换作品"
             mediaStatus != null && mediaStatus in 500..599 -> "媒体服务暂时不可用，可从当前位置重试"
             else -> when (error.errorCode) {
                 PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
@@ -170,15 +177,62 @@ class PlaybackService : MediaSessionService(), Player.Listener {
                 else -> null
             }
         }
+        if (isTrackFailure(error.errorCode, siteStatus ?: mediaStatus, missing)) scheduleSkip(error)
+    }
+
+    /** 3、给用户留出手动重试时间。等待期间若换曲、重试、换账号或调整队列，旧错误不得接管新播放。 */
+    private fun scheduleSkip(error: PlaybackException) {
+        val current = player.currentMediaItem?.mediaId ?: return
+        val owner = app.account.username.value
+        val next = nextAfterFailure() ?: return
+        pendingSkip = scope.launch {
+            delay(1_200)
+            if (player.playerError !== error || player.currentMediaItem?.mediaId != current ||
+                app.account.username.value != owner || nextAfterFailure() != next) return@launch
+            if (!failedTracks.advance(current, next)) return@launch
+            pendingSkip = null
+            // 交给 Media3 决定下一首，保持随机与队尾行为；prepare 沿用当前播放意图。
+            player.seekToNextMediaItem()
+            player.prepare()
+        }
+    }
+
+    /** 仅在允许连续播放且下一项可用时返回目标路径。失去网络后仍可继续本机队列。 */
+    private fun nextAfterFailure(): String? {
+        if (!player.playWhenReady || player.playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE ||
+            player.repeatMode == Player.REPEAT_MODE_ONE || player.pauseAtEndOfMediaItems) return null
+        val timer = memory.timer.value
+        if (timer == SleepTimer.EndOfTrack || timer is SleepTimer.Deadline && timer.remaining(SystemClock.elapsedRealtime()) == 0L) return null
+        val index = player.nextMediaItemIndex
+        if (index == C.INDEX_UNSET || index == player.currentMediaItemIndex) return null
+        val next = player.getMediaItemAt(index).mediaId
+        if (next !in app.downloads.files.value) {
+            val manager = getSystemService(ConnectivityManager::class.java)
+            val network = manager.getNetworkCapabilities(manager.activeNetwork)
+            if (network?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) != true) return null
+        }
+        return next
+    }
+
+    /** 短暂进入 READY 后仍可能解码失败，连续正常播放五秒才清除跳过计数。 */
+    override fun onIsPlayingChanged(isPlaying: Boolean) {
+        stablePlayback?.cancel()
+        if (isPlaying) stablePlayback = scope.launch {
+            delay(5_000)
+            if (player.isPlaying) failedTracks.reset()
+        }
     }
 
     override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+        if (!playWhenReady) pendingSkip?.cancel()
         if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM) {
             memory.timer.compareAndSet(SleepTimer.EndOfTrack, SleepTimer.Off)
         }
     }
 
     override fun onPositionDiscontinuity(old: Player.PositionInfo, new: Player.PositionInfo, reason: Int) {
+        pendingSkip?.cancel()
+        if (reason == Player.DISCONTINUITY_REASON_AUTO_TRANSITION) failedTracks.reset()
         val previous = old.mediaItem?.mediaId
         if (previous != null) {
             tracker.tick(SystemClock.elapsedRealtime(), previous, old.positionMs, 0, player.isPlaying, null)

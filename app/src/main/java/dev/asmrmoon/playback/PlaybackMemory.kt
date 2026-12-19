@@ -36,6 +36,38 @@ class PlaybackMemory(context: Context) {
         videoPreferenceChanges.value++
     }
     var error: String? = null
+    // 随机顺序直接存入 Media3 时间线，控制器、锁屏和队列看到相同的下一首。
+    private var original: List<String>? = prefs.getString("originalOrder", null)?.let { json ->
+        val saved = JSONArray(json)
+        List(saved.length()) { saved.getString(it) }
+    }
+    internal val randomOrder get() = original != null
+    internal fun localOnly(path: String) = path in prefs.getStringSet("localOnly", emptySet()).orEmpty()
+
+    /** 新队列替换旧队列时记录来源顺序，避免操作当前队列影响原始目录。 */
+    internal fun newOrder(paths: List<String>, current: String): List<String> {
+        if (!randomOrder) return paths
+        original = paths
+        return randomized(paths, current)
+    }
+
+    /** 仅替换当前作品前后的内容，不重新准备正在播放的数据源，保留离线约束。 */
+    internal fun applyOrder(player: Player, random: Boolean) {
+        if (randomOrder == random) return
+        val items = List(player.mediaItemCount) { player.getMediaItemAt(it) }.associateBy { it.mediaId }
+        val paths = items.keys.toList()
+        val previous = original
+        original = if (random) paths else null
+        val current = player.currentMediaItem?.mediaId ?: return
+        val order = if (random) randomized(paths, current) else orderedPaths(previous.orEmpty(), paths)
+        val index = player.currentMediaItemIndex
+        val target = order.indexOf(current)
+        if (paths != order) {
+            player.replaceMediaItems(index + 1, paths.size, order.drop(target + 1).map(items::getValue))
+            player.replaceMediaItems(0, index, order.take(target).map(items::getValue))
+        }
+        save(player, queueChanged = true)
+    }
     val timer = MutableStateFlow<SleepTimer>(SleepTimer.Off)
     fun position(path: String) = prefs.getLong("position:$path", 0L)
 
@@ -59,6 +91,7 @@ class PlaybackMemory(context: Context) {
                         if (item.localConfiguration?.uri?.authority == "offline") offline.add(item.mediaId)
                     }
                     putStringSet("localOnly", offline)
+                    putString("originalOrder", original?.let { JSONArray(it).toString() })
                     val json = paths.toString()
                     if (prefs.getString("paths", null) != json) putString("paths", json)
                 }

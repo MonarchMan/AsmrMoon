@@ -23,7 +23,6 @@ import dev.asmrmoon.domain.authorOf
 import dev.asmrmoon.model.Mode
 import dev.asmrmoon.model.title
 import dev.asmrmoon.playback.SleepTimer
-import dev.asmrmoon.playback.queueItem
 import dev.asmrmoon.ui.components.Glyph
 import dev.asmrmoon.ui.components.Label
 import dev.asmrmoon.ui.components.MoonArt
@@ -109,9 +108,11 @@ internal fun PlayerSheet(shell: Shell, panel: Panel) {
 @Composable
 internal fun QueueContent(shell: Shell, compact: Boolean = false, close: () -> Unit) {
     val state = shell.playback
-    val player = state.controller ?: return
-    val options by shell.vm.player.options.collectAsStateWithLifecycle()
+    if (state.controller == null) return
+    val player = shell.vm.player
+    val options by player.options.collectAsStateWithLifecycle()
     val list = rememberLazyListState(state.index.coerceAtLeast(0))
+    val drag = rememberQueueDrag(list, state.queue)
     var removed by remember { mutableStateOf<Pair<Int, String>?>(null) }
     Row(verticalAlignment = Alignment.CenterVertically) {
         if (compact) {
@@ -122,12 +123,12 @@ internal fun QueueContent(shell: Shell, compact: Boolean = false, close: () -> U
         } else TextButton({ shell.panel(Panel.ModePicker) }) {
             Icon(options.mode.icon, null)
             Spacer(Modifier.width(6.dp))
-            Text(if (options.mode == Mode.RANDOM) "随机播放 · 原列表" else options.mode.title)
+            Text(options.mode.title)
         }
         if (!compact) Spacer(Modifier.weight(1f))
         removed?.let { (index, path) ->
             val undo = {
-                if (path !in state.queue) player.addMediaItem(index.coerceAtMost(player.mediaItemCount), queueItem(path))
+                if (path !in state.queue) player.restore(path, index)
                 removed = null
             }
             if (compact) Glyph(Icons.AutoMirrored.Rounded.Undo, "撤销移除", action = undo)
@@ -136,26 +137,33 @@ internal fun QueueContent(shell: Shell, compact: Boolean = false, close: () -> U
         if (compact) Glyph(Icons.Rounded.Close, "关闭队列", action = close)
     }
     LazyColumn(state = list, modifier = Modifier.heightIn(max = 460.dp)) {
-        itemsIndexed(state.queue, key = { _, path -> path }) { index, path ->
+        itemsIndexed(drag.preview, key = { _, path -> path }) { index, path ->
             val entry = media(path) ?: return@itemsIndexed
-            val current = index == state.index
-            Row(Modifier.animateItem().fillMaxWidth().clip(RoundedCornerShape(14.dp))
-                .then(if (current) Modifier.background(selectedSurface(colors.surface)) else Modifier)
-                .clickable { shell.vm.player.jump(index); close() }.heightIn(min = if (compact) 48.dp else 64.dp).padding(start = 8.dp),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (!compact) MoonArt(entry, Modifier.size(44.dp))
-                Column(Modifier.weight(1f)) {
-                    NameText(entry.title,
-                        color = if (current) colors.primary else colors.onSurface)
-                    if (!compact) Label(listOfNotNull(if (current) "当前作品" else (index + 1).toString(), authorOf(entry)?.name).joinToString(" · "))
+            // 播放器保留自己的时间线下标。预览、随机与顺序队列都按路径高亮当前项。
+            val current = path == state.path
+            val moving = path == drag.active
+            val motion = if (moving) drag.floating(path) else Modifier.animateItem()
+            Row(queueReorder(drag, path, index, player).then(motion).fillMaxWidth().clip(RoundedCornerShape(14.dp)).then(when {
+                moving -> Modifier.background(colors.surfaceVariant)
+                current -> Modifier.background(selectedSurface(colors.surface))
+                else -> Modifier
+            }), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.weight(1f).clickable(enabled = drag.active == null) { player.jump(index); close() }
+                    .heightIn(min = if (compact) 48.dp else 64.dp).padding(start = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (!compact) MoonArt(entry, Modifier.size(44.dp))
+                    Column(Modifier.weight(1f)) {
+                        NameText(entry.title, color = if (current) colors.primary else colors.onSurface,
+                            dragging = moving)
+                        if (!compact) Label(listOfNotNull(if (current) "当前作品" else (index + 1).toString(),
+                            authorOf(entry)?.name).joinToString(" · "))
+                    }
                 }
                 if (current) Icon(Icons.Rounded.GraphicEq, "当前作品",
-                    if (compact) Modifier.padding(horizontal = 12.dp) else Modifier, tint = colors.primary)
-                else Glyph(Icons.Rounded.Close, "移出队列") {
-                    if (index != player.currentMediaItemIndex && index < player.mediaItemCount && player.getMediaItemAt(index).mediaId == path) {
-                        removed = index to path
-                        player.removeMediaItem(index)
-                    }
+                    Modifier.padding(horizontal = 12.dp), tint = colors.primary)
+                else Glyph(Icons.Rounded.Close, "移出队列", enabled = drag.active == null) {
+                    removed = index to path
+                    player.remove(path)
                 }
             }
         }
