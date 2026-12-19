@@ -70,6 +70,13 @@ internal fun PlayerSheet(shell: Shell, panel: Panel) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(panel.title + if (panel == Panel.Queue) " · " + state.queue.size else "",
                     Modifier.weight(1f), fontSize = 21.sp, fontWeight = FontWeight.Bold)
+                if (panel == Panel.Queue && state.queue.isNotEmpty()) {
+                    var selection by remember { mutableStateOf<List<String>?>(null) }
+                    Glyph(Icons.Rounded.LibraryAdd, "保存到歌单") { selection = state.queue }
+                    selection?.let { paths ->
+                        dev.asmrmoon.ui.library.AddToPlaylist(shell, paths) { selection = null }
+                    }
+                }
                 Glyph(Icons.Rounded.Close, "关闭", action = ::close)
             }
             if (panel == Panel.Queue) QueueContent(shell, close = ::close)

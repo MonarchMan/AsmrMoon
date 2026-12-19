@@ -58,15 +58,16 @@ class PlaybackController(private val app: MoonApp) : Player.Listener {
         )
     }
 
-    fun start(entry: MediaEntry, rows: List<MediaEntry>, localOnly: Boolean = false) {
+    fun start(entry: MediaEntry, rows: List<MediaEntry>, localOnly: Boolean = false, fromStart: Boolean = false) {
         val player = state.value.controller ?: return
         val paths = queuePaths(rows)
         val index = paths.indexOf(entry.path)
         if (index < 0) return
         // 相同队列沿用缓冲、随机顺序与本曲进度，重新点播暂停项只恢复播放。
-        if (!localOnly && paths == state.value.queue && player.playerError == null &&
+        if (!fromStart && !localOnly && paths == state.value.queue && player.playerError == null &&
             paths.none { it in app.downloads.files.value }) { jump(index); return }
-        val position = if (player.currentMediaItem?.mediaId == entry.path && player.playbackState != Player.STATE_ENDED) {
+        val position = if (fromStart) 0L
+        else if (player.currentMediaItem?.mediaId == entry.path && player.playbackState != Player.STATE_ENDED) {
             player.currentPosition
         } else app.memory.position(entry.path)
         removed = null

@@ -53,6 +53,7 @@ class MoonApp : Application(), ImageLoaderFactory {
     val media by lazy { MediaRepository(account.api) }
     val favorites by lazy { FavoriteRepository(library) }
     val history by lazy { HistoryRepository(this) }
+    internal val playlists by lazy { dev.asmrmoon.data.repository.PlaylistRepository(this) }
     val preferences by lazy { AppPreferences(this) }
     val memory by lazy { PlaybackMemory(this) }
 }

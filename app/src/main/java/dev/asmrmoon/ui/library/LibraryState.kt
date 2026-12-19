@@ -11,6 +11,7 @@ internal class LibraryState(private val app: MoonApp, private val scope: Corouti
 
     val recent = app.history.recent
     fun clearRecent() = app.history.clearRecent()
+    fun removeRecent(path: String) = app.history.remove(path)
     fun resumeAt(path: String) = app.memory.position(path)
 
     val site = SiteState(scope, SiteFavoriteRepository(app.account.api), app.favorites::setFavorite)

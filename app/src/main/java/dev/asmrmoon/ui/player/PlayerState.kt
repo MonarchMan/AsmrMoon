@@ -67,7 +67,8 @@ internal class PlayerState(private val app: MoonApp, private val scope: Coroutin
     fun restore(path: String, index: Int) = connection.restore(path, index)
     fun jump(index: Int) = connection.jump(index)
 
-    fun play(entry: MediaEntry, rows: List<MediaEntry>, localOnly: Boolean = false) = connection.start(entry, rows, localOnly)
+    fun play(entry: MediaEntry, rows: List<MediaEntry>, localOnly: Boolean = false, fromStart: Boolean = false) =
+        connection.start(entry, rows, localOnly, fromStart)
 
     fun cycleMode() {
         scope.launch { app.preferences.cycleMode() }

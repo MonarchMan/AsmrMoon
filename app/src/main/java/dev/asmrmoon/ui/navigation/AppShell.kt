@@ -105,10 +105,11 @@ internal class Shell(val vm: MoonViewModel, val nav: NavHostController, val play
     fun details(entry: MediaEntry, rows: List<MediaEntry>, cloud: Boolean = false) {
         ui.detail = DetailSource(entry, rows, cloud)
     }
-    fun start(entry: MediaEntry, rows: List<MediaEntry>) = access(entry) {
+    fun start(entry: MediaEntry, rows: List<MediaEntry>, fromStart: Boolean = false) = access(entry) {
         if (playback.controller == null) { ui.message("正在连接播放服务"); return@access }
         ui.thumbnail = entry
-        vm.player.play(entry, rows.filter { it.restriction == null || (it.restriction.reason == "password" && it.path in vm.unlocked.value) })
+        vm.player.play(entry, rows.filter { it.restriction == null || (it.restriction.reason == "password" && it.path in vm.unlocked.value) },
+            fromStart = fromStart)
         ui.expanded = true
     }
     /** 本地入口仅构建离线队列，失效后也不自动消耗流量。 */
@@ -367,6 +368,10 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, inboxRequest: B
                                     moonPage(nav, "devices") { dev.asmrmoon.ui.account.DeviceScreen(latest) }
                                     moonPage(nav, "login/{target}") { e ->
                                         LoginScreen(latest, e.arguments?.getString("target") == "site")
+                                    }
+                                    moonPage(nav, "playlists") { dev.asmrmoon.ui.library.PlaylistsScreen(latest) }
+                                    moonPage(nav, "playlists/{id}") { e ->
+                                        dev.asmrmoon.ui.library.PlaylistScreen(latest, e.arguments?.getString("id").orEmpty())
                                     }
                                     moonPage(nav, "library/{type}") { e ->
                                         LibraryScreen(latest, e.arguments?.getString("type").orEmpty(), latestFavorites)

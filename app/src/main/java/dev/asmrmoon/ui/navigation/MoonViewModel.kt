@@ -86,6 +86,7 @@ class MoonViewModel(application: android.app.Application) : AndroidViewModel(app
     internal val settings = SettingsState(app, viewModelScope)
     internal val player = PlayerState(app, viewModelScope)
     internal val library = LibraryState(app, viewModelScope)
+    internal val playlists = dev.asmrmoon.ui.library.PlaylistState(app, viewModelScope)
     internal val account = AccountState(app, viewModelScope) { player.playback.value.controller?.stop() }
     internal val batches = dev.asmrmoon.ui.world.BatchRequests(app, viewModelScope, library) { account.authBusy.value }
     internal val catalog = CatalogRepository(app.account)

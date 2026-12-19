@@ -12,12 +12,23 @@ class HistoryRepository(context: Context) {
         val array = JSONArray(prefs.getString("recent", "[]") ?: "[]")
         return List(array.length()) { array.getString(it) }.filter { it.startsWith('/') }
     }
+    // 同一曲目缓冲或拖动时不重新写回用户刚移除的记录，换曲后重新允许写入。
+    private var lastPlaying: String? = null
     fun record(path: String) {
+        if (lastPlaying == path) return
+        lastPlaying = path
         if (recent.value.firstOrNull() == path) return
         val paths = (listOf(path) + recent.value.filterNot { it == path }).take(150)
         prefs.edit { putString("recent", JSONArray(paths).toString()) }
         recent.value = paths
     }
+    /** 仅移除记录，播放断点与下载文件保留。 */
+    fun remove(path: String) {
+        val remaining = recent.value - path
+        prefs.edit { putString("recent", JSONArray(remaining).toString()) }
+        recent.value = remaining
+    }
+
     fun clearRecent() {
         prefs.edit { remove("recent") }
         recent.value = emptyList()

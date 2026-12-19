@@ -100,6 +100,9 @@ internal fun MineScreen(shell: Shell) {
                     if (user == null) shell.account(true) else shell.nav.navigate("library/site")
                 }
                 GroupDivider()
+                val playlists by vm.playlists.items.collectAsStateWithLifecycle()
+                MenuRow(Icons.AutoMirrored.Rounded.QueueMusic, "我的歌单", playlists.size.toString()) { shell.nav.navigate("playlists") }
+                GroupDivider()
                 MenuRow(Icons.Rounded.History, "播放历史", recent.size.toString()) { shell.nav.navigate("library/history") }
                 GroupDivider()
                 MenuRow(Icons.Rounded.Download, "本地下载",

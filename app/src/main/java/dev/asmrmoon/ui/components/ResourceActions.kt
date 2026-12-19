@@ -27,6 +27,10 @@ import dev.asmrmoon.ui.theme.colors
 /** 作者头像只提供长按锚点，作品角标与常规列表按钮共用菜单。 */
 internal enum class MenuPlacement { BUTTON, CORNER, LONG_PRESS }
 
+/** 仅在对应资料库页面显示专属操作，避免从本地收藏误删站点收藏。 */
+internal enum class LibrarySection { HISTORY, FAVORITES }
+internal val LocalLibrarySection = staticCompositionLocalOf<LibrarySection?> { null }
+
 /** 每个条目持有独立锚点。同一作品出现在多个列表时，仅展开被操作的菜单。 */
 @Composable
 internal fun ResourceMenu(shell: Shell, item: MediaEntry, rows: List<MediaEntry>, cloud: Boolean = false,
@@ -35,6 +39,8 @@ internal fun ResourceMenu(shell: Shell, item: MediaEntry, rows: List<MediaEntry>
     val ui = shell.ui
     val files by shell.vm.offline.collectAsStateWithLifecycle()
     val saved = files[item.path]
+    var adding by remember(item.path) { mutableStateOf(false) }
+    if (adding) dev.asmrmoon.ui.library.AddToPlaylist(shell, listOf(item.path)) { adding = false }
     var deleting by remember(item.path) { mutableStateOf(false) }
     var subscribing by remember(item.path) { mutableStateOf(false) }
     if (subscribing) {
@@ -80,13 +86,32 @@ internal fun ResourceMenu(shell: Shell, item: MediaEntry, rows: List<MediaEntry>
                         else -> "已设为下一首"
                     }) }
                 }
+                ActionItem(Icons.Rounded.LibraryAdd, "加入歌单") {
+                    close()
+                    shell.access(item) { adding = true }
+                }
+            }
+            val section = LocalLibrarySection.current
+            if (section == LibrarySection.HISTORY) {
+                ActionItem(Icons.Rounded.Replay, "从头播放") {
+                    close()
+                    shell.start(item, rows, fromStart = true)
+                }
+                ActionItem(Icons.Rounded.History, "移除记录") {
+                    close()
+                    shell.vm.library.removeRecent(item.path)
+                    ui.message("已移除播放记录，保留播放进度")
+                }
             }
             ActionItem(Icons.Rounded.Info, "详情") {
                 close()
                 if (player) ui.selectPlayerTab(0) else shell.details(item, rows, cloud)
             }
             val liked = favoriteChecked(shell, item, cloud)
-            ActionItem(if (liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, if (liked) "取消收藏" else "收藏") {
+            if (section == LibrarySection.FAVORITES) ActionItem(Icons.Rounded.Favorite, "取消本地收藏") {
+                close()
+                shell.vm.library.favorite(item, false)
+            } else ActionItem(if (liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, if (liked) "取消收藏" else "收藏") {
                 close(); shell.favorite(item, cloud)
             }
             if (saved != null) ActionItem(Icons.Rounded.DeleteOutline, "删除下载") {

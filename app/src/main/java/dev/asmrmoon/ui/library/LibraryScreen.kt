@@ -13,6 +13,11 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.asmrmoon.model.MediaEntry
 import dev.asmrmoon.ui.components.Label
+import dev.asmrmoon.ui.components.LibrarySection
+import dev.asmrmoon.ui.components.LocalLibrarySection
+import dev.asmrmoon.domain.DirectoryOrder
+import dev.asmrmoon.domain.orderDirectory
+import dev.asmrmoon.domain.authorOf
 import dev.asmrmoon.ui.components.PageList
 import dev.asmrmoon.ui.components.RememberGridAnchor
 import dev.asmrmoon.ui.components.RetryHint
@@ -50,7 +55,15 @@ internal fun LibraryScreen(shell: Shell, type: String, favorites: List<MediaEntr
         catch (e: Exception) { if (e is CancellationException) throw e; peopleError = describe(e) }
         finally { loadingPeople = false }
     }
-    val rows = when { type == "history" -> localHistory; cloud -> site.entries; online -> emptyList(); else -> favorites }
+    var sort by rememberSaveable { mutableIntStateOf(0) }
+    val local = remember(favorites, sort) {
+        when (sort) {
+            1 -> orderDirectory(favorites, DirectoryOrder.NAME, false)
+            2 -> favorites.sortedBy { authorOf(it)?.name.orEmpty().lowercase() }
+            else -> favorites
+        }
+    }
+    val rows = when { type == "history" -> localHistory; cloud -> site.entries; online -> emptyList(); else -> local }
     LaunchedEffect(cloud, user) { if (cloud) vm.library.site.enter() }
     if (confirm) AlertDialog(onDismissRequest = { confirm = false }, title = { Text("清空本机播放历史？") },
         text = { Text("仅移除本机播放记录，保留收藏和断点。") },
@@ -63,64 +76,72 @@ internal fun LibraryScreen(shell: Shell, type: String, favorites: List<MediaEntr
     val drag = remember(ordering, rows) { FavoriteDrag() }
     FollowDrag(drag, list)
     if (!authors) RememberGridAnchor(list, columns, if (type == "history") 0 else 1, rows.size)
-    val selection = "$online/$authors/${vm.library.site.author}"
+    val selection = "$online/$authors/$sort/${vm.library.site.author}"
     var previous by rememberSaveable { mutableStateOf(selection) }
     LaunchedEffect(selection) {
         if (previous != selection) { previous = selection; list.scrollToItem(0) }
     }
     androidx.activity.compose.BackHandler(ordering) { ordering = false }
-    PageList(shell, if (type == "history") "播放历史" else "我的收藏", true, {
-        if (type == "history" && rows.isNotEmpty()) TextButton({ confirm = true }) { Text("清空") }
-        if (cloud && !authors && vm.library.site.author == null && rows.size > 1)
-            TextButton({ ordering = !ordering }, enabled = !site.loading) { Text(if (ordering) "完成" else "排序") }
-    }, list = list, refreshing = cloud && (if (authors) loadingPeople else site.loading && !site.paging), refresh = when {
-        !cloud || ordering -> null
-        authors -> ({ updatePeople++ })
-        else -> ({ vm.library.site.load(true) })
-    }) {
-        if (type != "history") item {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                SegmentedPicker(listOf("本地收藏", "站点收藏"), if (online) 1 else 0) {
-                    if (it == 1 && user == null) shell.account(true) else online = it == 1
-                }
-                if (cloud) Row(verticalAlignment = Alignment.CenterVertically) {
-                    SegmentedPicker(listOf("作品", "作者"), if (authors) 1 else 0) { authors = it == 1 }
-                    if (!authors && vm.library.site.author != null)
-                        TextButton({ vm.library.site.filter(null) }) {
-                            Text("清除 · ${vm.library.site.author}", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                }
-                if (ordering) Label("拖动左侧手柄调整顺序，点右侧箭头置顶", lines = 2)
-            }
-        }
-        if (cloud && authors) {
-            items(people.orEmpty()) { person ->
-                TextButton({
-                    vm.library.site.filter(person.author)
-                    authors = false
-                }, Modifier.fillMaxWidth().heightIn(min = 56.dp)) {
-                    Text(person.author.orEmpty().ifBlank { "未知作者" }, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Label("${person.count} 个作品")
+    val section = when {
+        type == "history" -> LibrarySection.HISTORY
+        !online -> LibrarySection.FAVORITES
+        else -> null
+    }
+    CompositionLocalProvider(LocalLibrarySection provides section) {
+        PageList(shell, if (type == "history") "播放历史" else "我的收藏", true, {
+            if (type == "history" && rows.isNotEmpty()) TextButton({ confirm = true }) { Text("清空") }
+            if (cloud && !authors && vm.library.site.author == null && rows.size > 1)
+                TextButton({ ordering = !ordering }, enabled = !site.loading) { Text(if (ordering) "完成" else "排序") }
+        }, list = list, refreshing = cloud && (if (authors) loadingPeople else site.loading && !site.paging), refresh = when {
+            !cloud || ordering -> null
+            authors -> ({ updatePeople++ })
+            else -> ({ vm.library.site.load(true) })
+        }) {
+            if (type != "history") item {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    SegmentedPicker(listOf("本地收藏", "站点收藏"), if (online) 1 else 0) {
+                        if (it == 1 && user == null) shell.account(true) else online = it == 1
+                    }
+                    if (!online && favorites.size > 1) SegmentedPicker(listOf("最近收藏", "名称", "作者"), sort) { sort = it }
+                    if (cloud) Row(verticalAlignment = Alignment.CenterVertically) {
+                        SegmentedPicker(listOf("作品", "作者"), if (authors) 1 else 0) { authors = it == 1 }
+                        if (!authors && vm.library.site.author != null)
+                            TextButton({ vm.library.site.filter(null) }) {
+                                Text("清除 · ${vm.library.site.author}", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                    }
+                    if (ordering) Label("拖动左侧手柄调整顺序，点右侧箭头置顶", lines = 2)
                 }
             }
-            item {
-                if (peopleError != null) RetryHint(peopleError.orEmpty())
-                else if (!loadingPeople && people?.isEmpty() == true) Label("暂无收藏作者")
-            }
-        } else {
-            if (ordering) orderRows(rows, list, vm.library.site, drag)
-            // 历史只显示有效断点。没有断点时也关闭列表行默认的作者副标题。
-            else resources(rows, shell, columns, cloud, showAuthor = type != "history") { row ->
-                if (type == "history") vm.library.resumeAt(row.path).takeIf { it > 0 }?.let { "已听 " + clock(it) }
-                else if (cloud && row.kind == dev.asmrmoon.model.MediaType.FOLDER) "系列" else null
-            }
-            item {
-                when {
-                    online && user == null -> TextButton({ shell.account() }) { Text("登录查看站点收藏") }
-                    cloud && site.loading -> if (site.paging) LinearProgressIndicator(Modifier.fillMaxWidth())
-                    cloud && site.error != null -> RetryHint(site.error.orEmpty())
-                    cloud && site.cursor != null -> TextButton({ vm.library.site.load() }) { Text("加载更多") }
-                    rows.isEmpty() -> Label(if (type == "history") "暂无播放历史" else "暂无收藏")
+            if (cloud && authors) {
+                items(people.orEmpty()) { person ->
+                    TextButton({
+                        vm.library.site.filter(person.author)
+                        authors = false
+                    }, Modifier.fillMaxWidth().heightIn(min = 56.dp)) {
+                        Text(person.author.orEmpty().ifBlank { "未知作者" }, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Label("${person.count} 个作品")
+                    }
+                }
+                item {
+                    if (peopleError != null) RetryHint(peopleError.orEmpty())
+                    else if (!loadingPeople && people?.isEmpty() == true) Label("暂无收藏作者")
+                }
+            } else {
+                if (ordering) orderRows(rows, list, vm.library.site, drag)
+                // 历史只显示有效断点。没有断点时也关闭列表行默认的作者副标题。
+                else resources(rows, shell, columns, cloud, showAuthor = type != "history") { row ->
+                    if (type == "history") vm.library.resumeAt(row.path).takeIf { it > 0 }?.let { "已听 " + clock(it) }
+                    else if (cloud && row.kind == dev.asmrmoon.model.MediaType.FOLDER) "系列" else null
+                }
+                item {
+                    when {
+                        online && user == null -> TextButton({ shell.account() }) { Text("登录查看站点收藏") }
+                        cloud && site.loading -> if (site.paging) LinearProgressIndicator(Modifier.fillMaxWidth())
+                        cloud && site.error != null -> RetryHint(site.error.orEmpty())
+                        cloud && site.cursor != null -> TextButton({ vm.library.site.load() }) { Text("加载更多") }
+                        rows.isEmpty() -> Label(if (type == "history") "暂无播放历史" else "暂无收藏")
+                    }
                 }
             }
         }
