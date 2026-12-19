@@ -94,10 +94,9 @@ internal fun MineScreen(shell: Shell) {
                 Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null)
             }
             Group {
-                MenuRow(Icons.Rounded.FavoriteBorder, "本地收藏", shell.liked.size.toString(), roseTint) { shell.nav.navigate("library/local") }
-                GroupDivider()
-                MenuRow(Icons.Rounded.CloudQueue, "站点收藏", tint = skyTint) {
-                    if (user == null) shell.account(true) else shell.nav.navigate("library/site")
+                // 统一从本地标签进入，游客也能直接查看。站点收藏按页加载，入口不显示单侧数量。
+                MenuRow(Icons.Rounded.FavoriteBorder, "我的收藏", tint = roseTint) {
+                    shell.nav.navigate("library/local") { launchSingleTop = true }
                 }
                 GroupDivider()
                 val playlists by vm.playlists.items.collectAsStateWithLifecycle()

@@ -38,7 +38,8 @@ internal fun LibraryScreen(shell: Shell, type: String, favorites: List<MediaEntr
     val history by vm.library.recent.collectAsStateWithLifecycle()
     val site by vm.library.site.list.collectAsStateWithLifecycle()
     val localHistory = remember(history) { history.mapNotNull(::media) }
-    var online by rememberSaveable { mutableStateOf(type == "site") }
+    // 游客登录成功后同一栈条目的来源会从 local 变为 site。只重置来源标签，保留本地搜索和排序。
+    var online by key(type) { rememberSaveable { mutableStateOf(type == "site") } }
     var confirm by remember { mutableStateOf(false) }
     val cloud = online && user != null
     var authors by rememberSaveable(cloud) { mutableStateOf(false) }
