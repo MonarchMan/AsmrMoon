@@ -16,10 +16,19 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import dev.asmrmoon.ui.navigation.Shell
 import dev.asmrmoon.ui.theme.colors
+
+/** 横屏键盘可能只给正文留下一个输入框的高度，编辑期间让标题暂时让出这一行。 */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun compactSearch(focused: Boolean): Boolean {
+    val size = LocalWindowInfo.current.containerSize
+    return focused && size.width > size.height && WindowInsets.isImeVisible
+}
 
 /** 本机资源原地过滤，不向站点发起搜索，也不写入站点搜索历史。 */
 @OptIn(ExperimentalLayoutApi::class)

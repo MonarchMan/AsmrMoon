@@ -43,6 +43,7 @@ import dev.asmrmoon.model.MediaType
 import dev.asmrmoon.ui.components.Glyph
 import dev.asmrmoon.ui.components.NameText
 import dev.asmrmoon.ui.components.compactHeader
+import dev.asmrmoon.ui.components.compactSearch
 import dev.asmrmoon.ui.library.LibraryTarget
 import dev.asmrmoon.data.remote.dto.SiteLabel
 import dev.asmrmoon.ui.theme.PageLight
@@ -179,7 +180,7 @@ internal fun BrowseScreen(shell: Shell, location: Location, directory: BrowseVie
     Box(Modifier.fillMaxSize().onGloballyPositioned { pageLayout = it }.then(dismissOnBlank)) {
         Column(Modifier.fillMaxSize().then(if (root) Modifier.pageLight(PageLight.World, list) else Modifier)
             .padding(horizontal = if (root) 19.dp else 16.dp)) {
-            if (!selecting) Header(title, if (root) null else if (expanded) ::closeSearch else shell::back, compact) {
+            if (!selecting && !compactSearch(focused)) Header(title, if (root) null else if (expanded) ::closeSearch else shell::back, compact) {
                 if ((!expanded || search) && state.entries.isNotEmpty()) {
                     Glyph(Icons.Rounded.Checklist, "多选", !busy && (!search || state.location == target)) {
                         focused = false

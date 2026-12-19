@@ -32,10 +32,11 @@ internal fun PlayerBackdrop(modifier: Modifier) {
         CanvasDrawScope().draw(this, layoutDirection, Canvas(sunset), Size(width.toFloat(), height.toFloat())) {
             drawSunset()
         }
-        // 2、上半部保留落日光晕，标题与控制区逐渐压暗，不透出底层列表。
+        // 2、状态栏与顶栏共用连续渐变，顶部压暗以衬托白色图标，向下逐渐显出落日光晕。
         val base = if (night) Color(0xff10111e) else Color(0xff211a32)
         val glow = if (night) Color(0xffbe9cf5) else Color(0xffffbb98)
-        val veil = Brush.verticalGradient(0f to base.copy(alpha = .69f), .30f to base.copy(alpha = .24f),
+        val veil = Brush.verticalGradient(0f to base.copy(alpha = .82f), .12f to base.copy(alpha = .60f),
+            .30f to base.copy(alpha = .24f),
             .50f to base.copy(alpha = .70f), .72f to base.copy(alpha = .96f), 1f to base)
         val halo = Brush.radialGradient(listOf(glow.copy(alpha = .38f), glow.copy(alpha = 0f)),
             center = Offset(size.width * .78f, size.height * .24f), radius = size.minDimension * .78f)

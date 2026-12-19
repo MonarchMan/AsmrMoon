@@ -20,7 +20,7 @@
 
 [PlaybackQueue](../../app/src/main/java/dev/asmrmoon/playback/PlaybackQueue.kt) 提供队列筛选和完成位置规则，[SleepTimer](../../app/src/main/java/dev/asmrmoon/playback/SleepTimer.kt) 定义定时状态。播放顺序由 Media3 时间线管理，不另建并行队列。唱片外框与中心轴在绘制层缓存，只有封面图层随播放状态旋转。完整播放器点击模式按钮时，AppPreferences 在一次 DataStore 事务内切换到下一个模式。播放服务订阅同一份设置，不重建队列。目标将 PlayerBar 中分散的播放调用收敛到控制入口，保留视频渲染所需的 Player 绑定。
 
-播放器的普通视频、全屏和系统画中画共用一个 MediaController。AppShell 切换视频输出位置，Activity 管理画中画参数，全屏展示层管理系统栏和方向。PlaybackMemory 按逻辑路径保存画面偏好。PlaybackService 在存在受支持的音轨时按偏好停用视频轨道，恢复画面时重新启用。服务保留约 30 秒的回退缓冲，按关键帧边界回收。解码器初始化失败时 Media3 尝试后备解码器，运行中失败且存在候选时，每种 MIME 在同一服务内最多自动重新准备一次。PlaybackService 使用本地缓存帧生成带月亮角标的媒体元数据封面。
+播放器的普通视频、全屏和系统画中画共用一个 MediaController。AppShell 切换视频输出位置，并通过 SystemBarAppearance 统一管理系统栏。横屏手势导航只隐藏底部手势条，全屏隐藏全部系统栏。退出全屏时按当前窗口恢复，画中画期间交给系统处理。Activity 管理画中画参数，全屏展示层管理播放方向。PlaybackMemory 按逻辑路径保存画面偏好。PlaybackService 在存在受支持的音轨时按偏好停用视频轨道，恢复画面时重新启用。服务保留约 30 秒的回退缓冲，按关键帧边界回收。解码器初始化失败时 Media3 尝试后备解码器，运行中失败且存在候选时，每种 MIME 在同一服务内最多自动重新准备一次。PlaybackService 使用本地缓存帧生成带月亮角标的媒体元数据封面。
 
 [StreamLoadControl](../../app/src/main/java/dev/asmrmoon/playback/StreamLoadControl.kt) 根据实际选中的轨道与系统网络计费状态管理向前缓冲。非计费网络的视频目标为 90 秒，低于 60 秒时恢复补充，倍速播放时由 Media3 调整补充阈值。计费状态未知、计费网络、音频及仅听模式沿用 50 秒目标。达到内存阈值可提前停载，分片边界会带来少量偏差。切换网络时保留已读内容，起播和重新缓冲沿用 Media3 的门槛。
 

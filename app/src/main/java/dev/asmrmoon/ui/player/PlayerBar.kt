@@ -294,9 +294,10 @@ internal fun SeekBar(state: PlaybackState, player: Player, inlineTime: Boolean =
     }
 }
 
+/** 播放详情的两个标签共用整张山水底图，只有交互内容避让系统栏。 */
 @Composable
 internal fun FullPlayer(shell: Shell, item: MediaEntry, progress: State<Float>, dragFraction: MutableFloatState,
-    audioOnly: Boolean, detached: Boolean, setAudioOnly: (Boolean) -> Unit) {
+    audioOnly: Boolean, detached: Boolean, wide: Boolean, contentInsets: WindowInsets, setAudioOnly: (Boolean) -> Unit) {
     val openness by progress
     val state = shell.playback
     val player = state.controller ?: return
@@ -357,8 +358,9 @@ internal fun FullPlayer(shell: Shell, item: MediaEntry, progress: State<Float>, 
             translationY = size.height * (1f - openness) + offset * openness
         }
         .onPlaced { cover?.playerRoot = it }
-        .padding(horizontal = 5.dp, vertical = 4.dp)
-        .pageSurface(player = true) { 1f - openness + offset / (320f * density) }
+        // 顶部延伸至透明状态栏背后，竖屏仅在侧边和底部保留卡片阴影。
+        .then(if (wide) Modifier else Modifier.padding(start = 5.dp, end = 5.dp, bottom = 4.dp))
+        .pageSurface(player = !wide) { 1f - openness + offset / (320f * density) }
     ) {
         PlayerBackdrop(Modifier.matchParentSize())
         val landscape = maxWidth > maxHeight && maxWidth >= 600.dp
@@ -376,7 +378,9 @@ internal fun FullPlayer(shell: Shell, item: MediaEntry, progress: State<Float>, 
                 }
             }
         }
-        Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+        val margins = PaddingValues(horizontal = 16.dp)
+        Column(Modifier.fillMaxSize().windowInsetsPadding(contentInsets)
+            .padding(margins).consumeWindowInsets(margins)) {
             Row(Modifier.fillMaxWidth().heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween) {
                 Glyph(Icons.Rounded.KeyboardArrowDown, "收起播放器", action = ::close)
@@ -384,14 +388,16 @@ internal fun FullPlayer(shell: Shell, item: MediaEntry, progress: State<Float>, 
                     onSelect = shell.ui.selectPlayerTab, glass = true)
                 ResourceMenu(shell, item, state.queue.mapNotNull(::media), player = true)
             }
-            HorizontalPager(shell.ui.playerTabs, Modifier.weight(1f).fillMaxWidth()) { page ->
+            // 单列两侧都避让。分栏时由文字和控制区局部避让，旋转 180° 不改变左侧画幅和中线。
+            HorizontalPager(shell.ui.playerTabs, Modifier.weight(1f).fillMaxWidth()
+                .then(if (landscape) Modifier else Modifier.displayCutoutPadding())) { page ->
                 if (page == 0) {
                     key(item.path) {
                         DetailContent(item, shell, shell::folder, comments = { shell.ui.discussion = item.path },
-                            squareCover = true)
+                            inPlayer = true, landscape = landscape)
                     }
                 } else {
-                    PlayerLayout(landscape, if (showVideo) state.aspect else null, frame, metadata = {
+                    PlayerLayout(landscape, if (showVideo) state.aspect else null, item.path, frame, metadata = {
                         // 未准备时可以预选仅听。轨道就绪后，继续由真实音轨能力决定是否显示开关。
                         val toggle = video && (player.playbackState == Player.STATE_IDLE || state.audioAvailable || audioOnly)
                         if (!landscape && toggle) {
@@ -402,7 +408,7 @@ internal fun FullPlayer(shell: Shell, item: MediaEntry, progress: State<Float>, 
                                 NameText(item.title, Modifier.clickable { shell.ui.selectPlayerTab(0) },
                                     fontSize = if (landscape) 18.sp else 24.sp,
                                     lineHeight = if (landscape) 23.sp else 30.sp,
-                                    maxLines = if (landscape) 2 else 1, fontWeight = FontWeight.Bold)
+                                    fontWeight = FontWeight.Bold)
                                 val saved by shell.vm.offline.collectAsStateWithLifecycle()
                                 if (item.path in saved) Text("本地播放", style = MaterialTheme.typography.labelSmall, color = colors.primary)
                                 if (author != null) NameText(author.name + " ›", Modifier.clickable { shell.folder(author) }.padding(vertical = if (landscape) 2.dp else 6.dp),

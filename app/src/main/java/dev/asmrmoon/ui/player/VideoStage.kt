@@ -155,7 +155,9 @@ internal fun VideoStage(shell: Shell, activity: MoonActivity, modifier: Modifier
                     enter = fadeIn(tween(140)), exit = fadeOut(tween(180))) {
                     Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(
                         Color.Black.copy(alpha = .68f), Color.Transparent, Color.Black.copy(alpha = .72f))))) {
-                        Row(Modifier.align(Alignment.TopCenter).fillMaxWidth().displayCutoutPadding()
+                        // 内嵌视频的操作位于分栏中线，外层已处理避让；全屏才直接使用窗口开孔。
+                        Row(Modifier.align(Alignment.TopCenter).fillMaxWidth()
+                            .then(if (fullscreen) Modifier.displayCutoutPadding() else Modifier)
                             .padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                             if (fullscreen) {
                                 Glyph(Icons.Rounded.FullscreenExit, "退出全屏") { shell.ui.fullscreenVideo = false }

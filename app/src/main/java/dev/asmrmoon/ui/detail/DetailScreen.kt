@@ -48,16 +48,19 @@ internal fun Details(
         folder -> "目录详情"
         else -> "作品详情"
     }
-    FullPage(close, title, actions = { FavoriteButton(shell, item) }) {
-        DetailContent(item, shell, open, comments) { checked ->
-            Button(onClick = { shell.access(checked) { if (folder) open(checked) else play() } },
-                enabled = !checked.unavailable, modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp)) {
-                Text(if (folder) "查看作品" else "播放")
-            }
-            MenuRow(Icons.Rounded.BookmarkBorder, "管理站点收藏", onClick = favorite)
-            if (move != null) Row {
-                TextButton({ move(-1) }, enabled = above) { Text("上移收藏") }
-                TextButton({ move(1) }, enabled = below) { Text("下移收藏") }
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val split = !folder && maxWidth > maxHeight && maxWidth >= 600.dp
+        FullPage(close, title, actions = { FavoriteButton(shell, item) }) {
+            DetailContent(item, shell, open, comments, landscape = split) { checked ->
+                Button(onClick = { shell.access(checked) { if (folder) open(checked) else play() } },
+                    enabled = !checked.unavailable, modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp)) {
+                    Text(if (folder) "查看作品" else "播放")
+                }
+                MenuRow(Icons.Rounded.BookmarkBorder, "管理站点收藏", onClick = favorite)
+                if (move != null) Row {
+                    TextButton({ move(-1) }, enabled = above) { Text("上移收藏") }
+                    TextButton({ move(1) }, enabled = below) { Text("下移收藏") }
+                }
             }
         }
     }
@@ -67,7 +70,7 @@ internal fun Details(
 @Composable
 internal fun DetailContent(
     item: MediaEntry, shell: Shell, open: (MediaEntry) -> Unit, comments: () -> Unit,
-    squareCover: Boolean = false,
+    inPlayer: Boolean = false, landscape: Boolean = false,
     actions: @Composable (MediaEntry) -> Unit = {},
 ) {
     var file by remember(item) { mutableStateOf<RemoteFile?>(null) }
@@ -93,37 +96,62 @@ internal fun DetailContent(
     }
     val author = authorOf(item)
     val folder = item.kind == MediaType.FOLDER
-    RefreshArea(refreshing, { attempt++ }) {
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            // 播放器内按原封面可用宽度的四分之三居中展示正方形，独立详情和目录保留横幅比例。
-            val cover = if (squareCover) Modifier.align(Alignment.CenterHorizontally)
-                .widthIn(max = 400.dp).fillMaxWidth(.75f).aspectRatio(1f) else Modifier.fillMaxWidth().height(208.dp)
-            MoonArt(null, cover.clip(RoundedCornerShape(22.dp)))
-            Text(item.title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-            val labels = file?.label_list.names() ?: item.labels
-            if (!labels.isNullOrEmpty()) Text(labels.joinToString("  ·  "), color = colors.primary)
-            val checked = item.copy(restriction = restriction)
-            restriction?.let { Label(it.message()) }
-            if (author != null && author.path != item.path)
-                TextButton({ open(author) }) { Text("作者主页 · ${author.name} ›") }
-            actions(checked)
-            val info = file
-            if (info != null) {
-                listOfNotNull(info.header, info.readme).filter { it.isNotBlank() }.distinct().forEach {
-                    RichContent(it, if (folder) item.path.trimEnd('/') + "/" else item.path, shell)
+    // 1、切换布局只重新定位正文，已取得的资料、权限和请求仍由当前作品持有。
+    val scroll = key(item.path, landscape) { rememberScrollState() }
+    val body: @Composable () -> Unit = {
+        RefreshArea(refreshing, { attempt++ }) {
+            Column(Modifier.fillMaxSize().verticalScroll(scroll)
+                .padding(top = if (landscape) 12.dp else 0.dp, bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(if (landscape) 8.dp else 12.dp)) {
+                if (!landscape) {
+                    val cover = if (inPlayer) Modifier.align(Alignment.CenterHorizontally)
+                        .widthIn(max = 400.dp).fillMaxWidth(.75f).aspectRatio(1f)
+                    else Modifier.fillMaxWidth().height(208.dp)
+                    MoonArt(null, cover.clip(RoundedCornerShape(22.dp)))
                 }
+                // 2、正在播放只显示一行，切到详情后可通读完整标题。
+                Text(item.title, style = if (landscape) MaterialTheme.typography.titleLarge
+                    else MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                val labels = file?.label_list.names() ?: item.labels
+                if (!labels.isNullOrEmpty()) Text(labels.joinToString("  ·  "), color = colors.primary)
+                val checked = item.copy(restriction = restriction)
+                restriction?.let { Label(it.message()) }
+                if (author != null && author.path != item.path)
+                    TextButton({ open(author) }) { Text("作者主页 · ${author.name} ›") }
+                actions(checked)
+                val info = file
+                if (info != null) {
+                    listOfNotNull(info.header, info.readme).filter { it.isNotBlank() }.distinct().forEach {
+                        RichContent(it, if (folder) item.path.trimEnd('/') + "/" else item.path, shell)
+                    }
+                }
+                error?.let { RetryHint(it) }
+                MenuRow(Icons.Rounded.Forum, "评论区") { shell.access(checked, comments) }
+                val context = LocalContext.current
+                MenuRow(Icons.Rounded.Share, "分享链接") { shareResource(context, item.path) }
+                HorizontalDivider()
+                if (info != null) {
+                    if (!folder) Label(item.name.substringAfterLast('.').uppercase() + " · " + Formatter.formatFileSize(LocalContext.current, info.size))
+                    info.modified?.takeIf { it.isNotBlank() }?.let { Label("更新于 " + it.take(10)) }
+                }
+                Text(item.path, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
             }
-            error?.let { RetryHint(it) }
-            MenuRow(Icons.Rounded.Forum, "评论区") { shell.access(checked, comments) }
-            val context = LocalContext.current
-            MenuRow(Icons.Rounded.Share, "分享链接") { shareResource(context, item.path) }
-            HorizontalDivider()
-            if (info != null) {
-                if (!folder) Label(item.name.substringAfterLast('.').uppercase() + " · " + Formatter.formatFileSize(LocalContext.current, info.size))
-                info.modified?.takeIf { it.isNotBlank() }?.let { Label("更新于 " + it.take(10)) }
-            }
-            Text(item.path, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
         }
+    }
+    if (!landscape) {
+        body()
+        return
+    }
+
+    // 3、封面只受可用栏宽和高度约束。让正文单独接收下拉刷新，封面区可直接下滑收起播放器。
+    Row(Modifier.fillMaxSize()) {
+        BoxWithConstraints(Modifier.weight(1f).fillMaxHeight().padding(end = 12.dp, top = 8.dp, bottom = 12.dp),
+            contentAlignment = Alignment.Center) {
+            val side = minOf(300.dp, maxWidth * .75f, maxHeight)
+            MoonArt(null, Modifier.size(side).clip(RoundedCornerShape(22.dp)))
+        }
+        Box(Modifier.weight(1f).fillMaxHeight()
+            .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.End))
+            .padding(horizontal = 6.dp)) { body() }
     }
 }

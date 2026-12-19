@@ -16,6 +16,7 @@ import androidx.compose.animation.core.LinearEasing
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.animation.core.tween
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.foundation.*
@@ -26,7 +27,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -57,6 +60,7 @@ import dev.asmrmoon.ui.player.PlayerSheet
 import dev.asmrmoon.ui.player.CoverMotion
 import dev.asmrmoon.ui.player.LocalCoverMotion
 import dev.asmrmoon.ui.player.MovingDisc
+import dev.asmrmoon.ui.player.playerStatusBarCoverage
 import androidx.compose.ui.layout.onPlaced
 import dev.asmrmoon.ui.player.rememberVideoPresentation
 import dev.asmrmoon.ui.theme.PlayerTheme
@@ -335,24 +339,44 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, inboxRequest: B
     }
     val playerGesture = remember { Animatable(0f) }
     val openness = remember(playerOpen) { derivedStateOf { playerOpen.value * (1f - playerGesture.value) } }
-    val cover = remember(path, openness) { CoverMotion { openness.value * (1f - playerBack.floatValue) } }
+    val playerDepth = remember(openness) { derivedStateOf { openness.value * (1f - playerBack.floatValue) } }
+    val cover = remember(path, playerDepth) { CoverMotion { playerDepth.value } }
         .takeIf { current?.kind == MediaType.AUDIO && playerTabs.currentPage == 1 && !pip }
-    val playerForeground = full && overlay == null
-    val backdrop by animateColorAsState(if (playerForeground) nightColors.background else colors.background,
-        tween(200), label = "播放页边缘")
-    SystemBarAppearance(backdrop.luminance() < .45f, fullscreen = theatre || pip)
+    val window = LocalWindowInfo.current.containerSize
+    val wide = window.width > window.height
+    // 各层在自己的背景内避让状态栏，开合播放器时不移动底页和唱片转场的坐标原点。
+    val contentInsets = if (wide) WindowInsets.systemBars.union(WindowInsets.ime).union(WindowInsets.waterfall)
+        .union(WindowInsets.displayCutout.only(WindowInsetsSides.Vertical))
+    else WindowInsets.safeDrawing.only(WindowInsetsSides.Top)
+    val portraitInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)
+    // 下拉和预测返回共用实际露出距离。播放器离开状态栏后，底页立即接管底色和图标。
+    val density = LocalDensity.current
+    val barHeight = WindowInsets.statusBars.getTop(density)
+    val playerHeight = window.height - if (wide || theatre || pip) 0 else portraitInsets.getBottom(density)
+    val coverage by remember(playerDepth, playerHeight, barHeight) {
+        derivedStateOf { playerStatusBarCoverage(playerDepth.value, playerHeight, barHeight) }
+    }
+    val backdrop = if (coverage == 0f) colors.background
+        else lerp(colors.background, nightColors.background, coverage * (1f - depth))
+    SystemBarAppearance(backdrop.luminance() < .45f, wide, fullscreen = theatre, pip = pip)
+    val sideCutout = WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)
+    val showNavigation = !WindowInsets.isImeVisible && !ui.selectingResources
+    val topAndSides = contentInsets.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
     Box(Modifier.fillMaxSize().background(backdrop)
-        .then(if (theatre || pip) Modifier else Modifier.safeDrawingPadding()).clipToBounds()) {
+        .then(if (wide || theatre || pip) Modifier else Modifier.windowInsetsPadding(portraitInsets)).clipToBounds()) {
         CompositionLocalProvider(LocalContentColor provides colors.onBackground, LocalCoverMotion provides cover) {
             Box(Modifier.fillMaxSize().pageDepth(hideWhenCovered = true) { depth * (1f - maxOf(overlayBack.value, manualBack.value)) }
                 .then(if (overlay != null) Modifier.clearAndSetSemantics { } else Modifier)) {
-                Column(Modifier.fillMaxSize().pageDepth(hideWhenCovered = true) { openness.value * (1f - playerBack.floatValue) }
+                Column(Modifier.fillMaxSize().pageDepth(hideWhenCovered = true) { playerDepth.value }
                     .onPlaced { cover?.miniRoot = it }
+                    .windowInsetsPadding(if (showNavigation) topAndSides else contentInsets)
                     .imePadding().then(if (full) Modifier.clearAndSetSemantics { } else Modifier)) {
                     Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
                         CompositionLocalProvider(LocalNavigationEventDispatcherOwner provides browseBack) {
                             holder.SaveableStateProvider(tab) {
                                 NavHost(nav, "root", Modifier.widthIn(max = 760.dp).fillMaxSize().clipToBounds()
+                                    // 居中栏已有的侧边空隙计入避让距离，宽屏不会重复缩进。
+                                    .then(if (wide) Modifier.recalculateWindowInsets().windowInsetsPadding(sideCutout) else Modifier)
                                     .graphicsLayer { alpha = pageAlpha.value },
                                     enterTransition = { slideInHorizontally(tween(PageMillis, easing = LinearOutSlowInEasing)) { it } },
                                     exitTransition = { ExitTransition.None },
@@ -402,8 +426,9 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, inboxRequest: B
                     }
                     // 搜索聚焦早于键盘弹出，失焦也可能早于键盘收起。两者都结束后再恢复播放入口。
                     // 多选自带操作栏，横屏时保留足够的列表高度供滑动和连续勾选。
-                    if (!WindowInsets.isImeVisible && !ui.selectingResources) {
-                        Column(Modifier.fillMaxWidth().navigationSurface()) {
+                    if (showNavigation) {
+                        Column(Modifier.fillMaxWidth().navigationSurface()
+                            .windowInsetsPadding(contentInsets.only(WindowInsetsSides.Bottom))) {
                             if (current != null && !ui.searchFocused) MiniPlayer(shell, current)
                             MoonNavigation(tab, ::switch)
                         }
@@ -411,7 +436,7 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, inboxRequest: B
                 }
                 playerMotion.AnimatedVisibility(visible = { it }, enter = EnterTransition.None, exit = ExitTransition.None) {
                     if (current != null) PlayerTheme {
-                        FullPlayer(shell, current, openness, playerBack, audioOnly, theatre || pip) { enabled ->
+                        FullPlayer(shell, current, openness, playerBack, audioOnly, theatre || pip, wide, contentInsets) { enabled ->
                             vm.player.setAudioOnly(current.path, enabled)
                             preferAudio = enabled
                         }
@@ -448,7 +473,8 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, inboxRequest: B
                         .graphicsLayer {
                         val back = maxOf(overlayBack.value, manualBack.value)
                         translationX = size.width * (back + (1f - back) * if (exiting) distance else 0f)
-                    }.pageSurface { maxOf(distance, overlayBack.value, manualBack.value) }.imePadding()
+                    }.pageSurface { maxOf(distance, overlayBack.value, manualBack.value) }
+                        .windowInsetsPadding(contentInsets).imePadding()
                         .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } }) {
                         OverlayContent(page, shell, username)
                     }
@@ -460,7 +486,7 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, inboxRequest: B
                     dev.asmrmoon.ui.player.AudioWindow(current)
                 } else dev.asmrmoon.ui.player.VideoTheatre(activity, shell, pip)
             }
-            if (!pip) TopNotice(notices, Modifier.align(Alignment.TopCenter))
+            if (!pip) TopNotice(notices, Modifier.align(Alignment.TopCenter).windowInsetsPadding(topAndSides))
             val action by vm.library.site.action.collectAsStateWithLifecycle()
             action?.let { SiteConfirmation(it, vm.library.site, username) }
             ui.accessRequest?.let { key(it) { AccessDialog(shell, it) } }

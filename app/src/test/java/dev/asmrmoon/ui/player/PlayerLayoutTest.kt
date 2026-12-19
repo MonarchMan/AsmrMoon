@@ -4,8 +4,19 @@ import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
-/** 画幅变化只能缩放媒体，不能额外占用已经分配给进度栏和控制组的高度。 */
+/** 验证播放页转场时的状态栏覆盖范围，以及不同画幅下的可用高度。 */
 class PlayerLayoutTest {
+    @Test fun statusBarFollowsDragAndReturn() {
+        assertEquals(1f, playerStatusBarCoverage(1f, 1600, 100), .001f)
+        assertEquals(.5f, playerStatusBarCoverage(.96875f, 1600, 100), .001f)
+        assertEquals(0f, playerStatusBarCoverage(.9375f, 1600, 100), .001f)
+        assertEquals(0f, playerStatusBarCoverage(.6f, 1600, 100), .001f)
+    }
+
+    @Test fun hiddenStatusBarUsesPlayerProgress() {
+        assertEquals(.75f, playerStatusBarCoverage(.75f, 1600, 0), .001f)
+    }
+
     @Test fun wideVideoUsesOnlyItsNaturalHeight() {
         assertEquals(198.dp, inlineVideoHeight(352.dp, 398.dp, 16f / 9f))
     }

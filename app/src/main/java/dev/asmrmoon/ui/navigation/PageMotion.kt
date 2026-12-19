@@ -16,9 +16,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavGraphBuilder
@@ -75,22 +75,34 @@ internal fun Modifier.pageDepth(hideWhenCovered: Boolean = false, progress: () -
     if (depth > 0f) drawRect(Color.Black.copy(alpha = depth * if (Build.VERSION.SDK_INT >= 31) .14f else .21f))
 }
 
-/** 前景始终为实色。播放详情静止时也保留圆角、细描边和柔和投影。 */
+/** 竖屏播放器贴顶时只保留下方圆角。下拉时上角随手势恢复，裁剪和描边始终共用轮廓。 */
+private fun pageShape(player: Boolean, edge: Float): Shape {
+    if (!player && edge == 0f) return RectangleShape
+    val top = 24.dp * edge
+    val bottom = if (player) 18.dp + 6.dp * edge else top
+    return RoundedCornerShape(topStart = top, topEnd = top, bottomStart = bottom, bottomEnd = bottom)
+}
+
+/** 前景始终为实色。竖屏播放器静止时保留两侧和底部的细描边与投影。 */
 @Composable
 internal fun Modifier.pageSurface(player: Boolean = false, distance: () -> Float): Modifier {
     val line = colors.onBackground.copy(alpha = .28f)
     return graphicsLayer {
         val edge = (distance() * 6f).coerceIn(0f, 1f)
-        val radius = if (player) 18.dp + 6.dp * edge else 24.dp * edge
-        shape = if (radius > 0.dp) RoundedCornerShape(radius) else RectangleShape
-        clip = radius > 0.dp
+        shape = pageShape(player, edge)
+        clip = player || edge > 0f
         shadowElevation = if (player) (7.dp + 9.dp * edge).toPx() else 16.dp.toPx() * edge
     }.background(colors.background).drawWithContent {
         drawContent()
         val edge = (distance() * 6f).coerceIn(0f, 1f)
-        val radius = if (player) 18.dp + 6.dp * edge else 24.dp * edge
-        if (player || edge > 0f) drawRoundRect(line, cornerRadius = CornerRadius(radius.toPx()),
-            alpha = if (player) .42f + .58f * edge else edge, style = Stroke((if (player) 1.dp else 2.dp).toPx()))
+        if (player || edge > 0f) {
+            val outline = pageShape(player, edge).createOutline(size, layoutDirection, this)
+            val width = (if (player) 1.dp else 2.dp).toPx()
+            // 顶边贴屏时隐藏描边，避免在透明状态栏最上方画出一条亮线。
+            clipRect(top = if (player) width * (1f - edge) else 0f) {
+                drawOutline(outline, line, alpha = if (player) .42f + .58f * edge else edge, style = Stroke(width))
+            }
+        }
     }
 }
 

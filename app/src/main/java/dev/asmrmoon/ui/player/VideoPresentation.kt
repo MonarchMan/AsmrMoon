@@ -26,9 +26,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.unit.dp
-import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.media3.common.Player
 import dev.asmrmoon.MoonActivity
@@ -83,24 +80,14 @@ internal fun fullscreenOrientation(aspect: Float?): Int? = when {
     else -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
 }
 
-/** 全屏和小窗共用播放会话，进入小窗或退出全屏时交还系统栏与原有方向。 */
+/** 全屏和小窗共用播放会话。播放层只管理屏幕方向，系统栏由页面外壳统一管理。 */
 @Composable
 internal fun VideoTheatre(activity: MoonActivity, shell: Shell, pip: Boolean) {
-    // 1、只在全屏层进入和退出时处理窗口，防止切换视频或清晰度时闪出系统栏。
+    // 1、只在进入全屏时记录原有方向，连播切换画幅不覆盖原值。
     DisposableEffect(activity, pip) {
         val old = activity.requestedOrientation
-        val bars = WindowCompat.getInsetsController(activity.window, activity.window.decorView)
-        val behavior = bars.systemBarsBehavior
-        if (!pip) {
-            bars.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            bars.hide(WindowInsetsCompat.Type.systemBars())
-        }
         onDispose {
-            if (!pip) {
-                bars.show(WindowInsetsCompat.Type.systemBars())
-                bars.systemBarsBehavior = behavior
-                activity.requestedOrientation = old
-            }
+            if (!pip) activity.requestedOrientation = old
         }
     }
     // 2、已知画幅即可确定方向，未知时等待取帧或播放器回报。小窗的方向由系统控制。

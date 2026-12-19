@@ -2,13 +2,20 @@ package dev.asmrmoon.ui.theme
 
 import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.navigationBarsIgnoringVisibility
+import androidx.compose.foundation.layout.tappableElementIgnoringVisibility
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.doOnPreDraw
 import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import dev.asmrmoon.model.Appearance
 
 internal val colors @Composable get() = MaterialTheme.colorScheme
@@ -50,22 +57,43 @@ internal fun MoonlightTheme(appearance: Appearance, content: @Composable () -> U
     }
 }
 
-/** 系统栏跟随最上层页面。完整播放器可在晨光主题下单独使用浅色图标。 */
+/** 统一交接横屏、全屏和小窗的系统栏，避免全屏退出时再次显示横屏已收起的手势条。 */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun SystemBarAppearance(dark: Boolean, fullscreen: Boolean) {
-    val window = LocalActivity.current?.window ?: return
+internal fun SystemBarAppearance(dark: Boolean, wide: Boolean, fullscreen: Boolean, pip: Boolean) {
+    val activity = LocalActivity.current ?: return
+    val window = activity.window
     val view = LocalView.current
-    val orientation = LocalConfiguration.current.orientation
-    // 横竖屏切换会按系统主题重设边到边窗口。即使播放页底色未变，也要恢复图标对比度。
-    DisposableEffect(window, view, dark, fullscreen, orientation) {
+    val configuration = LocalConfiguration.current
+    val density = LocalDensity.current
+    val bars = remember(window, view) { WindowCompat.getInsetsController(window, view) }
+    val defaultBehavior = remember(bars) { bars.systemBarsBehavior }
+    // 1、以显示时的尺寸判断导航方式，隐藏后仍能识别手势条。三键导航和分屏保留系统操作区。
+    val gestureBar = wide && !activity.isInMultiWindowMode &&
+        WindowInsets.navigationBarsIgnoringVisibility.getBottom(density) > 0 &&
+        WindowInsets.tappableElementIgnoringVisibility.getBottom(density) == 0
+    val hidden = when {
+        fullscreen -> WindowInsetsCompat.Type.systemBars()
+        gestureBar -> WindowInsetsCompat.Type.navigationBars()
+        else -> 0
+    }
+    // 2、小窗由系统接管。主题或播放器底色变化时不打断用户刚刚上划唤出的系统栏。
+    LaunchedEffect(bars, hidden, pip, configuration.orientation) {
+        if (pip) return@LaunchedEffect
+        bars.systemBarsBehavior = if (hidden == 0) defaultBehavior
+            else WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        val visible = WindowInsetsCompat.Type.systemBars() and hidden.inv()
+        if (visible != 0) bars.show(visible)
+        if (hidden != 0) bars.hide(hidden)
+    }
+    // 3、左右横屏互转时 orientation 不变，但边到边窗口仍会重设图标。跟随完整窗口配置校准颜色。
+    DisposableEffect(bars, dark, hidden, pip, configuration) {
         fun applyAppearance() {
-            WindowCompat.getInsetsController(window, view).apply {
-                isAppearanceLightStatusBars = !dark
-                isAppearanceLightNavigationBars = !dark
-            }
+            bars.isAppearanceLightStatusBars = !dark
+            bars.isAppearanceLightNavigationBars = !dark
         }
         applyAppearance()
-        // 等全屏层完成系统栏显隐后再校准一次，切页时撤销旧页面尚未执行的回调。
+        // 下一帧再校准一次，切页时撤销旧页面尚未执行的回调。
         val pending = view.doOnPreDraw { applyAppearance() }
         onDispose { pending.removeListener() }
     }
