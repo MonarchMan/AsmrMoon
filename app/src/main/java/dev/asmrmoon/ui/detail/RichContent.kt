@@ -23,10 +23,10 @@ import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 
 /** 仅使用站点页面链接。系统分享面板由用户选择目标。 */
-internal fun shareResource(context: android.content.Context, path: String) {
-    val url = resourceUrl(path) ?: return
+internal fun shareResource(context: android.content.Context, path: String, commentId: Long? = null) {
+    val url = (if (commentId == null) resourceUrl(path) else dev.asmrmoon.domain.commentUrl(path, commentId)) ?: return
     val send = Intent(Intent.ACTION_SEND).apply { type = "text/plain"; putExtra(Intent.EXTRA_TEXT, url) }
-    context.startActivity(Intent.createChooser(send, "分享资源"))
+    context.startActivity(Intent.createChooser(send, if (commentId == null) "分享资源" else "分享评论"))
 }
 
 /** 相对路径基于当前作品的父目录或目录本身，拒绝脚本和带身份信息的外链。 */

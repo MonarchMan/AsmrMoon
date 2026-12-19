@@ -1,6 +1,7 @@
 package dev.asmrmoon.ui.player
 
 import dev.asmrmoon.MoonApp
+import androidx.core.net.toUri
 import dev.asmrmoon.model.MediaEntry
 import dev.asmrmoon.model.Options
 import dev.asmrmoon.playback.PlaybackController
@@ -40,8 +41,8 @@ internal class PlayerState(private val app: MoonApp, private val scope: Coroutin
                     message("离线分片或缺失的文件无法交给其他播放器")
                     return@launch
                 }
-                val uri = if (local != null && !hls) android.net.Uri.parse(local.uri)
-                    else android.net.Uri.parse(app.resolver.resolve(path))
+                val uri = if (local != null && !hls) local.uri.toUri()
+                    else app.resolver.resolve(path).toUri()
                 if (activity.isFinishing || activity.isDestroyed || playback.value.path != path ||
                     app.account.username.value != owner) return@launch
                 val intent = android.content.Intent(android.content.Intent.ACTION_VIEW).apply {

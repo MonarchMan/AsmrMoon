@@ -49,7 +49,7 @@ internal fun RememberGridAnchor(list: LazyListState, columns: Int, headerCount: 
 
 /** 选择模式下整项作为复选框，禁用独立播放、导航或菜单入口。 */
 internal class ResourceSelection(val checked: Set<String>, val allowed: Set<String>, val toggle: (String) -> Unit) {
-    fun target(path: String): Modifier = Modifier.toggleable(
+    fun Modifier.target(path: String): Modifier = toggleable(
         value = path in checked, enabled = path in allowed, role = Role.Checkbox, onValueChange = { toggle(path) })
 
     @Composable
@@ -81,7 +81,7 @@ internal fun LazyListScope.resources(
                     val active = selection?.checked?.contains(entry.path) ?: (entry.path == shell.playback.path)
                     Column(Modifier.weight(1f).clip(RoundedCornerShape(12.dp))
                         .then(if (active) Modifier.background(selectedSurface()) else Modifier)
-                        .then(selection?.target(entry.path) ?: Modifier.clickable(onClick = open)),
+                        .then(selection?.run { Modifier.target(entry.path) } ?: Modifier.clickable(onClick = open)),
                         horizontalAlignment = Alignment.CenterHorizontally) {
                         val art = if (author) Modifier.widthIn(max = 68.dp) else Modifier
                         Box(art.fillMaxWidth().aspectRatio(1f)) {

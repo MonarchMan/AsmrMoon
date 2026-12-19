@@ -14,6 +14,8 @@ require(major >= 0 && minor in 0..99 && patch in 0..99) {
 val appVersionCode = major * 10_000L + minor * 100 + patch
 require(appVersionCode in 1..Int.MAX_VALUE.toLong()) { "应用安装序号必须是正整数且不超过 Int 上限" }
 
+// 独立的设备测试仅在显式启用时替换测试变体，保持日常 Debug 单测任务不变。
+val smoke = providers.gradleProperty("uiSmoke").orNull == "true"
 android {
     namespace = "dev.asmrmoon"
     compileSdk {
@@ -25,9 +27,17 @@ android {
         targetSdk = 37
         versionCode = appVersionCode.toInt()
         versionName = "$major.$minor.$patch"
+        if (smoke) testInstrumentationRunner = "dev.asmrmoon.NavigationSmoke"
     }
     buildFeatures { compose = true }
+    // 仪器测试始终只安装到独立测试包，避免覆盖正在使用的播放器。
+    if (smoke) testBuildType = "uiSmoke"
     buildTypes {
+        if (smoke) create("uiSmoke") {
+            initWith(getByName("debug"))
+            applicationIdSuffix = ".uitest"
+            matchingFallbacks += "debug"
+        }
         release {
             isMinifyEnabled = true
             isShrinkResources = true
@@ -47,7 +57,8 @@ android {
 }
 
 androidComponents {
-    onVariants(selector().withBuildType("debug")) { variant ->
+    onVariants(selector().all()) { variant ->
+        if (variant.buildType !in setOf("debug", "uiSmoke")) return@onVariants
         // Keep the AndroidX native libraries intact for local debugging.
         variant.packaging.jniLibs.keepDebugSymbols.addAll(
             "**/libandroidx.graphics.path.so", "**/libdatastore_shared_counter.so"

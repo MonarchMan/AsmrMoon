@@ -17,6 +17,7 @@ import dev.asmrmoon.data.remote.dto.Report
 import dev.asmrmoon.data.remote.dto.Ticket
 import dev.asmrmoon.data.remote.dto.Vote
 import dev.asmrmoon.model.Comment
+import dev.asmrmoon.model.CommentOrder
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import okhttp3.OkHttpClient
@@ -56,7 +57,7 @@ class CommentRepository(private val site: AsmrMoonApi, http: OkHttpClient,
         val rights = chat.page(auth).checked()
         val settings = site.settings().checked()
         val expiry = lock.withLock { cached?.takeIf { it.first == path }?.second?.expires_at ?: 0L }
-        return Discussion(chat, auth, rights, settings.commentsEnabled(), expiry) { threads.clear() }
+        return Discussion(chat, auth, rights, settings.commentsEnabled(), path, expiry) { threads.clear() }
             .also { threads.put(path, Timed(it)) }
     }
 
@@ -126,18 +127,26 @@ class CommentRepository(private val site: AsmrMoonApi, http: OkHttpClient,
 }
 
 class Discussion(private val api: ChatApi, private val auth: String, val rights: PageRights, val enabled: Boolean,
-    private val expires: Long = Long.MAX_VALUE, private val invalidate: () -> Unit = {}) {
-    private val pages = MemoryCache<Triple<Long?, String?, Boolean>, CommentPage>(12)
+    private val path: String, private val expires: Long = Long.MAX_VALUE, private val invalidate: () -> Unit = {}) {
+    private val pages = MemoryCache<Triple<Long?, String?, CommentOrder?>, CommentPage>(12)
     fun valid() = expires > System.currentTimeMillis() / 1000 + 60
-    suspend fun list(parent: Long?, cursor: String?, hot: Boolean): CommentPage {
-        val key = Triple(parent, cursor, hot)
+    /** 顶层按排序分别缓存。回复接口不接收顶层排序，沿用相同父评论的分页结果。 */
+    suspend fun list(parent: Long?, cursor: String?, order: CommentOrder): CommentPage {
+        val key = Triple(parent, cursor, order.takeIf { parent == null })
         pages.get(key)?.takeIf { it.fresh(2 * MINUTE) && valid() }?.let { return it.value }
         val result = if (parent != null) api.replies(auth, parent, cursor).checked()
-        else api.comments(auth, if (hot) "top" else "newest", cursor).checked()
+        else api.comments(auth, order.wire, cursor).checked()
         pages.put(key, Timed(result))
         return result
     }
-    suspend fun context(id: Long) = api.context(auth, id).checked()
+    /** 外部链接只提供编号。只展示服务端明确返回的同一条评论，缺失时不拿父评论替代。 */
+    suspend fun context(id: Long): dev.asmrmoon.data.remote.dto.ThreadContext {
+        require(id > 0)
+        val result = api.context(auth, id).checked()
+        val page = result.page?.key
+        if (result.focus?.id != id || page != null && page.trimEnd('/') != path.trimEnd('/')) throw SiteError(404)
+        return result
+    }
     suspend fun card(uuid: String): JsonObject {
         require(validUser(uuid))
         return api.card(auth, uuid).checked()

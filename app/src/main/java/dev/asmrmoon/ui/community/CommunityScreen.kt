@@ -3,6 +3,8 @@ package dev.asmrmoon.ui.community
 import android.text.Html
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import dev.asmrmoon.data.repository.preferences
 import dev.asmrmoon.data.repository.notificationKinds
 import dev.asmrmoon.data.repository.validUser
@@ -37,6 +39,8 @@ import dev.asmrmoon.data.remote.SiteError
 import dev.asmrmoon.data.repository.rows
 import dev.asmrmoon.data.repository.text
 import dev.asmrmoon.model.Comment
+import dev.asmrmoon.model.CommentOrder
+import dev.asmrmoon.ui.detail.shareResource
 import dev.asmrmoon.ui.components.FullPage
 import dev.asmrmoon.ui.components.RefreshArea
 import dev.asmrmoon.ui.components.RetryHint
@@ -244,7 +248,8 @@ private class CommentLevel(val parent: Comment? = null) {
 
 @Composable
 fun Comments(chat: CommentRepository, path: String, signedIn: Boolean, focusId: Long?,
-    prepare: suspend (android.net.Uri) -> ByteArray, close: () -> Unit) {
+    prepare: suspend (android.net.Uri) -> ByteArray, onContextClosed: () -> Unit, close: () -> Unit) {
+    val context = LocalContext.current
     var session by remember { mutableStateOf<Discussion?>(null) }
     val levels = remember(path) { mutableStateListOf(CommentLevel()) }
     val level = levels.last()
@@ -252,27 +257,23 @@ fun Comments(chat: CommentRepository, path: String, signedIn: Boolean, focusId: 
     val rows = level.rows
     val next = level.next
     val cursor = level.cursor
-    var hot by remember { mutableStateOf(false) }
+    var order by remember { mutableStateOf(CommentOrder.NEWEST) }
     var loading by remember(level) { mutableStateOf(!level.loaded) }
     val error = level.failure
-    var info by remember { mutableStateOf<String?>(null) }
+    var anchor by remember(focusId) { mutableStateOf(focusId) }
     var card by remember { mutableStateOf<String?>(null) }
     var action by remember { mutableStateOf("") }
     var target by remember { mutableStateOf<Comment?>(null) }
     var refresh by remember { mutableIntStateOf(0) }
     val scope = rememberCoroutineScope()
-    fun reload() {
+    fun reload(retryPage: Boolean = false) {
         level.loaded = false
         level.renewSession = true
-        level.cursor = null
+        // 分页失败只重新请求失败的游标，保留该层前几页内容与滚动锚点。
+        if (!retryPage) level.cursor = null
         refresh++
     }
-    fun inspect(block: suspend () -> String) {
-        scope.launch {
-            try { info = block() } catch (e: Exception) { ensureActive(); info = describe(e) }
-        }
-    }
-    LaunchedEffect(level, cursor, hot, refresh) {
+    LaunchedEffect(level, cursor, order, refresh) {
         if (level.loaded) return@LaunchedEffect
         loading = true
         level.failure = null
@@ -280,7 +281,7 @@ fun Comments(chat: CommentRepository, path: String, signedIn: Boolean, focusId: 
             val discussion = chat.discussion(path, force = level.renewSession)
             session = discussion
             level.renewSession = false
-            val result = discussion.list(parent?.id, cursor, hot)
+            val result = discussion.list(parent?.id, cursor, order)
             level.rows = ((if (cursor == null) emptyList() else level.rows) + result.items.orEmpty()).distinctBy { it.id }
             level.next = result.next_cursor?.takeIf { !it.isNullOrBlank() && it != cursor }
             level.loaded = true
@@ -288,21 +289,14 @@ fun Comments(chat: CommentRepository, path: String, signedIn: Boolean, focusId: 
         finally { loading = false }
     }
     val current = session
-    // 消息可指向深层回复，直接读取上下文，避免遍历整页评论。
-    var focused by remember { mutableStateOf(false) }
-    LaunchedEffect(current, focusId) {
-        if (current != null && focusId != null && !focused) {
-            focused = true
-            inspect {
-                val context = current.context(focusId)
-                (context.ancestors.orEmpty() + listOfNotNull(context.focus)).joinToString("\n\n") {
-                    "${it.author?.name.orEmpty()} · ${plain(it.html)}"
-                }.ifBlank { "原评论已不可用" }
-            }
+    // 1、分享和消息均可指向深层回复。独立获取目标，不遍历顶层列表，不重置阅读位置。
+    anchor?.let { id ->
+        if (current != null) key(id) {
+            CommentContext(chat, path, current, id, { session = it }) { anchor = null; onContextClosed() }
         }
     }
     val writable = signedIn && current != null && current.rights.writable(current.enabled) && error == null && !loading
-    if (action.isNotEmpty() && current != null) {
+    if (action.isNotEmpty() && current != null && writable) {
         Editor(current, action, target, prepare, { action = "" }, { action = ""; levels.forEach { it.loaded = false; it.cursor = null }; reload() })
     }
     card?.let { uuid ->
@@ -311,10 +305,6 @@ fun Comments(chat: CommentRepository, path: String, signedIn: Boolean, focusId: 
             levels.forEach { it.loaded = false; it.cursor = null }
             reload()
         }
-    }
-    info?.let { message ->
-        AlertDialog(onDismissRequest = { info = null }, text = { LazyColumn { item { Text(message) } } },
-            confirmButton = { TextButton({ info = null }) { Text("关闭") } })
     }
     fun back() {
         if (parent == null) close() else levels.removeAt(levels.lastIndex)
@@ -325,7 +315,7 @@ fun Comments(chat: CommentRepository, path: String, signedIn: Boolean, focusId: 
             if (writable) TextButton({ target = parent; action = if (parent == null) "发表" else "回复" }) { Text("写评论") }
         }) {
         Column {
-            if (current != null && !writable && !loading) Text(when {
+            if (current != null && !writable && !loading && error == null) Text(when {
                 !current.enabled -> "站点已关闭评论，历史内容仅供查看"
                 current.rights.closed -> "此页已关闭评论"
                 !signedIn -> "登录后查看发言权限"
@@ -333,17 +323,21 @@ fun Comments(chat: CommentRepository, path: String, signedIn: Boolean, focusId: 
                 else -> "当前账号暂无发言权限"
             }, color = MaterialTheme.colorScheme.secondary)
             if (parent == null) Row {
-                SegmentedPicker(listOf("最新", "热门"), if (hot) 1 else 0) { index ->
-                    hot = index == 1
+                SegmentedPicker(CommentOrder.entries.map { it.title }, order.ordinal) { index ->
+                    if (index == order.ordinal) return@SegmentedPicker
+                    order = CommentOrder.entries[index]
                     level.rows = emptyList()
                     level.next = null
                     scope.launch { level.scroll.scrollToItem(0) }
-                    reload()
+                    level.cursor = null
+                    level.loaded = false
                 }
 
             } else Text(plain(parent.html), maxLines = 3)
-            RefreshArea(loading && cursor == null, ::reload) {
-            key(level, hot) {
+            RefreshArea(loading && cursor == null, {
+                if (!loading) reload(retryPage = error != null && cursor != null)
+            }) {
+            key(level, order) {
                 LazyColumn(Modifier.fillMaxSize(), state = level.scroll) {
                     items(rows, key = { it.id }) { item ->
                         var menu by remember { mutableStateOf(false) }
@@ -364,13 +358,13 @@ fun Comments(chat: CommentRepository, path: String, signedIn: Boolean, focusId: 
                                 DropdownMenu(menu, { menu = false }) {
                                     DropdownMenuItem({ Text("查看上下文") }, {
                                         menu = false
-                                        if (current != null) inspect {
-                                            val result = current.context(item.id)
-                                            (result.ancestors.orEmpty() + listOfNotNull(result.focus)).joinToString("\n\n") {
-                                                "${it.author?.name.orEmpty()} · ${plain(it.html)}"
-                                            }.ifBlank { "暂无上下文" }
-                                        }
+                                        anchor = item.id
                                     })
+                                    if (item.id > 0 && resourceUrl(path) != null)
+                                        DropdownMenuItem({ Text("分享评论") }, {
+                                            menu = false
+                                            shareResource(context, path, item.id)
+                                        })
                                     if (writable) (listOf("赞", "踩", "举报") + if (item.can?.delete == true) listOf("删除") else emptyList())
                                         .forEach { label -> DropdownMenuItem({ Text(label) }, {
                                             menu = false; target = item; action = label
@@ -383,7 +377,11 @@ fun Comments(chat: CommentRepository, path: String, signedIn: Boolean, focusId: 
                     item {
                         when {
                             loading -> if (cursor != null) LinearProgressIndicator()
-                            error != null -> RetryHint(error.orEmpty())
+                            error != null && cursor != null -> {
+                                Text(error, color = MaterialTheme.colorScheme.error)
+                                TextButton({ reload(retryPage = true) }) { Text("继续加载") }
+                            }
+                            error != null -> RetryHint(error)
                             next != null -> TextButton({ level.loaded = false; level.cursor = next }) { Text("加载更多") }
                             rows.isEmpty() -> Text("暂无评论")
                         }
@@ -393,6 +391,57 @@ fun Comments(chat: CommentRepository, path: String, signedIn: Boolean, focusId: 
         }
         }
     }
+}
+
+/** 上下文独立加载、刷新与关闭。目标置顶，后面按原顺序显示上文，分页失败不影响定位。 */
+@Composable
+private fun CommentContext(chat: CommentRepository, path: String, session: Discussion, id: Long,
+    renewed: (Discussion) -> Unit, close: () -> Unit) {
+    var result by remember { mutableStateOf<dev.asmrmoon.data.remote.dto.ThreadContext?>(null) }
+    var failure by remember { mutableStateOf<String?>(null) }
+    var attempt by remember { mutableIntStateOf(0) }
+    var busy by remember { mutableStateOf(true) }
+    LaunchedEffect(attempt) {
+        busy = true
+        failure = null
+        try {
+            // 刷新时同步最新页面权限，关闭定位面板后不能继续沿用过期的发言资格。
+            val active = if (attempt == 0 && session.valid()) session else chat.discussion(path, force = true).also(renewed)
+            result = active.context(id)
+        } catch (e: Exception) {
+            ensureActive()
+            val code = (e as? SiteError)?.status ?: (e as? retrofit2.HttpException)?.code()
+            if (code in listOf(401, 403, 404)) result = null
+            failure = if (code == 404) "原评论已不可用" else describe(e)
+        } finally { busy = false }
+    }
+    AlertDialog(onDismissRequest = close, title = { Text("评论上下文") },
+        text = {
+            Box(Modifier.fillMaxWidth().heightIn(max = 360.dp)) {
+                RefreshArea(busy, { attempt++ }) {
+                    LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        failure?.let { message -> item { RetryHint(message) } }
+                        result?.focus?.let { focus ->
+                            item {
+                                Surface(shape = RoundedCornerShape(14.dp),
+                                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = .45f)) {
+                                    Column(Modifier.fillMaxWidth().padding(12.dp)) {
+                                        Text(focus.author?.name ?: "匿名", style = MaterialTheme.typography.titleSmall)
+                                        CommentBody(focus.html)
+                                    }
+                                }
+                            }
+                        }
+                        val parents = result?.ancestors.orEmpty()
+                        if (parents.isNotEmpty()) item { Text("上文", style = MaterialTheme.typography.titleSmall) }
+                        items(parents) { row ->
+                            Text(row.author?.name ?: "匿名", style = MaterialTheme.typography.labelMedium)
+                            CommentBody(row.html)
+                        }
+                    }
+                }
+            }
+        }, confirmButton = { TextButton(close) { Text("关闭") } })
 }
 
 /** 图片和表情按正文出现顺序渲染，不执行站点 HTML 中的脚本。 */
@@ -466,6 +515,8 @@ private fun Editor(session: Discussion, action: String, target: Comment?, prepar
     var error by remember { mutableStateOf<String?>(null) }
     var faces by remember { mutableStateOf<List<Face>>(emptyList()) }
     var showFaces by remember { mutableStateOf(false) }
+    var preview by remember { mutableStateOf(false) }
+    val focus = LocalFocusManager.current
     var image by remember { mutableStateOf<ByteArray?>(null) }
     var uploaded by remember { mutableStateOf<String?>(null) }
     var choices by remember { mutableStateOf<List<Mention>>(emptyList()) }
@@ -489,7 +540,7 @@ private fun Editor(session: Discussion, action: String, target: Comment?, prepar
         field = TextFieldValue(text, TextRange(start + value.length))
     }
     // 1、只搜索当前光标前最后一个 @ 词，输入法组词时不发请求。
-    val mention = if (compose && field.composition == null && field.selection.collapsed)
+    val mention = if (compose && !preview && field.composition == null && field.selection.collapsed)
         Regex("""@[^@\s]{0,32}$""").find(field.text.take(field.selection.start)) else null
     LaunchedEffect(mention?.value) {
         choices = emptyList()
@@ -504,15 +555,36 @@ private fun Editor(session: Discussion, action: String, target: Comment?, prepar
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 target?.let { Text(plain(it.html), maxLines = 3) }
-                if (input) OutlinedTextField(field, { field = it; error = null }, enabled = !busy,
-                    label = { Text(if (action == "举报") "举报原因" else "评论内容") }, maxLines = 5)
                 if (compose) {
+                    SegmentedPicker(listOf("撰写", "预览"), if (preview) 1 else 0) { index ->
+                        if (!busy) {
+                            preview = index == 1
+                            if (preview) { focus.clearFocus(); showFaces = false }
+                        }
+                    }
+                }
+                if (preview) {
+                    val content = remember(field.text) { previewComment(field.text) }
+                    Surface(Modifier.fillMaxWidth().padding(vertical = 8.dp), shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surface) {
+                        if (content.isBlank()) Text(if (image == null) "尚未输入内容" else "图片评论", Modifier.padding(12.dp))
+                        else Text(content, Modifier.padding(12.dp))
+                    }
+                } else if (input) OutlinedTextField(field, { field = it; error = null }, enabled = !busy,
+                    label = { Text(if (action == "举报") "举报原因" else "评论内容") }, maxLines = 5)
+                if (compose && !preview) {
                     if (mention != null) LazyRow {
                         items(choices) { person -> TextButton({
                             selected.removeAll { it.name == person.name }
                             selected.add(person)
                             insert("@${person.name} ", mention.range.first)
                         }, enabled = !busy) { Text("@${person.name}") } }
+                    }
+                    Row(Modifier.horizontalScroll(rememberScrollState())) {
+                        CommentFormat.entries.forEach { tool ->
+                            TextButton({ field = field.formatComment(tool); error = null },
+                                enabled = !busy && field.composition == null) { Text(tool.title) }
+                        }
                     }
                     Row(Modifier.horizontalScroll(rememberScrollState())) {
                         TextButton({ insert("@") }, enabled = !busy) { Text("@ 提及") }
@@ -532,10 +604,12 @@ private fun Editor(session: Discussion, action: String, target: Comment?, prepar
                             }
                         }
                     }
+                }
+                if (compose) {
                     image?.let {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             AsyncImage(it, "待发送图片", Modifier.size(76.dp))
-                            TextButton({ image = null; uploaded = null }, enabled = !busy) { Text("移除图片") }
+                            if (!preview) TextButton({ image = null; uploaded = null }, enabled = !busy) { Text("移除图片") }
                         }
                     }
                     Text("$length / ${session.maxLength}", style = MaterialTheme.typography.labelSmall)

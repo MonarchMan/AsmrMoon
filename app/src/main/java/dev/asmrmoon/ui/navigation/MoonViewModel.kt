@@ -41,11 +41,13 @@ class MoonViewModel(application: android.app.Application) : AndroidViewModel(app
     internal suspend fun downloadSpace(clean: dev.asmrmoon.data.repository.SpaceGroup? = null) = app.downloads.space(clean)
 
     /** 冷启动时等待导航准备完毕，重复发送相同地址也可重新打开。 */
-    internal class Link(val item: dev.asmrmoon.model.MediaEntry?, val share: dev.asmrmoon.domain.ShareLink?)
+    internal class Link(val item: dev.asmrmoon.model.MediaEntry?, val share: dev.asmrmoon.domain.ShareLink?,
+        val commentId: Long?)
     internal val link = MutableStateFlow<Link?>(null)
     internal fun receiveLink(raw: String) {
         val share = dev.asmrmoon.domain.shareLink(raw)
-        link.value = Link(if (share == null) dev.asmrmoon.domain.resourceFromLink(raw) else null, share)
+        val target = if (share == null) dev.asmrmoon.domain.resourceTarget(raw) else null
+        link.value = Link(target?.item, share, target?.commentId)
     }
 
     /** 分享页复用匿名连接池和唯一播放服务。各链接的票据与目录只归属该次页面生命周期。 */

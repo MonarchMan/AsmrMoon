@@ -47,7 +47,7 @@ internal class QueueDrag(private val list: LazyListState, private val queue: Lis
     }
 
     /** 被拖动作品跟随手指移动，其他行使用列表换位动效。 */
-    fun floating(path: String) = Modifier.zIndex(1f).graphicsLayer {
+    fun Modifier.floating(path: String) = zIndex(1f).graphicsLayer {
         val row = list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == path }
         translationY = if (row == null) 0f else center - row.size / 2f - row.offset
     }
@@ -80,8 +80,8 @@ internal class QueueDrag(private val list: LazyListState, private val queue: Lis
 
 /** 轻扫交给列表，长按后拖整行。读屏操作与拖拽共用同一调序命令。 */
 @Composable
-internal fun queueReorder(drag: QueueDrag, path: String, index: Int, player: PlayerState): Modifier {
-    if (drag.preview.size < 2) return Modifier
+internal fun Modifier.queueReorder(drag: QueueDrag, path: String, index: Int, player: PlayerState): Modifier {
+    if (drag.preview.size < 2) return this
     val moving = drag.active == path
     val container = LocalPinnableContainer.current
     val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
@@ -89,7 +89,7 @@ internal fun queueReorder(drag: QueueDrag, path: String, index: Int, player: Pla
         val pin = if (moving) container?.pin() else null
         onDispose { pin?.release() }
     }
-    return Modifier.pointerInput(drag, path) {
+    return pointerInput(drag, path) {
         detectDragGesturesAfterLongPress(onDragStart = {
             drag.start(path)
             haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)

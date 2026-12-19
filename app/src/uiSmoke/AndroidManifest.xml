@@ -1,0 +1,9 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <!-- 仅供测试进程显式启动。禁止访问真实站点、捕获系统分享或出现在桌面。 -->
+    <uses-permission android:name="android.permission.INTERNET" tools:node="remove" />
+    <application android:name=".SmokeApp" android:label="AsmrMoon UI 验收"
+        tools:replace="android:name,android:label">
+        <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTop" tools:node="replace" />
+    </application>
+</manifest>

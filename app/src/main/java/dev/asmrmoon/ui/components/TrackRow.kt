@@ -81,7 +81,7 @@ internal fun TrackRow(entry: MediaEntry, shell: Shell, source: List<MediaEntry>,
         else Modifier.resourceGroup(groupIndex, if (preview) minOf(3, source.size) else source.size)
     Row(Modifier.fillMaxWidth().then(container)
         .then(if (active) Modifier.background(selectedSurface(if (grouped) colors.surface else colors.background)) else Modifier)
-        .then(selection?.target(entry.path) ?: Modifier.clickable(onClick = open))
+        .then(selection?.run { Modifier.target(entry.path) } ?: Modifier.clickable(onClick = open))
         .then(if (grouped) Modifier.padding(start = 12.dp, end = 3.dp) else Modifier)
         .heightIn(min = if (grouped) 66.dp else 72.dp), verticalAlignment = Alignment.CenterVertically) {
         if (folder && author == null) {

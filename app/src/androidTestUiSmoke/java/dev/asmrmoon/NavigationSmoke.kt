@@ -1,0 +1,256 @@
+package dev.asmrmoon
+
+import android.Manifest
+import android.accessibilityservice.AccessibilityService
+import android.app.Activity
+import android.app.Instrumentation
+import android.app.UiAutomation
+import android.content.ComponentName
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Bundle
+import android.os.SystemClock
+import android.view.accessibility.AccessibilityNodeInfo
+import androidx.core.net.toUri
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
+import dev.asmrmoon.playback.PlaybackService
+import dev.asmrmoon.playback.queueItem
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
+
+/** 平台仪器测试使用可访问性节点，覆盖真实 Compose 宿主、应用返回栈和独立的 DataStore。 */
+class NavigationSmoke : Instrumentation() {
+    private lateinit var automation: UiAutomation
+    private var step = "验证测试环境"
+
+    override fun onCreate(arguments: Bundle?) {
+        super.onCreate(arguments)
+        start()
+    }
+
+    /** 向 am instrument 和 Gradle 发送同一份单项测试结果，失败时只报告步骤，不输出界面内容。 */
+    override fun onStart() {
+        val report = Bundle().apply {
+            putString("id", "NavigationSmoke")
+            putString("class", NavigationSmoke::class.java.name)
+            putString("test", "offlineNavigation")
+            putInt("numtests", 1)
+            putInt("current", 1)
+        }
+        sendStatus(1, report)
+        val output = Bundle()
+        try {
+            check(targetContext.packageName == "dev.asmrmoon.uitest")
+            check(targetContext.checkSelfPermission(Manifest.permission.INTERNET) == PackageManager.PERMISSION_DENIED)
+            check(targetContext.applicationContext is SmokeApp)
+            automation = requireNotNull(getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES))
+            exerciseApp()
+            sendStatus(0, report)
+            output.putString("stream", "\nASMRMOON_UI_OK\n")
+        } catch (error: Throwable) {
+            val reason = "离线回归失败，" + step + "（" + error.javaClass.simpleName + "）"
+            report.putString("stack", reason)
+            sendStatus(-2, report)
+            output.putString("stream", "\n" + reason + "\n")
+        } finally {
+            finish(Activity.RESULT_OK, output)
+        }
+    }
+
+    /** 从应用桌面入口开始，不读取或重置其他应用的数据。 */
+    private fun exerciseApp() {
+        // 1、世界进入混合层级，批量选择后第一次返回应退出多选并留在当前目录。
+        step = "启动独立测试应用"
+        // 部分系统禁止后台测试进程直接拉起 Activity。由设备测试入口显式启动独立包。
+        val launch = automation.executeShellCommand(
+            "am start -W -f 0x10008000 -n dev.asmrmoon.uitest/dev.asmrmoon.MainActivity")
+        android.os.ParcelFileDescriptor.AutoCloseInputStream(launch).use { it.readBytes() }
+        expect("睡眠定时")
+        tap("世界")
+        expect("搜索作品或作者")
+        tap("回归目录")
+        expect("夜风")
+        tap("多选")
+        tap("全选")
+        expect("已选 2")
+        tap("反选")
+        expect("已选 0")
+        back("搜索当前目录")
+        expect("细雨")
+        tap("更多操作")
+        tap("附件")
+        tap("说明.txt")
+        expect("离线附件正文")
+        back("样图.png")
+        tap("样图.png")
+        step = "验证图片预览"
+        awaitNode("样图.png") { it.contentDescription?.toString() == "样图.png" }
+        back("说明.txt")
+        back("搜索当前目录")
+        step = "验证字幕时间与回退"
+        (targetContext.applicationContext as SmokeApp).verifyCaptions()
+
+        // 2、从我的进入设置。切换网格后跨一级页面往返，应保留子页面及偏好。
+        tap("我的")
+        expect("登录 ASMR Moon")
+        tap("设置")
+        val initial = readGrid()
+        tap("网格视图")
+        readGrid(!initial)
+        tap("世界")
+        expect("搜索当前目录")
+        tap("返回")
+        expect("搜索作品或作者")
+        tap("我的")
+        readGrid(!initial)
+        tap("网格视图")
+        readGrid(initial)
+
+        // 3、菜单返回只关闭弹层，设置页再返回才是我的。根页面返回回到听听。
+        tap("外观")
+        expect("晨光")
+        expect("月夜")
+        back("网格视图")
+        back("登录 ASMR Moon")
+        back("睡眠定时")
+        awaitNode("睡眠定时") { it.contentDescription?.toString() == "睡眠定时" }
+        exerciseShare()
+    }
+
+    /** 4、在隔离包内建立暂停的两曲队列，验证预览的访问边界、真实播放及无损恢复。 */
+    private fun exerciseShare() {
+        step = "连接播放服务"
+        val app = targetContext.applicationContext as SmokeApp
+        val token = SessionToken(targetContext, ComponentName(targetContext, PlaybackService::class.java))
+        val controller = MediaController.Builder(targetContext, token)
+            .setApplicationLooper(android.os.Looper.getMainLooper()).buildAsync().get(10, TimeUnit.SECONDS)
+        try {
+            val paths = listOf("/回归目录/夜风.mp3", "/回归目录/细雨.mp3")
+            val initial = app.history.recent.value
+            runOnMainSync {
+                controller.pause()
+                controller.setMediaItems(paths.map { queueItem(it) }, 1, 12_000L)
+            }
+            fun originalQueue(): Boolean = !controller.playWhenReady && controller.mediaItemCount == 2 &&
+                controller.currentMediaItemIndex == 1 && controller.currentPosition == 12_000L &&
+                paths.indices.all { controller.getMediaItemAt(it).mediaId == paths[it] }
+            awaitPlayer("建立暂停队列", ::originalQueue)
+
+            val request = Intent(targetContext, MainActivity::class.java)
+                .setAction(Intent.ACTION_VIEW).setData("https://asmrmoon.com/s/offline".toUri())
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            targetContext.startActivity(request)
+            expect("打开分享")
+            step = "确认前不得读取分享"
+            check(app.shareRequests.get() == 0)
+            tap("打开分享")
+            expect("播放预览")
+            step = "点播前不得读取媒体"
+            check(app.shareRequests.get() > 0 && app.streams.get() == 0)
+            tap("播放预览")
+            awaitPlayer("等待静音样本开始播放") {
+                controller.mediaItemCount == 1 && controller.isPlaying && controller.currentPosition > 0L
+            }
+            check(app.streams.get() > 0)
+            back("播放预览")
+            awaitPlayer("验证队列、索引、暂停状态与进度恢复", ::originalQueue)
+            step = "分享预览不得进入历史"
+            check(app.history.recent.value == initial)
+            back("睡眠定时")
+            // 通过没有同名列表项的「我的」验证迷你条到唱片的往返，不能引发播放。
+            tap("我的")
+            tap("细雨")
+            expect("收起播放器")
+            back("登录 ASMR Moon")
+            awaitPlayer("验证播放页开合不改变会话", ::originalQueue)
+        } finally {
+            runOnMainSync { controller.release() }
+        }
+    }
+
+    /** 控制器只允许在其应用线程读取。等待和超时均留在测试线程。 */
+    private fun awaitPlayer(description: String, condition: () -> Boolean) {
+        step = description
+        val deadline = SystemClock.uptimeMillis() + 10_000
+        while (SystemClock.uptimeMillis() < deadline) {
+            var ready = false
+            runOnMainSync { ready = condition() }
+            if (ready) return
+            SystemClock.sleep(80)
+        }
+        throw TimeoutException()
+    }
+
+    /** 每次重取活动窗口，动画期间等候语义稳定，超时即失败。 */
+    private fun awaitNode(label: String, match: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo {
+        val deadline = SystemClock.uptimeMillis() + 10_000
+        while (SystemClock.uptimeMillis() < deadline) {
+            // 部分平台会缓存 Compose 导航前的虚拟子节点，即使屏幕已经替换完成。
+            if (android.os.Build.VERSION.SDK_INT >= 34) automation.clearCache()
+            val root = automation.rootInActiveWindow
+            if (root?.packageName?.toString() == targetContext.packageName) {
+                find(root, label, match)?.let { return it }
+            }
+            SystemClock.sleep(80)
+        }
+        throw TimeoutException()
+    }
+
+    /** 并列处理图标说明和文字；Compose 可能把文字放在真正可点击行的子节点上。 */
+    private fun find(node: AccessibilityNodeInfo, label: String,
+        match: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo? {
+        if (node.isVisibleToUser && (node.text?.toString() == label || node.contentDescription?.toString() == label)) {
+            var parent: AccessibilityNodeInfo? = node
+            while (parent != null) {
+                if (match(parent)) return parent
+                parent = parent.parent
+            }
+        }
+        for (i in 0 until node.childCount) {
+            val child = node.getChild(i) ?: continue
+            find(child, label, match)?.let { return it }
+        }
+        return null
+    }
+
+    private fun expect(label: String) {
+        step = "等待「$label」"
+        awaitNode(label) { true }
+        idle()
+    }
+
+    private fun tap(label: String) {
+        step = "点击「$label」"
+        // 转场期间旧页面节点可能在查询与点击之间失效。仅在系统明确拒绝时重取，成功不重复点击。
+        repeat(5) {
+            val target = awaitNode(label) { it.isClickable && it.isEnabled }
+            if (target.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                idle()
+                return
+            }
+            SystemClock.sleep(120)
+        }
+        error("控件已失效")
+    }
+
+    /** 检查当前活动窗口归属后才触发系统返回，避免影响系统界面或别的应用。 */
+    private fun back(expected: String) {
+        step = "系统返回后应显示「$expected」"
+        check(automation.rootInActiveWindow?.packageName?.toString() == targetContext.packageName)
+        check(automation.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK))
+        idle()
+        expect(expected)
+    }
+
+    @Suppress("DEPRECATION") // API 26 起使用兼容的布尔开关状态。
+    private fun readGrid(expected: Boolean? = null): Boolean {
+        step = "检查网格视图开关"
+        return awaitNode("网格视图") { it.isCheckable && (expected == null || it.isChecked == expected) }.isChecked
+    }
+
+    /** 持续动画不应让测试挂起，页面切换的结果仍由下一条语义断言验证。 */
+    private fun idle() {
+        try { automation.waitForIdle(250L, 1500L) } catch (_: TimeoutException) { }
+    }
+}

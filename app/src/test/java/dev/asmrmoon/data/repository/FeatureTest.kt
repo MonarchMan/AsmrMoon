@@ -7,6 +7,7 @@ import dev.asmrmoon.data.remote.checked
 import dev.asmrmoon.data.remote.dto.FileRequest
 import dev.asmrmoon.domain.authorOf
 import dev.asmrmoon.model.Comment
+import dev.asmrmoon.model.CommentOrder
 import dev.asmrmoon.model.MediaEntry
 import dev.asmrmoon.model.MediaType
 import dev.asmrmoon.model.Permissions
@@ -141,7 +142,7 @@ class FeatureTest {
         prepare(false)
         community.ok("""{"items":[{"id":2,"html":"ok"}],"next_cursor":"abc"}""")
         val d = runBlocking { chat.discussion("/test") }
-        assertEquals("abc", runBlocking { d.list(null, null, false) }.next_cursor)
+        assertEquals("abc", runBlocking { d.list(null, null, CommentOrder.NEWEST) }.next_cursor)
         assertThrows(SiteError::class.java) { runBlocking { d.change("发表", null, "example") } }
         assertThrows(SiteError::class.java) { runBlocking { d.upload(byteArrayOf(1)) } }
         assertThrows(SiteError::class.java) { runBlocking { d.mentions("sample") } }
@@ -190,13 +191,43 @@ class FeatureTest {
 
     @Test fun topLevelAndReplySortUseDifferentNames() = runBlocking {
         prepare(false)
-        repeat(2) { community.ok("""{"items":[]}""") }
+        repeat(3) { community.ok("""{"items":[]}""") }
         val room = chat.discussion("/test")
-        room.list(null, null, true)
-        room.list(12, null, true)
+        room.list(null, null, CommentOrder.TOP)
+        room.list(null, null, CommentOrder.RELEVANT)
+        room.list(12, null, CommentOrder.RELEVANT)
         community.request()
         assertEquals("top", community.request().requestUrl!!.queryParameter("sort"))
+        assertEquals("relevant", community.request().requestUrl!!.queryParameter("sort"))
         assertEquals("hot", community.request().requestUrl!!.queryParameter("sort"))
+    }
+
+    @Test fun discussionCacheRespectsTopOrderAndCursorButSharesReplies() = runBlocking {
+        site.ok("""{"ticket":"page","expires_at":4102444800}""")
+        site.ok("""{"comment_provider":"moonchat","comment_enabled":"false"}""")
+        community.ok("""{"can_comment":false}""")
+        val room = chat.discussion("/test")
+        (1..4).forEach { community.ok("""{"items":[{"id":$it}]}""") }
+        suspend fun fetch(parent: Long?, cursor: String?, order: CommentOrder) =
+            room.list(parent, cursor, order).items!!.single().id
+        assertEquals(1L, fetch(null, null, CommentOrder.NEWEST))
+        assertEquals(2L, fetch(null, null, CommentOrder.RELEVANT))
+        assertEquals(3L, fetch(null, "next", CommentOrder.RELEVANT))
+        assertEquals(1L, fetch(null, null, CommentOrder.NEWEST))
+        assertEquals(4L, fetch(1L, null, CommentOrder.TOP))
+        assertEquals(4L, fetch(1L, null, CommentOrder.RELEVANT))
+        assertEquals(5, community.requestCount)
+    }
+
+    @Test fun commentLinksRequireExactTargetAndPage() {
+        prepare(false)
+        val room = runBlocking { chat.discussion("/test") }
+        community.ok("""{"focus":{"id":17},"page":{"key":"/test/"}}""")
+        assertEquals(17L, runBlocking { room.context(17).focus!!.id })
+        for (reply in listOf("""{"focus":{"id":17},"page":{"key":"/else"}}""", """{"focus":{"id":18}}""", "{}")) {
+            community.ok(reply)
+            assertEquals(404, assertThrows(SiteError::class.java) { runBlocking { room.context(17) } }.status)
+        }
     }
 
     @Test fun mockCommentOperationsUseCorrectRoutes() = runBlocking {

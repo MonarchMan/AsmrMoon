@@ -75,10 +75,30 @@ app/src/main/java/dev/asmrmoon/
 | --- | --- | --- |
 | 纯规则 | QueueTest、MoonlightTest、ResourcePolicyTest、FeatureTest | 路径去重、播放边界、定时、听听合成与评论权限矩阵 |
 | 数据与会话 | MediaRepositoryTest、CatalogRepositoryTest、AccountRepositoryTest、SiteFavoriteRepositoryTest、MediaUrlResolverTest | 空页、迟到响应、令牌轮换、排序冲突与账号隔离 |
-| 组件与导航 | 计划补充 Compose 测试 | 根栈恢复、拖动取消、重复打开通知和只读状态 |
+| 组件与导航 | [NavigationSmoke](../../app/src/androidTestUiSmoke/java/dev/asmrmoon/NavigationSmoke.kt) | 根栈保留、多选退出、设置与系统返回 |
 | 服务与设备 | 真机回归 | 锁屏、耳机、焦点打断、进程重建、视频交接与覆盖安装 |
 
 [现有测试](../../app/src/test/java/dev/asmrmoon/) 可通过 `./gradlew :app:testDebugUnitTest` 运行。构建及设备操作见 [项目说明](../../README.md)。用模拟服务覆盖写入和失败分支，真机默认只读验证。
+
+### 7.1 离线界面回归
+
+`uiSmoke` 使用独立应用 ID `dev.asmrmoon.uitest`，没有网络权限、桌面入口或外部分享入口。[SmokeApp](../../app/src/uiSmoke/java/dev/asmrmoon/SmokeApp.kt) 在内存中返回固定目录，未定义的请求直接失败。平台 Instrumentation 通过界面文字和按钮说明操作真实页面，无需账号、密钥或额外框架。
+
+在专用、保持解锁的设备上运行，先将 `ANDROID_SERIAL` 设为对应的设备序列号。测试会短暂申请音频焦点，只操作独立安装包，保留原应用及数据。
+
+```sh
+./gradlew -PuiSmoke=true :app:assembleUiSmoke :app:assembleUiSmokeAndroidTest
+adb -s "$ANDROID_SERIAL" install -r -t app/build/outputs/apk/uiSmoke/app-uiSmoke.apk
+adb -s "$ANDROID_SERIAL" install -r -t app/build/outputs/apk/androidTest/uiSmoke/app-uiSmoke-androidTest.apk
+adb -s "$ANDROID_SERIAL" shell am instrument -w dev.asmrmoon.uitest.test/dev.asmrmoon.NavigationSmoke
+```
+
+通过时输出 `ASMRMOON_UI_OK`。再次执行最后一条命令可重复回归。
+
+1. 从听听进入世界，验证目录全选和反选、退出多选以及跨一级页面保留子目录。
+2. 切换网格并还原开关，分别验证菜单、设置页和一级页面的系统返回行为。
+3. 建立暂停的两曲队列，检查分享确认前无请求、点播前不读媒体。播放内存生成的静音 WAV，退出后校验原顺序、索引、断点、暂停状态与历史。
+4. 打开样本文本与图片，核验三种字幕的出现、消失和回退。展开并收起音频播放器，再次检查播放位置与暂停状态。
 
 ## 8. 设计原则
 

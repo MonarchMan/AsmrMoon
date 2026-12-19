@@ -17,7 +17,7 @@ import dev.asmrmoon.playback.MediaUrlResolver
 import dev.asmrmoon.playback.PlaybackMemory
 import okhttp3.Dispatcher
 
-class MoonApp : Application(), ImageLoaderFactory {
+open class MoonApp : Application(), ImageLoaderFactory {
     /** 下载让行等级。0 空闲或本地，1 在线播放，2 在线缓冲。 */
     internal val playbackPressure = kotlinx.coroutines.flow.MutableStateFlow(0)
     /** 仅主线程读写。记录手动进入小窗时，需要退到后台的原任务。 */
@@ -33,7 +33,8 @@ class MoonApp : Application(), ImageLoaderFactory {
             .fallbackToDestructiveMigrationFrom(true, 1).build()
     }
     internal val downloads by lazy { dev.asmrmoon.data.repository.OfflineLibrary(this, library.offline()) }
-    val http by lazy { NetworkClient.publicClient() }
+    /** 离线 UI 验收可替换公开客户端，保留真实的仓库、导航、偏好和服务。 */
+    open val http by lazy { NetworkClient.publicClient() }
     /** 图片复用公开连接池，独立排队。首屏头像并发加载不占用站点接口的调度名额，也不携带账号头。 */
     override fun newImageLoader(): ImageLoader = ImageLoader.Builder(this)
         .okHttpClient {

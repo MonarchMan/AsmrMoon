@@ -182,8 +182,8 @@ internal fun QueueContent(shell: Shell, compact: Boolean = false, close: () -> U
             // 播放器保留自己的时间线下标。预览、随机与顺序队列都按路径高亮当前项。
             val current = path == state.path
             val moving = path == drag.active
-            val motion = if (moving) drag.floating(path) else Modifier.animateItem()
-            Row(queueReorder(drag, path, index, player).then(motion).fillMaxWidth().clip(RoundedCornerShape(14.dp)).then(when {
+            val motion = if (moving) with(drag) { Modifier.floating(path) } else Modifier.animateItem()
+            Row(Modifier.queueReorder(drag, path, index, player).then(motion).fillMaxWidth().clip(RoundedCornerShape(14.dp)).then(when {
                 moving -> Modifier.background(colors.surfaceVariant)
                 current -> Modifier.background(selectedSurface(colors.surface))
                 else -> Modifier

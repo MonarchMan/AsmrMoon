@@ -18,8 +18,17 @@ internal fun resourceUrl(path: String): String? {
     return SITE.toHttpUrl().newBuilder().apply { parts.forEach(::addPathSegment) }.build().toString()
 }
 
+/** 分享评论只包含可公开的逻辑路径与正整数编号，不转发账号、票据或播放地址。 */
+internal fun commentUrl(path: String, id: Long): String? =
+    if (id > 0) resourceUrl(path)?.let { "$it#comment-$id" } else null
+
+/** 普通资源与评论锚点共用严格的站点、路径校验。旧 Artalk 编号不能当作 MoonChat 编号。 */
+internal data class ResourceTarget(val item: MediaEntry, val commentId: Long?)
+private val anchor = Regex("comment-([0-9]{1,19})")
+internal fun resourceFromLink(text: String): MediaEntry? = resourceTarget(text)?.item
+
 /** 只接收本站 HTTPS 页面。拒绝转义路径分隔符和身份信息，不把链接参数带给站点。 */
-internal fun resourceFromLink(text: String): MediaEntry? {
+internal fun resourceTarget(text: String): ResourceTarget? {
     val raw = text.trim()
     if (raw.length > 16384 || !raw.startsWith(SITE, true) || '\\' in raw ||
         raw.any(Char::isISOControl) || Regex("(?i)(^|/)(\\.|%2e){1,2}(/|[?#]|$)").containsMatchIn(raw)) return null
@@ -28,5 +37,6 @@ internal fun resourceFromLink(text: String): MediaEntry? {
     if (url.pathSegments.any { '/' in it || '\\' in it }) return null
     val path = "/" + url.pathSegments.joinToString("/").trimEnd('/')
     resourceUrl(path) ?: return null
-    return MediaEntry(path, classify(path, false) ?: MediaType.FOLDER)
+    val id = anchor.matchEntire(url.fragment.orEmpty())?.groupValues?.get(1)?.toLongOrNull()?.takeIf { it > 0 }
+    return ResourceTarget(MediaEntry(path, classify(path, false) ?: MediaType.FOLDER), id)
 }

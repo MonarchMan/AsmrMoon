@@ -6,6 +6,7 @@ import androidx.compose.animation.core.*
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.Orientation
@@ -217,7 +218,7 @@ internal fun MiniPlayer(shell: Shell, item: MediaEntry) {
         Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(start = 10.dp, end = 3.dp), verticalAlignment = Alignment.CenterVertically) {
             Row(Modifier.weight(1f).clickable { shell.ui.expanded = true }.padding(vertical = 9.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Crossfade(item, Modifier.size(44.dp), animationSpec = tween(180), label = "迷你封面") {
+                Crossfade(item, Modifier.size(44.dp).coverAnchor(mini = true), animationSpec = tween(180), label = "迷你封面") {
                     MoonArt(it.takeUnless { track -> track.kind == MediaType.AUDIO }, Modifier.fillMaxSize())
                 }
                 Column(Modifier.weight(1f)) {
@@ -345,6 +346,7 @@ internal fun FullPlayer(shell: Shell, item: MediaEntry, progress: State<Float>, 
             }
         }
     }
+    val cover = LocalCoverMotion.current
     BoxWithConstraints(Modifier.fillMaxSize().onSizeChanged { height = it.height.coerceAtLeast(1) }
         .draggable(rememberDraggableState { drag = (drag + it).coerceAtLeast(0f) },
             Orientation.Vertical, onDragStopped = { settle(it) })
@@ -352,6 +354,7 @@ internal fun FullPlayer(shell: Shell, item: MediaEntry, progress: State<Float>, 
         .graphicsLayer {
             translationY = size.height * (1f - openness) + offset * openness
         }
+        .onPlaced { cover?.playerRoot = it }
         .padding(horizontal = 5.dp, vertical = 4.dp)
         .pageSurface(player = true) { 1f - openness + offset / (320f * density) }
     ) {
@@ -362,7 +365,7 @@ internal fun FullPlayer(shell: Shell, item: MediaEntry, progress: State<Float>, 
             Box(if (showVideo) modifier.clip(RoundedCornerShape(22.dp)) else modifier, contentAlignment = Alignment.Center) {
                 if (showVideo && !detached) {
                     VideoStage(shell, activity, Modifier.fillMaxSize(), fullscreen = false)
-                } else if (!detached) DiscCover(item, state.playing && !state.loading, Modifier.fillMaxSize())
+                } else if (!detached) DiscCover(item, state.playing && !state.loading, Modifier.fillMaxSize().coverAnchor(mini = false))
                 androidx.compose.animation.AnimatedVisibility(loading && !showVideo, enter = androidx.compose.animation.fadeIn(),
                     exit = androidx.compose.animation.fadeOut()) {
                     Surface(shape = CircleShape, color = Color.Black.copy(alpha = .6f)) {

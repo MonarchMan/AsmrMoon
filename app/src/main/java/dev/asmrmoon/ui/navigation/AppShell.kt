@@ -54,6 +54,10 @@ import dev.asmrmoon.ui.mine.MineScreen
 import dev.asmrmoon.ui.player.FullPlayer
 import dev.asmrmoon.ui.player.MiniPlayer
 import dev.asmrmoon.ui.player.PlayerSheet
+import dev.asmrmoon.ui.player.CoverMotion
+import dev.asmrmoon.ui.player.LocalCoverMotion
+import dev.asmrmoon.ui.player.MovingDisc
+import androidx.compose.ui.layout.onPlaced
 import dev.asmrmoon.ui.player.rememberVideoPresentation
 import dev.asmrmoon.ui.theme.PlayerTheme
 import dev.asmrmoon.ui.theme.SystemBarAppearance
@@ -259,7 +263,11 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, inboxRequest: B
         ui.inbox = false
         ui.community = false
         if (item == null) return@LaunchedEffect
-        if (item.kind == MediaType.FOLDER) shell.folder(item)
+        // 直接进入指定讨论，不额外打开目录或详情。退出后回到原来的世界导航栈。
+        if (request.commentId != null) {
+            ui.commentId = request.commentId
+            ui.discussion = item.path
+        } else if (item.kind == MediaType.FOLDER) shell.folder(item)
         else shell.details(item, listOf(item))
     }
     val error by vm.library.site.notice.collectAsStateWithLifecycle()
@@ -275,12 +283,12 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, inboxRequest: B
                 ui.libraryPanel = null
                 controllers.forEach { it.popBackStack("root", false) }
                 tab = 2
+                ui.commentId = null
+                ui.discussion = null
                 vm.account.authNotice.value?.message?.let(ui.message)
             }
             ui.community = false
             ui.inbox = false
-            ui.commentId = null
-            ui.discussion = null
             if (signedIn || ui.detail?.cloud == true) ui.detail = null
         }
         signedIn = username != null
@@ -327,16 +335,19 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, inboxRequest: B
     }
     val playerGesture = remember { Animatable(0f) }
     val openness = remember(playerOpen) { derivedStateOf { playerOpen.value * (1f - playerGesture.value) } }
+    val cover = remember(path, openness) { CoverMotion { openness.value * (1f - playerBack.floatValue) } }
+        .takeIf { current?.kind == MediaType.AUDIO && playerTabs.currentPage == 1 && !pip }
     val playerForeground = full && overlay == null
     val backdrop by animateColorAsState(if (playerForeground) nightColors.background else colors.background,
         tween(200), label = "播放页边缘")
     SystemBarAppearance(backdrop.luminance() < .45f, fullscreen = theatre || pip)
     Box(Modifier.fillMaxSize().background(backdrop)
         .then(if (theatre || pip) Modifier else Modifier.safeDrawingPadding()).clipToBounds()) {
-        CompositionLocalProvider(LocalContentColor provides colors.onBackground) {
+        CompositionLocalProvider(LocalContentColor provides colors.onBackground, LocalCoverMotion provides cover) {
             Box(Modifier.fillMaxSize().pageDepth(hideWhenCovered = true) { depth * (1f - maxOf(overlayBack.value, manualBack.value)) }
                 .then(if (overlay != null) Modifier.clearAndSetSemantics { } else Modifier)) {
                 Column(Modifier.fillMaxSize().pageDepth(hideWhenCovered = true) { openness.value * (1f - playerBack.floatValue) }
+                    .onPlaced { cover?.miniRoot = it }
                     .imePadding().then(if (full) Modifier.clearAndSetSemantics { } else Modifier)) {
                     Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
                         CompositionLocalProvider(LocalNavigationEventDispatcherOwner provides browseBack) {
@@ -406,6 +417,7 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, inboxRequest: B
                         }
                     }
                 }
+                if (current != null && cover != null) MovingDisc(current, cover)
                 LayerBackHandler(full && overlay == null && !theatre && !pip && ui.panel == null && ui.actions == null, playerGesture) { ui.expanded = false }
 
                 ui.panel?.let { panel ->
@@ -483,7 +495,8 @@ private fun OverlayContent(page: Overlay, shell: Shell, username: String?) {
             InboxScreen(shell, username)
         }
         is Overlay.Discussion -> key(page.path, username) {
-            Comments(vm.chat, page.path, username != null, ui.commentId, vm::commentImage) { ui.discussion = null; ui.commentId = null }
+            Comments(vm.chat, page.path, username != null, ui.commentId, vm::commentImage,
+                onContextClosed = { ui.commentId = null }) { ui.discussion = null; ui.commentId = null }
         }
         is Overlay.Library -> LibraryPanel(page.target, shell) { ui.libraryPanel = null }
         is Overlay.Detail -> {
