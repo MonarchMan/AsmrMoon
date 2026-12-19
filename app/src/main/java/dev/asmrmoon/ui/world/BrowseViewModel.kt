@@ -10,6 +10,8 @@ import dev.asmrmoon.data.cache.Timed
 import dev.asmrmoon.data.cache.directoryLifetime
 import dev.asmrmoon.ui.components.describe
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.catch
+import java.io.IOException
 
 // Each navigation entry owns its requests and pages, including while another tab is visible.
 class BrowseViewModel(application: Application) : AndroidViewModel(application) {
@@ -19,6 +21,30 @@ class BrowseViewModel(application: Application) : AndroidViewModel(application) 
     private var job: Job? = null
     private var owner: String? = null
     private var epoch = -1L
+
+    /** 本地历史读取失败时仍允许继续搜索。 */
+    internal fun history(username: String?) = app.preferences.searchHistory(username).catch {
+        if (it is IOException) emit(emptyList()) else throw it
+    }
+
+    /** 只在主动提交或使用结果时记词。受保护目录和身份尚未恢复的请求不留下记录。 */
+    internal fun rememberSearch(username: String?, target: Location) {
+        if (target.query.isBlank() || app.account.access.protected(target.path)) return
+        editHistory(username, target.query, false)
+    }
+
+    /** null 表示清空当前账号的全部搜索词。 */
+    internal fun removeSearch(username: String?, word: String?) = editHistory(username, word, true)
+
+    /** 异步操作始终使用触发时的账号，不向新登录账号写入旧词。 */
+    private fun editHistory(username: String?, word: String?, remove: Boolean) {
+        if (username == "已保存的账号" || app.account.username.value != username) return
+        viewModelScope.launch {
+            try { app.preferences.editSearchHistory(username, word, remove) }
+            catch (_: IOException) { /* 偏好写入失败不阻塞站点搜索。 */ }
+        }
+    }
+
     fun open(location: Location, username: String?, refresh: Boolean = false) {
         val same = owner == username && state.location == location && epoch == app.resourcesCache.generation
         val ttl = directoryLifetime(location.path, location.query)

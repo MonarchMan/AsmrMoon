@@ -49,7 +49,8 @@ internal fun DownloadsScreen(shell: Shell, folder: String = "") {
     val list = androidx.compose.foundation.lazy.rememberLazyListState()
     val width = androidx.compose.ui.platform.LocalWindowInfo.current.containerSize.width
     val columns = columnsFor(shell, with(androidx.compose.ui.platform.LocalDensity.current) { width.toDp().value.toInt() } - 32)
-    val all = remember(files, folder, sort) {
+    var query by rememberSaveable(folder) { mutableStateOf("") }
+    val source = remember(files, folder, sort) {
         val rows = files.values.filter { folder.isEmpty() || it.folder.isNotEmpty() && it.path.startsWith("$folder/") }
         when (sort) {
             1 -> rows.sortedBy { it.name.lowercase() }
@@ -57,17 +58,21 @@ internal fun DownloadsScreen(shell: Shell, folder: String = "") {
             else -> rows.sortedByDescending { it.date }
         }
     }
-    // 1、导航、选择与统计共用完整路径，只在显示时截取目录名。
+    // 1、搜索范围限定于当前子树，所有批量操作与播放仅使用匹配项。
+    val searching = query.isNotBlank()
+    val all = remember(source, query) {
+        if (!searching) source else source.filter { it.path.contains(query.trim(), ignoreCase = true) }
+    }
     val folders = remember(all, folder) {
         all.groupBy { it.childFolder(folder).orEmpty() }.filterKeys { it.isNotEmpty() }
     }
     val names = remember(folders) { folders.keys.groupingBy { it.substringAfterLast('/') }.eachCount() }
-    val rows = remember(all, folder, filter) { all.filter { row ->
+    val rows = remember(all, folder, filter, searching) { all.filter { row ->
         when (filter) {
             1 -> row.entry?.kind == MediaType.AUDIO
             2 -> row.entry?.kind in setOf(MediaType.VIDEO, MediaType.HLS)
             3 -> false
-            else -> row.childFolder(folder) == null
+            else -> searching || row.childFolder(folder) == null
         }
     } }
     val playable = remember(rows) { rows.mapNotNull { it.entry } }
@@ -75,8 +80,8 @@ internal fun DownloadsScreen(shell: Shell, folder: String = "") {
     val groups = remember(rows, count) {
         rows.filter { it.entry != null }.chunked(count) + rows.filter { it.entry == null }.map { listOf(it) }
     }
-    val available = if (filter == 0 || filter == 3) all.mapNotNull { it.entry } else playable
     val choices = if (filter == 0) all else if (filter == 3) folders.values.flatten() else rows
+    val available = if (filter == 0 || filter == 3) choices.mapNotNull { it.entry } else playable
     fun reset() { selected = emptySet(); selecting = false }
     fun toggle(group: List<Offline>) {
         val paths = group.map { it.path }
@@ -149,7 +154,8 @@ internal fun DownloadsScreen(shell: Shell, folder: String = "") {
         }
         item {
             if (failed) Label("无法读取下载目录，请下拉重试")
-            if (all.isEmpty() && !loading && !failed) Label("暂无下载，点作品旁的「更多」即可下载。", lines = 3)
+            if (!selecting) LocalSearch(shell, query, "搜索本地下载") { query = it }
+            if (all.isEmpty() && !loading && !failed) Label(if (searching) "没有匹配的下载" else "暂无下载，点作品旁的「更多」即可下载。", lines = 3)
             if (all.isNotEmpty()) {
                 Label("${all.size} 个文件 · " + Formatter.formatShortFileSize(context, all.sumOf { it.size }), Modifier.padding(vertical = 10.dp))
                 SegmentedPicker(listOf("全部", "音频", "视频", "目录"), filter) { filter = it; reset() }
@@ -173,7 +179,7 @@ internal fun DownloadsScreen(shell: Shell, folder: String = "") {
             }
         }
         // 3、列表与网格使用相同的离线队列，分片、附属文档和压缩包不加入播放。
-        if (filter == 0 || filter == 3) items(folders.keys.toList(), key = { "folder:$it" }) { path ->
+        if (filter == 0 && !searching || filter == 3) items(folders.keys.toList(), key = { "folder:$it" }) { path ->
             val children = folders.getValue(path)
             val name = path.substringAfterLast('/')
             Row(Modifier.fillMaxWidth().clickable {

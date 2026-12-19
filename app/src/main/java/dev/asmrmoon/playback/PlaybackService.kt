@@ -24,6 +24,8 @@ import dev.asmrmoon.data.remote.SiteError
 import dev.asmrmoon.model.Mode
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.MutableStateFlow
 
 @androidx.annotation.OptIn(UnstableApi::class)
 class PlaybackService : MediaSessionService(), Player.Listener {
@@ -52,6 +54,8 @@ class PlaybackService : MediaSessionService(), Player.Listener {
     private val failedTracks = FailedTracks()
     private var pendingSkip: Job? = null
     private var stablePlayback: Job? = null
+    private val sleepFade = SleepFade()
+    private val playing = MutableStateFlow(false)
 
     /** 只更新当前项的媒体元数据，换曲时丢弃迟到的封面。 */
     private fun updateCover() {
@@ -119,6 +123,18 @@ class PlaybackService : MediaSessionService(), Player.Listener {
         }
         scope.launch { memory.videoPreferenceChanges.collect { applyVideoPreference() } }
         scope.launch { memory.videoAutoNext.collect { updateEndPolicy() } }
+        // 渐弱随服务运行，切换页面或进入后台不影响倒计时。暂停和缓冲时停止采样。
+        scope.launch {
+            combine(memory.timer, memory.sleepFade, playing) { timer, enabled, active ->
+                if (enabled && active) timer else SleepTimer.Off
+            }.collectLatest { timer ->
+                applySleepVolume()
+                if (timer != SleepTimer.Off) while (isActive) {
+                    delay(if (sleepFade.active) 100L else 1000L)
+                    applySleepVolume()
+                }
+            }
+        }
         scope.launch {
             memory.timer.collectLatest { timer ->
                 updateEndPolicy()
@@ -132,6 +148,15 @@ class PlaybackService : MediaSessionService(), Player.Listener {
                 }
             }
         }
+    }
+
+    /** 服务只调播放器增益，暂停、取消、切歌和拖动时同步重新计算，避免下一首沿用低音量。 */
+    private fun applySleepVolume() {
+        val timer = memory.timer.value
+        val volume = if (!player.isPlaying || !memory.sleepFade.value || timer == SleepTimer.Off) sleepFade.restore()
+            else sleepFade.volume(timer, SystemClock.elapsedRealtime(), player.duration, player.currentPosition,
+                player.playbackParameters.speed, player.volume)
+        if (volume != null && player.volume != volume) player.volume = volume
     }
 
     /** 定时优先。视频关闭连播仅阻止自动切歌，显式单曲循环和手动切歌仍可用。 */
@@ -225,6 +250,7 @@ class PlaybackService : MediaSessionService(), Player.Listener {
 
     /** 短暂进入 READY 后仍可能解码失败，连续正常播放五秒才清除跳过计数。 */
     override fun onIsPlayingChanged(isPlaying: Boolean) {
+        playing.value = isPlaying
         stablePlayback?.cancel()
         if (isPlaying) stablePlayback = scope.launch {
             delay(5_000)
@@ -244,6 +270,8 @@ class PlaybackService : MediaSessionService(), Player.Listener {
         if (reason == Player.DISCONTINUITY_REASON_AUTO_TRANSITION) failedTracks.reset()
         val previous = old.mediaItem?.mediaId
         if (previous != null) {
+            // 用户切换到另一条作品后，原本「本首结束」的约定失效。固定倒计时继续按时钟执行。
+            if (previous != new.mediaItem?.mediaId) memory.timer.compareAndSet(SleepTimer.EndOfTrack, SleepTimer.Off)
             tracker.tick(SystemClock.elapsedRealtime(), previous, old.positionMs, 0, player.isPlaying, null)
             if (previous != new.mediaItem?.mediaId) tracker.finish()
             else if (reason == Player.DISCONTINUITY_REASON_AUTO_TRANSITION) tracker.replay()
@@ -255,6 +283,8 @@ class PlaybackService : MediaSessionService(), Player.Listener {
     }
 
     override fun onEvents(player: Player, events: Player.Events) {
+        if (events.containsAny(Player.EVENT_MEDIA_ITEM_TRANSITION, Player.EVENT_IS_PLAYING_CHANGED,
+                Player.EVENT_PLAYBACK_PARAMETERS_CHANGED, Player.EVENT_POSITION_DISCONTINUITY)) applySleepVolume()
         val online = player.currentMediaItem?.mediaId?.let { it !in app.downloads.files.value } == true
         app.playbackPressure.value = when {
             !online || !player.playWhenReady -> 0
@@ -291,6 +321,7 @@ class PlaybackService : MediaSessionService(), Player.Listener {
         tracker.close()
         scope.cancel()
         player.removeListener(this)
+        sleepFade.restore()?.let { player.volume = it }
         session.release()
         player.release()
         loadControl.close()

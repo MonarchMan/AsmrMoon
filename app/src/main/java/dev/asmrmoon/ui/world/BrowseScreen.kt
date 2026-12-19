@@ -30,6 +30,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.dismiss
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -40,6 +41,7 @@ import dev.asmrmoon.model.SearchKind
 import dev.asmrmoon.model.MediaEntry
 import dev.asmrmoon.model.MediaType
 import dev.asmrmoon.ui.components.Glyph
+import dev.asmrmoon.ui.components.NameText
 import dev.asmrmoon.ui.components.compactHeader
 import dev.asmrmoon.ui.library.LibraryTarget
 import dev.asmrmoon.data.remote.dto.SiteLabel
@@ -66,12 +68,13 @@ internal fun BrowseScreen(shell: Shell, location: Location, directory: BrowseVie
     val resultList = rememberLazyListState()
     val focus = LocalFocusManager.current
     val requester = remember { FocusRequester() }
-    var expanded by rememberSaveable { mutableStateOf(false) }
-    var field by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue("")) }
+    // 导航栈恢复时也按身份隔离输入框，避免把上一个账号的搜索词带回新会话。
+    var expanded by key(user) { rememberSaveable { mutableStateOf(false) } }
+    var field by key(user) { rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue("")) } }
     var siteWide by rememberSaveable { mutableStateOf(root) }
     var kind by rememberSaveable { mutableStateOf(SearchKind.ALL) }
-    var focused by remember { mutableStateOf(false) }
-    var requestFocus by remember { mutableStateOf(false) }
+    var focused by remember(user) { mutableStateOf(false) }
+    var requestFocus by remember(user) { mutableStateOf(false) }
     var sort by rememberSaveable(location.path) { mutableStateOf(DirectorySort.ORIGINAL) }
     var directoryFilter by rememberSaveable { mutableIntStateOf(0) }
     var resultFilter by rememberSaveable { mutableIntStateOf(0) }
@@ -181,6 +184,7 @@ internal fun BrowseScreen(shell: Shell, location: Location, directory: BrowseVie
                     Glyph(Icons.Rounded.Checklist, "多选", !busy && (!search || state.location == target)) {
                         focused = false
                         focus.clearFocus()
+                        if (search) results.rememberSearch(user, target)
                         selecting = true
                     }
                 }
@@ -216,7 +220,11 @@ internal fun BrowseScreen(shell: Shell, location: Location, directory: BrowseVie
                     Text("搜索作品或作者", color = colors.onSurfaceVariant)
                 }
                 if (expanded) SearchField(field, requester, siteWide, kind, { field = it }, { siteWide = it }, { kind = it },
-                    { focused = it }, { focus.clearFocus(); submit() }, Modifier.onGloballyPositioned { inputLayout = it })
+                    { focused = it }, {
+                        focus.clearFocus()
+                        if (search && !busy) results.rememberSearch(user, target)
+                        submit()
+                    }, Modifier.onGloballyPositioned { inputLayout = it })
             }
 
             // 3、只遮住空查询下的原目录。输入有效关键词后立即移除遮罩，首击即可操作结果。
@@ -227,11 +235,15 @@ internal fun BrowseScreen(shell: Shell, location: Location, directory: BrowseVie
                 key(search) {
                     val interaction = when {
                         covered -> Modifier.blur(radius).clearAndSetSemantics { }
-                        search -> Modifier.pointerInput(Unit) {
+                        search -> Modifier.pointerInput(user, target, busy) {
                             // 先收起键盘，不消费点击、长按或滚动，保留当前搜索和结果位置。
                             awaitEachGesture {
                                 awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                                 if (focused) focus.clearFocus()
+                                // 实时查询不记中间输入。只在有效结果的子控件接管手势时记词。
+                                val event = awaitPointerEvent(PointerEventPass.Final)
+                                if (!busy && results.state.location == target && results.state.entries.isNotEmpty() &&
+                                    event.changes.any { it.isConsumed }) results.rememberSearch(user, target)
                             }
                         }
                         else -> Modifier
@@ -249,7 +261,45 @@ internal fun BrowseScreen(shell: Shell, location: Location, directory: BrowseVie
                         if (android.os.Build.VERSION.SDK_INT >= 31) .12f else .56f)) else Modifier)
                     // 遮罩接收命中，防止点到虚化的播放或收藏按钮；由页面统一判断点击落点。
                     .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } })
+                if (covered && !busy && user != "已保存的账号") key(user) {
+                    val words by remember(results, user) { results.history(user) }
+                        .collectAsStateWithLifecycle(initialValue = emptyList())
+                    if (words.isNotEmpty()) SearchHistory(words, { word ->
+                        field = TextFieldValue(word, TextRange(word.length))
+                        focus.clearFocus()
+                        results.rememberSearch(user, target.copy(query = word))
+                    }, { results.removeSearch(user, it) })
+                }
             }
         }
     }
+}
+
+/** 搜索框留空时在遮罩之上显示可滚动的记录，选择记录保留当前目录范围与分类。 */
+@Composable
+private fun SearchHistory(words: List<String>, choose: (String) -> Unit, remove: (String?) -> Unit) {
+    var confirming by remember { mutableStateOf(false) }
+    val focus = LocalFocusManager.current
+    Surface(Modifier.fillMaxWidth().padding(top = 8.dp), shape = RoundedCornerShape(18.dp), color = colors.surface) {
+        LazyColumn(Modifier.heightIn(max = 320.dp).padding(horizontal = 12.dp)) {
+            item {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("最近搜索", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                    // 先让输入框失焦，避免对话框收起键盘时触发搜索页面的返回手势处理。
+                    TextButton({ focus.clearFocus(); confirming = true }) { Text("清空") }
+                }
+            }
+            items(words, key = { it }) { word ->
+                Row(Modifier.fillMaxWidth().clickable { choose(word) }.heightIn(min = 48.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Rounded.History, null, Modifier.size(20.dp), tint = colors.onSurfaceVariant)
+                    NameText(word, Modifier.weight(1f).padding(start = 10.dp))
+                    Glyph(Icons.Rounded.Close, "删除搜索记录 $word") { remove(word) }
+                }
+            }
+        }
+    }
+    if (confirming) AlertDialog(onDismissRequest = { confirming = false }, title = { Text("清空搜索历史？") },
+        confirmButton = { TextButton({ confirming = false; remove(null) }) { Text("清空") } },
+        dismissButton = { TextButton({ confirming = false }) { Text("取消") } })
 }

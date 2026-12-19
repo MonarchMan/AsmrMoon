@@ -69,6 +69,12 @@ class PlaybackMemory(context: Context) {
         save(player, queueChanged = true)
     }
     val timer = MutableStateFlow<SleepTimer>(SleepTimer.Off)
+    /** 只持久化渐弱偏好。定时任务和临时音量留在当前播放进程内。 */
+    internal val sleepFade = MutableStateFlow(prefs.getBoolean("sleepFade", false))
+    fun setSleepFade(enabled: Boolean) {
+        prefs.edit { putBoolean("sleepFade", enabled) }
+        sleepFade.value = enabled
+    }
     internal val videoAutoNext = MutableStateFlow(prefs.getBoolean("videoAutoNext", true))
     internal fun setVideoAutoNext(value: Boolean) {
         prefs.edit { putBoolean("videoAutoNext", value) }

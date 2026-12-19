@@ -31,14 +31,23 @@ internal fun PlaylistsScreen(shell: Shell) {
     val items by state.items.collectAsStateWithLifecycle()
     val error by state.error.collectAsStateWithLifecycle()
     var creating by rememberSaveable { mutableStateOf(false) }
+    var query by rememberSaveable { mutableStateOf("") }
+    val visible = remember(items, query) {
+        val term = query.trim()
+        if (term.isEmpty()) items else items.filter { playlist ->
+            playlist.name.contains(term, true) || playlist.paths.any { it.contains(term, true) }
+        }
+    }
     PageList(shell, "我的歌单", back = true, actions = {
         Glyph(Icons.Rounded.Add, "新建歌单") { creating = true }
     }) {
+        item { LocalSearch(shell, query, "搜索歌单或作品") { query = it } }
+        if (items.isNotEmpty() && visible.isEmpty()) item { Label("没有匹配的歌单") }
         if (items.isEmpty()) item {
             Label(error ?: "点右上角新建歌单，也可以从播放队列保存", Modifier.padding(16.dp), lines = 3)
         }
-        itemsIndexed(items, key = { _, item -> item.id }) { index, item ->
-            Row(Modifier.fillMaxWidth().resourceGroup(index, items.size)
+        itemsIndexed(visible, key = { _, item -> item.id }) { index, item ->
+            Row(Modifier.fillMaxWidth().resourceGroup(index, visible.size)
                 .clickable { shell.nav.navigate("playlists/" + item.id) }
                 .heightIn(min = 68.dp).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -136,28 +145,39 @@ internal fun PlaylistScreen(shell: Shell, id: String) {
     val items by state.items.collectAsStateWithLifecycle()
     val offline by shell.vm.offline.collectAsStateWithLifecycle()
     val item = items.find { it.id == id }
-    val rows = remember(item) { item?.paths.orEmpty().mapNotNull(::media) }
+    var query by rememberSaveable(id) { mutableStateOf("") }
+    val rows = remember(item, query) {
+        item?.paths.orEmpty().filter { it.contains(query.trim(), true) }.mapNotNull(::media)
+    }
     val downloaded = remember(rows, offline) { rows.filter { it.path in offline } }
     val scope = rememberCoroutineScope()
     var opening by remember { mutableStateOf<Job?>(null) }
-    fun play(row: MediaEntry) {
+    fun play(row: MediaEntry, all: Boolean = false) {
         opening?.cancel()
         opening = scope.launch {
             try {
-                val checked = state.resolve(row)
-                ensureActive()
-                shell.start(checked, rows.map { if (it.path == row.path) checked else it })
+                // 播放全部只跳过明确下架的前导项。网络失败或受限时仍走原有提示和验证。
+                for ((index, candidate) in (if (all) rows else listOf(row)).withIndex()) {
+                    val checked = state.resolve(candidate)
+                    ensureActive()
+                    if (all && checked.unavailable) continue
+                    shell.start(checked, rows.drop(index).map { if (it.path == candidate.path) checked else it })
+                    return@launch
+                }
+                shell.ui.message("歌单内的作品均已失效")
             } catch (e: Exception) { ensureActive(); shell.ui.message(describe(e)) }
         }
     }
     PageList(shell, item?.name ?: "歌单", back = true, actions = {
-        if (rows.isNotEmpty()) Glyph(Icons.Rounded.PlayArrow, "播放全部") { play(rows.first()) }
+        if (rows.isNotEmpty()) Glyph(Icons.Rounded.PlayArrow, "播放全部") { play(rows.first(), all = true) }
         if (downloaded.isNotEmpty()) Glyph(Icons.Rounded.DownloadDone, "仅播已下载") {
             opening?.cancel()
             shell.local(downloaded.first(), downloaded)
         }
     }) {
-        if (rows.isEmpty()) item {
+        item { LocalSearch(shell, query, "搜索歌单内的作品") { query = it } }
+        if (rows.isEmpty() && query.isNotBlank()) item { Label("没有匹配的作品") }
+        else if (rows.isEmpty()) item {
             Label(if (item == null) "正在读取歌单" else "打开作品的更多菜单，选择「加入歌单」",
                 Modifier.padding(16.dp), lines = 3)
         }
@@ -181,9 +201,11 @@ internal fun PlaylistScreen(shell: Shell, id: String) {
                     Glyph(Icons.Rounded.MoreHoriz, "作品操作") { open = true }
                     DropdownMenu(open, { open = false }) {
                         DropdownMenuItem({ Text("详情") }, { open = false; shell.details(row, rows) })
-                        if (index > 0) DropdownMenuItem({ Text("上移") }, { open = false; move(index - 1) })
-                        if (index < rows.lastIndex) DropdownMenuItem({ Text("下移") }, { open = false; move(index + 1) })
-                        if (index > 1) DropdownMenuItem({ Text("置顶") }, { open = false; move(0) })
+                        if (query.isBlank()) {
+                            if (index > 0) DropdownMenuItem({ Text("上移") }, { open = false; move(index - 1) })
+                            if (index < rows.lastIndex) DropdownMenuItem({ Text("下移") }, { open = false; move(index + 1) })
+                            if (index > 1) DropdownMenuItem({ Text("置顶") }, { open = false; move(0) })
+                        }
                         DropdownMenuItem({ Text("从歌单移除", color = colors.error) }, {
                             open = false
                             state.remove(id, row.path, shell.ui.message)

@@ -13,6 +13,7 @@ import dev.asmrmoon.model.Mode
 import dev.asmrmoon.model.Options
 import dev.asmrmoon.model.nextMode
 import kotlinx.coroutines.flow.map
+import okio.ByteString.Companion.encodeUtf8
 
 private val Context.preferences by preferencesDataStore("playback")
 private val repeatKey = booleanPreferencesKey("repeat_one")
@@ -49,8 +50,36 @@ internal fun Preferences.playbackMode(): Mode {
     return Mode.entries.find { it.name == saved } ?: if (this[repeatKey] == true) Mode.ONE else Mode.ORDER
 }
 
+/** 游客与各登录账号隔离，偏好键不含账号原文。 */
+internal fun searchHistoryKey(owner: String?) =
+    stringPreferencesKey("world_search_" + (owner?.encodeUtf8()?.sha256()?.hex() ?: "guest"))
+
+/** 最近使用的词放前面。拒绝外链、换行、过长的粘贴内容，避免保存签名地址或破坏分隔符。 */
+internal fun updateHistory(words: List<String>, input: String, remove: Boolean): List<String> {
+    val word = input.trim()
+    if (word.length !in 1..128 || word.any { it.isISOControl() } || "://" in word ||
+        word.contains("sign=", ignoreCase = true) || word.contains("token=", ignoreCase = true)) return words
+    val rest = words.filterNot { it.equals(word, ignoreCase = true) }
+    return if (remove) rest else (listOf(word) + rest).take(12)
+}
+
+/** 历史条目不含换行，单条删除与新增在同一次 DataStore 编辑中读取最新值。 */
+private fun String?.searchWords() = orEmpty().lines().filter(String::isNotBlank)
+
 class AppPreferences(context: Context) {
     private val preferences = context.preferences
+    internal fun searchHistory(owner: String?) = searchHistoryKey(owner).let { key ->
+        preferences.data.map { it[key].searchWords() }
+    }
+
+    /** 传入 null 只清空当前身份的历史，不影响其他偏好。 */
+    internal suspend fun editSearchHistory(owner: String?, input: String?, remove: Boolean) {
+        val key = searchHistoryKey(owner)
+        preferences.edit { prefs ->
+            val next = if (input == null) emptyList() else updateHistory(prefs[key].searchWords(), input, remove)
+            if (next.isEmpty()) prefs.remove(key) else prefs[key] = next.joinToString("\n")
+        }
+    }
     internal val downloads = preferences.data.map {
         it.downloadOptions()
     }

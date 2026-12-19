@@ -5,17 +5,22 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import dev.asmrmoon.ui.theme.selectedSurface
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -23,6 +28,7 @@ import dev.asmrmoon.domain.authorOf
 import dev.asmrmoon.model.Mode
 import dev.asmrmoon.model.title
 import dev.asmrmoon.playback.SleepTimer
+import dev.asmrmoon.playback.sleepMinutes
 import dev.asmrmoon.ui.components.Glyph
 import dev.asmrmoon.ui.components.Label
 import dev.asmrmoon.ui.components.MoonArt
@@ -89,17 +95,27 @@ internal fun PlayerSheet(shell: Shell, panel: Panel) {
                         Choice(speedLabel(speed), options.speed == speed) { vm.player.configure(options.copy(speed = speed)); close() }
                     }
                     Panel.Timer -> {
-                        Label(if (timer == SleepTimer.Off) "到时暂停，保留播放进度" else "当前定时 · " + timerLabel(timer))
-                        listOf(1, 15, 30, 45, 60).forEach { minutes ->
-                            Choice("$minutes 分钟", false) {
-                                val ms = minutes * 60000L
-                                val time = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault())
-                                    .format(java.util.Date(System.currentTimeMillis() + ms))
-                                setTimer(SleepTimer.Deadline(SystemClock.elapsedRealtime() + ms), "将在 $time 暂停")
-                            }
+                        val fade by vm.player.sleepFade.collectAsStateWithLifecycle()
+                        var custom by rememberSaveable { mutableStateOf(false) }
+                        fun start(minutes: Int) {
+                            val ms = minutes * 60_000L
+                            val time = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault())
+                                .format(java.util.Date(System.currentTimeMillis() + ms))
+                            setTimer(SleepTimer.Deadline(SystemClock.elapsedRealtime() + ms), "将在 $time 暂停")
                         }
-                        Choice("本首结束", timer == SleepTimer.EndOfTrack) { setTimer(SleepTimer.EndOfTrack, "播完当前作品后暂停") }
+                        Label(if (timer == SleepTimer.Off) "到时暂停，保留播放进度" else "当前定时 · " + timerLabel(timer))
+                        Row(Modifier.fillMaxWidth().toggleable(fade, role = Role.Switch, onValueChange = vm.player::setSleepFade)
+                            .heightIn(min = 54.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text("最后 30 秒渐弱", Modifier.weight(1f))
+                            Switch(checked = fade, onCheckedChange = null)
+                        }
                         if (timer != SleepTimer.Off) Choice("关闭定时", false) { setTimer(SleepTimer.Off, "已关闭定时") }
+                        Choice("本首结束", timer == SleepTimer.EndOfTrack) { setTimer(SleepTimer.EndOfTrack, "播完当前作品后暂停") }
+                        Choice("自定义时长", false) { custom = true }
+                        if (custom) CustomSleepDialog({ custom = false }, ::start)
+                        listOf(1, 15, 30, 45, 60, 90, 120).forEach { minutes ->
+                            Choice("$minutes 分钟", false) { start(minutes) }
+                        }
                     }
                     Panel.Cache -> CachePanel(vm)
                     Panel.Help -> Text("若浏览器可访问而应用超时，请检查系统网络、DNS 和分应用代理是否允许 AsmrMoon 联网，然后返回世界刷新。")
@@ -109,6 +125,23 @@ internal fun PlayerSheet(shell: Shell, panel: Panel) {
             }
         }
     }
+}
+
+/** 输入有效分钟数并确认后才替换原定时，取消保留原倒计时。 */
+@Composable
+private fun CustomSleepDialog(dismiss: () -> Unit, start: (Int) -> Unit) {
+    var input by rememberSaveable { mutableStateOf("") }
+    val minutes = sleepMinutes(input)
+    AlertDialog(onDismissRequest = dismiss, title = { Text("自定义时长") },
+        text = {
+            OutlinedTextField(input, { input = it }, singleLine = true, label = { Text("分钟") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                isError = input.isNotEmpty() && minutes == null, supportingText = { Text("1 至 1440 分钟") })
+        },
+        confirmButton = {
+            TextButton({ minutes?.let(start) }, enabled = minutes != null) { Text("开始定时") }
+        },
+        dismissButton = { TextButton(dismiss) { Text("取消") } })
 }
 
 /** 全屏小窗与常规面板共享选曲、移除和撤销逻辑。小窗省略封面，保留当前项和曲序。 */

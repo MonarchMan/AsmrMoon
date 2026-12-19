@@ -25,6 +25,7 @@ internal class PlayerState(private val app: MoonApp, private val scope: Coroutin
     val options = app.preferences.options.stateIn(scope, SharingStarted.Eagerly, Options())
 
     val timer = app.memory.timer.asStateFlow()
+    val sleepFade = app.memory.sleepFade.asStateFlow()
     val videoAutoNext = app.memory.videoAutoNext.asStateFlow()
     fun setVideoAutoNext(value: Boolean) = app.memory.setVideoAutoNext(value)
 
@@ -57,6 +58,8 @@ internal class PlayerState(private val app: MoonApp, private val scope: Coroutin
         }
     }
     fun setTimer(value: SleepTimer) { app.memory.timer.value = value }
+    /** 调整渐弱偏好不重置正在运行的倒计时。 */
+    fun setSleepFade(enabled: Boolean) = app.memory.setSleepFade(enabled)
     fun audioOnly(path: String) = app.memory.audioOnly(path)
     fun setAudioOnly(path: String, enabled: Boolean) = app.memory.setAudioOnly(path, enabled)
     fun append(entry: MediaEntry) = connection.append(entry)

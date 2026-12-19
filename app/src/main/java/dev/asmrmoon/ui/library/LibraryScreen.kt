@@ -63,7 +63,11 @@ internal fun LibraryScreen(shell: Shell, type: String, favorites: List<MediaEntr
             else -> favorites
         }
     }
-    val rows = when { type == "history" -> localHistory; cloud -> site.entries; online -> emptyList(); else -> local }
+    var query by rememberSaveable { mutableStateOf("") }
+    val source = when { type == "history" -> localHistory; cloud -> site.entries; online -> emptyList(); else -> local }
+    val rows = remember(source, online, query) {
+        if (online || query.isBlank()) source else source.filter { it.path.contains(query.trim(), ignoreCase = true) }
+    }
     LaunchedEffect(cloud, user) { if (cloud) vm.library.site.enter() }
     if (confirm) AlertDialog(onDismissRequest = { confirm = false }, title = { Text("清空本机播放历史？") },
         text = { Text("仅移除本机播放记录，保留收藏和断点。") },
@@ -75,7 +79,7 @@ internal fun LibraryScreen(shell: Shell, type: String, favorites: List<MediaEntr
     val columns = if (ordering) 1 else columnsFor(shell, width)
     val drag = remember(ordering, rows) { FavoriteDrag() }
     FollowDrag(drag, list)
-    if (!authors) RememberGridAnchor(list, columns, if (type == "history") 0 else 1, rows.size)
+    if (!authors) RememberGridAnchor(list, columns, if (online || type == "history") 1 else 2, rows.size)
     val selection = "$online/$authors/$sort/${vm.library.site.author}"
     var previous by rememberSaveable { mutableStateOf(selection) }
     LaunchedEffect(selection) {
@@ -89,7 +93,7 @@ internal fun LibraryScreen(shell: Shell, type: String, favorites: List<MediaEntr
     }
     CompositionLocalProvider(LocalLibrarySection provides section) {
         PageList(shell, if (type == "history") "播放历史" else "我的收藏", true, {
-            if (type == "history" && rows.isNotEmpty()) TextButton({ confirm = true }) { Text("清空") }
+            if (type == "history" && rows.isNotEmpty() && query.isBlank()) TextButton({ confirm = true }) { Text("清空") }
             if (cloud && !authors && vm.library.site.author == null && rows.size > 1)
                 TextButton({ ordering = !ordering }, enabled = !site.loading) { Text(if (ordering) "完成" else "排序") }
         }, list = list, refreshing = cloud && (if (authors) loadingPeople else site.loading && !site.paging), refresh = when {
@@ -112,6 +116,9 @@ internal fun LibraryScreen(shell: Shell, type: String, favorites: List<MediaEntr
                     }
                     if (ordering) Label("拖动左侧手柄调整顺序，点右侧箭头置顶", lines = 2)
                 }
+            }
+            if (!online) item {
+                dev.asmrmoon.ui.components.LocalSearch(shell, query, if (type == "history") "搜索播放历史" else "搜索本地收藏") { query = it }
             }
             if (cloud && authors) {
                 items(people.orEmpty()) { person ->
@@ -140,6 +147,7 @@ internal fun LibraryScreen(shell: Shell, type: String, favorites: List<MediaEntr
                         cloud && site.loading -> if (site.paging) LinearProgressIndicator(Modifier.fillMaxWidth())
                         cloud && site.error != null -> RetryHint(site.error.orEmpty())
                         cloud && site.cursor != null -> TextButton({ vm.library.site.load() }) { Text("加载更多") }
+                        rows.isEmpty() && !online && query.isNotBlank() -> Label("没有匹配的作品")
                         rows.isEmpty() -> Label(if (type == "history") "暂无播放历史" else "暂无收藏")
                     }
                 }
