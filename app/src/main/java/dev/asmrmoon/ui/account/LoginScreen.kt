@@ -5,7 +5,6 @@ import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.*
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
@@ -26,12 +25,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.paint
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
@@ -49,11 +49,12 @@ import dev.asmrmoon.ui.navigation.Shell
 import dev.asmrmoon.ui.theme.colors
 import kotlinx.coroutines.flow.drop
 
-/** 游客入口和登录表单共用应用标识。 */
+/** 游客入口和登录表单共用桌面图层，裁去 72 单位画布四周的留量，只显示中心 48 单位。 */
 @Composable
 internal fun AccountMark(modifier: Modifier) {
-    Image(painterResource(R.drawable.ic_moon), null,
-        modifier.clip(RoundedCornerShape(28)).background(colorResource(R.color.launcher_background)))
+    Image(painterResource(R.drawable.ic_moon_foreground), null,
+        modifier.clip(RoundedCornerShape(23)).scale(1.5f)
+            .paint(painterResource(R.drawable.ic_moon_background), sizeToIntrinsics = false))
 }
 
 /** 转场期间登录和邮箱页会短暂共存，最后一个敏感页面退出时才恢复原窗口标志。 */

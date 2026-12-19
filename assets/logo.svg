@@ -1,6 +1,59 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" width="96" height="96">
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
+     viewBox="0 0 48 48" width="96" height="96">
   <title>AsmrMoon</title>
-  <rect width="48" height="48" rx="11" fill="#262344"/>
-  <path fill="#D3C7FF" d="M24,9a15,15 0,1 0,15,17A13,13 0,0 1,24,9Z"/>
-  <path fill="#86E4D1" d="M32,10L33.6,15.4L39,17L33.6,18.6L32,24L30.4,18.6L25,17L30.4,15.4Z"/>
+  <defs>
+    <clipPath id="tile"><rect width="48" height="48" rx="11"/></clipPath>
+    <path id="crescent" d="M24,9a15,15 0,1 0,15,17A13,13 0,0 1,24,9Z"/>
+    <clipPath id="moon"><use xlink:href="#crescent"/></clipPath>
+    <linearGradient id="evening" x1="92%" y1="8%" x2="8%" y2="92%">
+      <stop offset="0" stop-color="#49416F"/>
+      <stop offset=".5" stop-color="#302B55"/>
+      <stop offset="1" stop-color="#1B1935"/>
+    </linearGradient>
+    <radialGradient id="moonlight" cx="72%" cy="23%" r="66%">
+      <stop offset="0" stop-color="#AB9AFF" stop-opacity=".23"/>
+      <stop offset=".48" stop-color="#9A86FB" stop-opacity=".11"/>
+      <stop offset="1" stop-color="#907AF6" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="lavender" x1="62%" y1="1%" x2="29%" y2="101%">
+      <stop offset="0" stop-color="#FFFAFF"/>
+      <stop offset=".36" stop-color="#E8DFFF"/>
+      <stop offset=".69" stop-color="#D1BFFF"/>
+      <stop offset="1" stop-color="#AC93EB"/>
+    </linearGradient>
+    <linearGradient id="rim" x1="80%" y1="10%" x2="12%" y2="90%">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity=".94"/>
+      <stop offset=".56" stop-color="#F6EBFF" stop-opacity=".68"/>
+      <stop offset="1" stop-color="#D6BFFF" stop-opacity=".18"/>
+    </linearGradient>
+    <linearGradient id="ice" x1="40%" y1="0" x2="60%" y2="100%">
+      <stop offset="0" stop-color="#EFFFFB"/>
+      <stop offset=".52" stop-color="#9AF8E6"/>
+      <stop offset="1" stop-color="#63C9BF"/>
+    </linearGradient>
+    <radialGradient id="aura">
+      <stop offset="0" stop-color="#92FFEB" stop-opacity=".52"/>
+      <stop offset=".38" stop-color="#64F7DB" stop-opacity=".2"/>
+      <stop offset="1" stop-color="#68FFDD" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="shadow" x="-50%" y="-50%" width="200%" height="210%" color-interpolation-filters="sRGB">
+      <feGaussianBlur stdDeviation="1.45"/>
+    </filter>
+    <filter id="soft" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation=".62"/>
+    </filter>
+  </defs>
+  <g clip-path="url(#tile)">
+    <rect width="48" height="48" fill="url(#evening)"/>
+    <rect width="48" height="48" fill="url(#moonlight)"/>
+    <use xlink:href="#crescent" x="-.65" y="1.65" fill="#0B0726" opacity=".54" filter="url(#shadow)"/>
+    <use xlink:href="#crescent" x="-.15" y=".5" fill="#7462AA" opacity=".8"/>
+    <use xlink:href="#crescent" fill="url(#lavender)"/>
+    <g clip-path="url(#moon)" fill="none" stroke="url(#rim)">
+      <use xlink:href="#crescent" stroke-width="2.5" filter="url(#soft)"/>
+      <use xlink:href="#crescent" stroke-width=".56"/>
+    </g>
+    <circle cx="31.5" cy="16.5" r="10" fill="url(#aura)"/>
+    <path fill="url(#ice)" d="M31.5,9.5L33.1,14.9L38.5,16.5L33.1,18.1L31.5,23.5L29.9,18.1L24.5,16.5L29.9,14.9Z"/>
+  </g>
 </svg>

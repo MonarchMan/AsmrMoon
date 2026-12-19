@@ -33,9 +33,9 @@ internal suspend fun notificationCover(app: MoonApp, item: MediaEntry): ByteArra
         canvas.drawPath(Path().apply { moveTo(0f, 168f); quadTo(60f, 128f, 151f, 192f)
             quadTo(206f, 145f, 256f, 168f); lineTo(256f, 256f); lineTo(0f, 256f); close() }, paint)
     }
-    paint.color = 0xff24243b.toInt()
-    canvas.drawCircle(213f, 213f, 28f, paint)
-    app.getDrawable(R.drawable.ic_moon)?.apply { setBounds(178, 178, 248, 248); draw(canvas) }
+    // 媒体封面使用彩色自适应图标，沿用原有的 56 px 圆形角标范围。
+    canvas.clipPath(Path().apply { addCircle(213f, 213f, 28f, Path.Direction.CW) })
+    app.getDrawable(R.mipmap.ic_moon)?.apply { setBounds(185, 185, 241, 241); draw(canvas) }
     ByteArrayOutputStream().use { out ->
         bitmap.compress(Bitmap.CompressFormat.JPEG, 85, out)
         bitmap.recycle()

@@ -1,0 +1,25 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp" android:height="108dp" android:viewportWidth="72" android:viewportHeight="72">
+    <!-- 中间 48 × 48 对应 Logo 画布，四周延伸底色供桌面裁切和视差动效使用。 -->
+    <group android:translateX="12" android:translateY="12">
+        <path android:pathData="M-12,-12H60V60H-12Z">
+            <aapt:attr name="android:fillColor">
+                <gradient android:startX="44.16" android:startY="3.84"
+                    android:endX="3.84" android:endY="44.16"
+                    android:startColor="#49416F" android:centerColor="@color/launcher_background"
+                    android:endColor="#1B1935"/>
+            </aapt:attr>
+        </path>
+        <path android:pathData="M-12,-12H60V60H-12Z">
+            <aapt:attr name="android:fillColor">
+                <gradient android:type="radial" android:centerX="34.56" android:centerY="11.04"
+                    android:gradientRadius="31.68">
+                    <item android:offset="0" android:color="#3BAB9AFF"/>
+                    <item android:offset="0.48" android:color="#1C9A86FB"/>
+                    <item android:offset="1" android:color="#00907AF6"/>
+                </gradient>
+            </aapt:attr>
+        </path>
+    </group>
+</vector>

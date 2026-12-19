@@ -1,0 +1,62 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp" android:height="108dp" android:viewportWidth="72" android:viewportHeight="72">
+    <group android:translateX="12" android:translateY="12">
+        <!-- 1、矢量图用逐层收窄的半透明轮廓模拟 SVG 的月牙柔影。 -->
+        <group android:translateX="-0.65" android:translateY="1.65">
+            <path android:pathData="@macro/moon_crescent_path" android:strokeLineJoin="round"
+                android:strokeColor="#090B0726" android:strokeWidth="5"/>
+            <path android:pathData="@macro/moon_crescent_path" android:strokeLineJoin="round"
+                android:strokeColor="#100B0726" android:strokeWidth="3.2"/>
+            <path android:pathData="@macro/moon_crescent_path" android:strokeLineJoin="round"
+                android:strokeColor="#170B0726" android:strokeWidth="1.9"/>
+            <path android:pathData="@macro/moon_crescent_path" android:strokeLineJoin="round"
+                android:strokeColor="#1C0B0726" android:strokeWidth="0.65" android:fillColor="#240B0726"/>
+        </group>
+        <group android:translateX="-0.15" android:translateY="0.5">
+            <path android:pathData="@macro/moon_crescent_path" android:fillColor="#CC7462AA"/>
+        </group>
+        <!-- 2、月牙受光面从上向下变暗，内侧亮边不改变轮廓。 -->
+        <path android:pathData="@macro/moon_crescent_path">
+            <aapt:attr name="android:fillColor">
+                <gradient android:startX="27.65" android:startY="9.3" android:endX="17.8" android:endY="39.3">
+                    <item android:offset="0" android:color="#FFFAFF"/>
+                    <item android:offset="0.36" android:color="#E8DFFF"/>
+                    <item android:offset="0.69" android:color="#D1BFFF"/>
+                    <item android:offset="1" android:color="#AC93EB"/>
+                </gradient>
+            </aapt:attr>
+        </path>
+        <group>
+            <clip-path android:pathData="@macro/moon_crescent_path"/>
+            <path android:pathData="@macro/moon_crescent_path" android:strokeColor="@color/moon_rim"
+                android:strokeWidth="4.2" android:strokeAlpha="0.12"/>
+            <path android:pathData="@macro/moon_crescent_path" android:strokeColor="@color/moon_rim"
+                android:strokeWidth="3.2" android:strokeAlpha="0.24"/>
+            <path android:pathData="@macro/moon_crescent_path" android:strokeColor="@color/moon_rim"
+                android:strokeWidth="2.3" android:strokeAlpha="0.46"/>
+            <path android:pathData="@macro/moon_crescent_path" android:strokeColor="@color/moon_rim"
+                android:strokeWidth="1.2" android:strokeAlpha="0.72"/>
+        </group>
+        <!-- 3、星芒与半径 10 的薄荷青柔光同心。 -->
+        <path android:pathData="M21.5,6.5h20v20h-20Z">
+            <aapt:attr name="android:fillColor">
+                <gradient android:type="radial" android:centerX="31.5" android:centerY="16.5"
+                    android:gradientRadius="10">
+                    <item android:offset="0" android:color="#8592FFEB"/>
+                    <item android:offset="0.38" android:color="#3364F7DB"/>
+                    <item android:offset="1" android:color="#0068FFDD"/>
+                </gradient>
+            </aapt:attr>
+        </path>
+        <path android:pathData="@macro/moon_star_path">
+            <aapt:attr name="android:fillColor">
+                <gradient android:startX="30.1" android:startY="9.5" android:endX="32.9" android:endY="23.5">
+                    <item android:offset="0" android:color="#EFFFFB"/>
+                    <item android:offset="0.52" android:color="#9AF8E6"/>
+                    <item android:offset="1" android:color="#63C9BF"/>
+                </gradient>
+            </aapt:attr>
+        </path>
+    </group>
+</vector>

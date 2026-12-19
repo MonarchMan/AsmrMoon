@@ -1,0 +1,7 @@
+<!-- 共用同一束右上方的冷光，亮边向月牙内部逐层衰减。 -->
+<gradient xmlns:android="http://schemas.android.com/apk/res/android"
+    android:startX="33" android:startY="12" android:endX="12.7" android:endY="36">
+    <item android:offset="0" android:color="#F0FFFFFF"/>
+    <item android:offset="0.56" android:color="#ADF6EBFF"/>
+    <item android:offset="1" android:color="#2ED6BFFF"/>
+</gradient>

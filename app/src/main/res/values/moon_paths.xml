@@ -1,0 +1,5 @@
+<resources>
+    <!-- 编译时把 48 × 48 路径写入各图层，避免桌面读取字符串引用时丢失轮廓。 -->
+    <macro name="moon_crescent_path">M24,9a15,15 0,1 0,15,17A13,13 0,0 1,24,9Z</macro>
+    <macro name="moon_star_path">M31.5,9.5L33.1,14.9L38.5,16.5L33.1,18.1L31.5,23.5L29.9,18.1L24.5,16.5L29.9,14.9Z</macro>
+</resources>

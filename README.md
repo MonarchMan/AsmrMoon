@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/logo.svg" width="96" height="96" alt="AsmrMoon 应用图标">
+  <img src="assets/logo.svg" width="96" height="96" alt="AsmrMoon 图标，紫色夜空中的月牙和薄荷青星芒">
 </p>
 
 <h1 align="center">AsmrMoon</h1>

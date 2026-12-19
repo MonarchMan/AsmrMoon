@@ -34,7 +34,7 @@ class MainActivity : ComponentActivity() {
                 title?.let { PlayerTaskPreview(it) }
             }
         }
-        // 小窗期间部分桌面只显示任务底色，沿用启动图标的深紫色。
+        // 小窗期间部分桌面只显示任务底色，取启动图标渐变的中间色。
         if (Build.VERSION.SDK_INT >= 33) {
             setTaskDescription(ActivityManager.TaskDescription.Builder()
                 .setLabel(getString(R.string.app_name))
