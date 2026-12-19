@@ -145,6 +145,7 @@ internal class ShellState(val playerTabs: PagerState, val selectPlayerTab: (Int)
     var thumbnail by mutableStateOf<MediaEntry?>(null)
     var panel by mutableStateOf<Panel?>(null)
     var detail by mutableStateOf<DetailSource?>(null)
+    var share by mutableStateOf<dev.asmrmoon.domain.ShareLink?>(null)
     var discussion by mutableStateOf<String?>(null)
     var libraryPanel by mutableStateOf<LibraryTarget?>(null)
     var community by mutableStateOf(false)
@@ -198,6 +199,7 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, inboxRequest: B
     LaunchedEffect(inboxRequest, authBusy, username) {
         if (inboxRequest && !authBusy) {
             tab = 2
+            ui.share = null
             ui.expanded = false
             ui.panel = null
             ui.detail = null
@@ -236,15 +238,17 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, inboxRequest: B
     val link by vm.link.collectAsStateWithLifecycle()
     LaunchedEffect(link, tab, entry, authBusy) {
         val request = link ?: return@LaunchedEffect
-        if (authBusy || entry == null) return@LaunchedEffect
+        if (entry == null || (request.share == null && authBusy)) return@LaunchedEffect
         val item = request.item
-        if (item == null) {
+        if (item == null && request.share == null) {
             ui.message("未识别到可打开的 ASMR Moon 资源链接")
             vm.link.compareAndSet(request, null)
             return@LaunchedEffect
         }
-        if (tab != 1) { switch(1); return@LaunchedEffect }
+        if (request.share == null && tab != 1) { switch(1); return@LaunchedEffect }
         vm.link.compareAndSet(request, null)
+        ui.actions = null
+        ui.share = request.share
         ui.expanded = false
         ui.detail = null
         ui.panel = null
@@ -254,6 +258,7 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, inboxRequest: B
         ui.commentId = null
         ui.inbox = false
         ui.community = false
+        if (item == null) return@LaunchedEffect
         if (item.kind == MediaType.FOLDER) shell.folder(item)
         else shell.details(item, listOf(item))
     }
@@ -288,7 +293,8 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, inboxRequest: B
     val playerOpen = playerMotion.animateFloat({
         if (targetState) tween(320, easing = LinearOutSlowInEasing) else tween(260, easing = FastOutLinearInEasing)
     }, label = "播放器展开") { if (it) 1f else 0f }
-    val overlay = ui.detail?.let(Overlay::Detail)
+    val overlay = ui.share?.let(Overlay::Share)
+        ?: ui.detail?.let(Overlay::Detail)
         ?: ui.discussion?.let(Overlay::Discussion)
         ?: ui.libraryPanel?.let(Overlay::Library)
         ?: Overlay.Inbox.takeIf { ui.inbox && username != null }
@@ -351,6 +357,9 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, inboxRequest: B
                                             else -> MineScreen(latest)
                                         }
                                     }
+                                    moonPage(nav, "attachments/{path}") { e ->
+                                        dev.asmrmoon.ui.detail.AttachmentScreen(latest, e.arguments?.getString("path").orEmpty())
+                                    }
                                     moonPage(nav, "folder/{path}") { e ->
                                         BrowseScreen(latest, Location(e.arguments?.getString("path") ?: "/"))
                                     }
@@ -408,6 +417,7 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, inboxRequest: B
                     Overlay.Community -> ui.community = false
                     Overlay.Inbox -> ui.inbox = false
                     is Overlay.Detail -> ui.detail = null
+                    is Overlay.Share -> ui.share = null
                     is Overlay.Library -> ui.libraryPanel = null
                     is Overlay.Discussion -> { ui.discussion = null; ui.commentId = null }
                     null -> Unit
@@ -452,6 +462,7 @@ private sealed interface Overlay {
     data class Discussion(val path: String) : Overlay
     data class Library(val target: LibraryTarget) : Overlay
     data class Detail(val source: DetailSource) : Overlay
+    data class Share(val link: dev.asmrmoon.domain.ShareLink) : Overlay
 }
 
 @Composable
@@ -459,6 +470,9 @@ private fun OverlayContent(page: Overlay, shell: Shell, username: String?) {
     val vm = shell.vm
     val ui = shell.ui
     when (page) {
+        is Overlay.Share -> key(page.link) {
+            dev.asmrmoon.ui.share.ShareScreen(shell, page.link) { if (ui.share == page.link) ui.share = null }
+        }
         Overlay.Community -> if (username != null) key(username) {
             Community(vm.chat, vm.inbox, { ui.inbox = true }, { path, id ->
                 ui.commentId = id

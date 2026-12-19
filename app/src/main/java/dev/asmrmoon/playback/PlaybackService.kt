@@ -40,7 +40,7 @@ class PlaybackService : MediaSessionService(), Player.Listener {
         app.account.username.value?.takeIf { memory.sync.value && it != "已保存的账号" }
     } }
     private fun sample(seek: Boolean = false) {
-        val id = player.currentMediaItem?.mediaId?.takeUnless { it in app.downloads.files.value }
+        val id = player.currentMediaItem?.mediaId?.takeUnless { it == PREVIEW_ID || it in app.downloads.files.value }
         tracker.tick(SystemClock.elapsedRealtime(), id, player.currentPosition, player.duration,
             player.isPlaying, id?.let(app.resolver::signature), memory.randomOrder, seek)
         if (player.playbackState == Player.STATE_ENDED || player.playbackState == Player.STATE_IDLE) tracker.finish()
@@ -108,10 +108,13 @@ class PlaybackService : MediaSessionService(), Player.Listener {
         )
         session = MediaSession.Builder(this, player).setSessionActivity(openApp).build()
         updateCover()
+        scope.launch { observePreview(player, memory, app.http) }
         scope.launch {
             app.preferences.options.collect {
-                player.repeatMode = it.mode.mediaRepeatMode
-                memory.applyOrder(player, it.mode == Mode.RANDOM)
+                if (player.currentMediaItem?.mediaId != PREVIEW_ID) {
+                    player.repeatMode = it.mode.mediaRepeatMode
+                    memory.applyOrder(player, it.mode == Mode.RANDOM)
+                }
                 player.setPlaybackSpeed(it.speed)
             }
         }
@@ -150,9 +153,16 @@ class PlaybackService : MediaSessionService(), Player.Listener {
         }
     }
 
+    /** 临时分享预览不占用原作品的「本首结束」，按时钟设置的倒计时仍然有效。 */
+    private fun currentTimer(): SleepTimer {
+        val timer = memory.timer.value
+        return if (timer == SleepTimer.EndOfTrack && player.currentMediaItem?.mediaId == PREVIEW_ID)
+            SleepTimer.Off else timer
+    }
+
     /** 服务只调播放器增益，暂停、取消、切歌和拖动时同步重新计算，避免下一首沿用低音量。 */
     private fun applySleepVolume() {
-        val timer = memory.timer.value
+        val timer = currentTimer()
         val volume = if (!player.isPlaying || !memory.sleepFade.value || timer == SleepTimer.Off) sleepFade.restore()
             else sleepFade.volume(timer, SystemClock.elapsedRealtime(), player.duration, player.currentPosition,
                 player.playbackParameters.speed, player.volume)
@@ -163,7 +173,7 @@ class PlaybackService : MediaSessionService(), Player.Listener {
     private fun updateEndPolicy() {
         val kind = player.currentMediaItem?.mediaId?.let { dev.asmrmoon.util.media(it) }?.kind
         val video = kind == dev.asmrmoon.model.MediaType.VIDEO || kind == dev.asmrmoon.model.MediaType.HLS
-        player.pauseAtEndOfMediaItems = memory.timer.value == SleepTimer.EndOfTrack ||
+        player.pauseAtEndOfMediaItems = currentTimer() == SleepTimer.EndOfTrack ||
             (video && !memory.videoAutoNext.value && player.repeatMode != Player.REPEAT_MODE_ONE)
     }
 
@@ -179,6 +189,11 @@ class PlaybackService : MediaSessionService(), Player.Listener {
 
     override fun onPlayerError(error: PlaybackException) {
         pendingSkip?.cancel()
+        // 预览重试可能额外消耗分享次数，必须由用户再次明确点播。
+        if (player.currentMediaItem?.mediaId == PREVIEW_ID) {
+            memory.error = "预览失败，请检查分享权限、剩余次数和网络"
+            return
+        }
         // 1、部分硬解在初始化成功后才报错。每种 MIME 在本会话最多自动恢复一次。
         val decoder = generateSequence<Throwable>(error) { it.cause }.filterIsInstance<MediaCodecDecoderException>()
             .firstOrNull()?.codecInfo
@@ -260,7 +275,7 @@ class PlaybackService : MediaSessionService(), Player.Listener {
 
     override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
         if (!playWhenReady) pendingSkip?.cancel()
-        if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM) {
+        if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM && player.currentMediaItem?.mediaId != PREVIEW_ID) {
             memory.timer.compareAndSet(SleepTimer.EndOfTrack, SleepTimer.Off)
         }
     }
@@ -269,9 +284,11 @@ class PlaybackService : MediaSessionService(), Player.Listener {
         pendingSkip?.cancel()
         if (reason == Player.DISCONTINUITY_REASON_AUTO_TRANSITION) failedTracks.reset()
         val previous = old.mediaItem?.mediaId
-        if (previous != null) {
+        if (previous != null && previous != PREVIEW_ID) {
             // 用户切换到另一条作品后，原本「本首结束」的约定失效。固定倒计时继续按时钟执行。
-            if (previous != new.mediaItem?.mediaId) memory.timer.compareAndSet(SleepTimer.EndOfTrack, SleepTimer.Off)
+            if (previous != new.mediaItem?.mediaId && new.mediaItem?.mediaId != PREVIEW_ID) {
+                memory.timer.compareAndSet(SleepTimer.EndOfTrack, SleepTimer.Off)
+            }
             tracker.tick(SystemClock.elapsedRealtime(), previous, old.positionMs, 0, player.isPlaying, null)
             if (previous != new.mediaItem?.mediaId) tracker.finish()
             else if (reason == Player.DISCONTINUITY_REASON_AUTO_TRANSITION) tracker.replay()
@@ -298,7 +315,7 @@ class PlaybackService : MediaSessionService(), Player.Listener {
         if (events.containsAny(Player.EVENT_VIDEO_SIZE_CHANGED, Player.EVENT_RENDERED_FIRST_FRAME)) {
             val path = player.currentMediaItem?.mediaId
             val ratio = player.videoSize.let { videoAspectRatio(it.width, it.height, it.pixelWidthHeightRatio) }
-            if (path != null && ratio != null && player.currentTracks.isTypeSelected(C.TRACK_TYPE_VIDEO)) {
+            if (path != null && path != PREVIEW_ID && ratio != null && player.currentTracks.isTypeSelected(C.TRACK_TYPE_VIDEO)) {
                 scope.launch { app.frames.rememberPlayback(path, ratio) }
             }
         }
@@ -307,7 +324,7 @@ class PlaybackService : MediaSessionService(), Player.Listener {
                 Player.EVENT_PLAYBACK_STATE_CHANGED, Player.EVENT_MEDIA_ITEM_TRANSITION)) {
             updateCover()
             sample()
-            if (player.isPlaying) player.currentMediaItem?.mediaId?.let(app.history::record)
+            if (player.isPlaying) player.currentMediaItem?.mediaId?.takeUnless { it == PREVIEW_ID }?.let(app.history::record)
             memory.save(player, events.contains(Player.EVENT_TIMELINE_CHANGED))
         }
     }

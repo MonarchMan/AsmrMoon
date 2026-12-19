@@ -31,6 +31,9 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import androidx.lifecycle.Lifecycle
 import androidx.media3.common.Player
 import dev.asmrmoon.MoonActivity
 import dev.asmrmoon.ui.components.Glyph
@@ -133,6 +136,7 @@ internal fun VideoStage(shell: Shell, activity: MoonActivity, modifier: Modifier
                 })
             }
         }
+        VideoSubtitles(shell, player, fullscreen, (shown || pinned) && !locked && !boosting)
         Box(Modifier.matchParentSize().pointerInput(player, state.path, state.seekable, locked) {
             detectTapGestures(onTap = { shown = !shown; interaction++ },
                 onDoubleTap = if (locked) null else { point -> seek(point.x >= size.width / 2f) },
@@ -249,14 +253,39 @@ private enum class VideoFrame(val label: String, val ratio: Float? = null) {
     FIT("适应画面"), NATIVE("原始尺寸"), ZOOM("铺满画面"), WIDE("16:9", 16f / 9), CLASSIC("4:3", 4f / 3),
 }
 
-/** 连播开关与启动外部播放器共用一个锚点，不占用底部进度区。 */
+/** 只在视频层可见且已选字幕时采样。手动进度跳转和倍速直接跟随同一播放器。 */
+@Composable
+private fun BoxScope.VideoSubtitles(shell: Shell, player: Player, fullscreen: Boolean, controls: Boolean) {
+    val active by shell.vm.attachments.subtitles.collectAsStateWithLifecycle()
+    val track = active?.takeIf { it.video == shell.playback.path } ?: return
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    var line by remember(track) { mutableStateOf("") }
+    LaunchedEffect(track, player, lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                line = track.textAt(player.currentPosition)
+                delay(100)
+            }
+        }
+    }
+    if (line.isNotBlank()) Text(line, Modifier.align(Alignment.BottomCenter)
+        .padding(horizontal = 12.dp).padding(bottom = if (fullscreen && controls) 112.dp else 14.dp)
+        .background(Color.Black.copy(alpha = .68f), RoundedCornerShape(6.dp))
+        .padding(horizontal = 8.dp, vertical = 3.dp), color = Color.White,
+        style = if (fullscreen) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodyMedium,
+        textAlign = androidx.compose.ui.text.style.TextAlign.Center, maxLines = 3, overflow = TextOverflow.Ellipsis)
+}
+
+/** 连播、字幕和启动外部播放器共用一个锚点，不占用底部进度区。 */
 @Composable
 private fun VideoOptions(shell: Shell, activity: MoonActivity, expanded: Boolean, change: (Boolean) -> Unit) {
     val player = shell.vm.player
     val autoNext by player.videoAutoNext.collectAsStateWithLifecycle()
     val path = shell.playback.path
     var confirm by remember(path) { mutableStateOf(false) }
-    fun close() { confirm = false; change(false) }
+    var subtitles by remember(path) { mutableStateOf(false) }
+    fun close() { confirm = false; subtitles = false; change(false) }
+    if (subtitles && path != null) dev.asmrmoon.ui.detail.SubtitleDialog(shell, path, ::close)
     if (confirm && path != null) {
         AlertDialog(onDismissRequest = ::close,
             title = { Text("用其他播放器打开？") },
@@ -271,11 +300,13 @@ private fun VideoOptions(shell: Shell, activity: MoonActivity, expanded: Boolean
     }
     Box {
         Glyph(Icons.Rounded.MoreHoriz, "更多播放选项") { change(true) }
-        DropdownMenu(expanded && !confirm, onDismissRequest = { change(false) }) {
+        DropdownMenu(expanded && !confirm && !subtitles, onDismissRequest = { change(false) }) {
             DropdownMenuItem(text = { Text("自动连播") },
                 trailingIcon = { if (autoNext) Icon(Icons.Rounded.Check, null) },
                 modifier = Modifier.semantics { selected = autoNext },
                 onClick = { player.setVideoAutoNext(!autoNext); change(false) })
+            if (path?.startsWith('/') == true) DropdownMenuItem(text = { Text("字幕") },
+                trailingIcon = { Icon(Icons.Rounded.Subtitles, null) }, onClick = { subtitles = true })
             DropdownMenuItem(text = { Text("用其他播放器打开") }, enabled = path != null,
                 trailingIcon = { Icon(Icons.AutoMirrored.Rounded.OpenInNew, null) },
                 onClick = { confirm = true })

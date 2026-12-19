@@ -7,7 +7,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 private const val SITE = "https://asmrmoon.com/"
-private val reserved = setOf("api", "d", "p", "assets", "img", "auth", "dav", "s", "static")
+private val reserved = setOf("api", "d", "p", "assets", "img", "auth", "dav", "s", "sp", "sd", "static")
 
 /** 分享只使用逐段编码的逻辑路径，拒绝站点管理、转发和下载地址。 */
 internal fun resourceUrl(path: String): String? {

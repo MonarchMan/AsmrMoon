@@ -123,6 +123,13 @@ internal fun ResourceMenu(shell: Shell, item: MediaEntry, rows: List<MediaEntry>
                 }
             }
             if (item.kind == MediaType.FOLDER && !item.unavailable && item.path != "/") {
+                ActionItem(Icons.Rounded.AttachFile, "附件") {
+                    close()
+                    shell.access(item) {
+                        ui.libraryPanel = null
+                        shell.nav.navigate("attachments/" + android.net.Uri.encode(item.path))
+                    }
+                }
                 val rules by shell.vm.subscriptions.collectAsStateWithLifecycle()
                 val exists = rules.any { it.path == item.path }
                 ActionItem(Icons.Rounded.Subscriptions, if (exists) "管理订阅" else "订阅下载") {

@@ -41,9 +41,18 @@ class MoonViewModel(application: android.app.Application) : AndroidViewModel(app
     internal suspend fun downloadSpace(clean: dev.asmrmoon.data.repository.SpaceGroup? = null) = app.downloads.space(clean)
 
     /** 冷启动时等待导航准备完毕，重复发送相同地址也可重新打开。 */
-    internal class Link(val item: dev.asmrmoon.model.MediaEntry?)
+    internal class Link(val item: dev.asmrmoon.model.MediaEntry?, val share: dev.asmrmoon.domain.ShareLink?)
     internal val link = MutableStateFlow<Link?>(null)
-    internal fun receiveLink(raw: String) { link.value = Link(dev.asmrmoon.domain.resourceFromLink(raw)) }
+    internal fun receiveLink(raw: String) {
+        val share = dev.asmrmoon.domain.shareLink(raw)
+        link.value = Link(if (share == null) dev.asmrmoon.domain.resourceFromLink(raw) else null, share)
+    }
+
+    /** 分享页复用匿名连接池和唯一播放服务。各链接的票据与目录只归属该次页面生命周期。 */
+    private val shareApi by lazy { dev.asmrmoon.data.remote.PublicShareApi.create(app.http) }
+    internal fun shareSession(target: dev.asmrmoon.domain.ShareLink, scope: CoroutineScope) =
+        dev.asmrmoon.ui.share.ShareState(dev.asmrmoon.data.repository.PublicShareRepository(shareApi, target),
+            scope, app.memory.preview)
 
     /** 下载操作先持久化，提交成功再通知服务领取，后台启动受限时保留重试入口。 */
     private fun operation(start: Boolean = false, block: suspend () -> Unit) {
@@ -85,6 +94,7 @@ class MoonViewModel(application: android.app.Application) : AndroidViewModel(app
     internal fun deleteDownloads(rows: List<dev.asmrmoon.data.local.entity.Offline>) = operation { app.downloads.delete(rows) }
     internal val settings = SettingsState(app, viewModelScope)
     internal val player = PlayerState(app, viewModelScope)
+    internal val attachments = dev.asmrmoon.ui.detail.AttachmentState(app, player.playback, viewModelScope)
     internal val library = LibraryState(app, viewModelScope)
     internal val playlists = dev.asmrmoon.ui.library.PlaylistState(app, viewModelScope)
     internal val account = AccountState(app, viewModelScope) { player.playback.value.controller?.stop() }

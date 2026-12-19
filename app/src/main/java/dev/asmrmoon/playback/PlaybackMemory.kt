@@ -22,6 +22,8 @@ fun queueItem(path: String, localOnly: Boolean = false): MediaItem {
 }
 
 class PlaybackMemory(context: Context) {
+    /** 页面持有的临时预览指令只在本进程流转，退出时恢复原会话。 */
+    internal val preview = MutableStateFlow<dev.asmrmoon.data.repository.SharedPreview?>(null)
     private val prefs = context.getSharedPreferences("queue", Context.MODE_PRIVATE)
     val sync = MutableStateFlow(prefs.getBoolean("sync", true))
     fun enableSync(enabled: Boolean) {
@@ -83,6 +85,7 @@ class PlaybackMemory(context: Context) {
     fun position(path: String) = prefs.getLong("position:$path", 0L)
 
     fun mark(path: String, ms: Long, completed: Boolean = false) {
+        if (path == PREVIEW_ID) return
         val value = savedPosition(ms, completed)
         if (position(path) == value) return
         prefs.edit { putLong("position:$path", value) }
@@ -90,6 +93,7 @@ class PlaybackMemory(context: Context) {
 
     fun save(player: Player, queueChanged: Boolean = false) {
         val path = player.currentMediaItem?.mediaId ?: return
+        if (path == PREVIEW_ID) return
         if (queueChanged || prefs.getString("current", null) != path) {
             prefs.edit {
                 putString("current", path)

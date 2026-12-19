@@ -31,6 +31,8 @@ import kotlinx.coroutines.CancellationException
 internal fun DownloadsScreen(shell: Shell, folder: String = "") {
     val vm = shell.vm
     val context = LocalContext.current
+    var preview by rememberSaveable(folder) { mutableStateOf<String?>(null) }
+    preview?.let { dev.asmrmoon.ui.detail.AttachmentPreview(shell, it, true) { preview = null } }
     val files by vm.offline.collectAsStateWithLifecycle()
     val tasks by vm.downloads.collectAsStateWithLifecycle()
     val children by vm.transferFiles.collectAsStateWithLifecycle()
@@ -205,6 +207,7 @@ internal fun DownloadsScreen(shell: Shell, folder: String = "") {
                         when {
                             selecting -> toggle(listOf(file))
                             entry != null -> shell.local(entry, playable)
+                            dev.asmrmoon.domain.attachmentKind(file.path) != null -> preview = file.path
                             else -> shareDownload(context, file)
                         }
                     }
