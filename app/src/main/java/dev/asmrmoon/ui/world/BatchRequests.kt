@@ -80,6 +80,7 @@ internal class BatchRequests(
     /** 目录与内部文件同时选中时只提交目录。任务原子入库后启动一次服务。 */
     private suspend fun download(entries: List<MediaEntry>, owner: String?): Set<String> {
         val count = try {
+            if (switching()) throw ExportProblem("请等待账号验证完成")
             app.downloads.enqueueBatch(downloadRoots(entries), owner)
         } catch (e: Exception) {
             currentCoroutineContext().ensureActive()

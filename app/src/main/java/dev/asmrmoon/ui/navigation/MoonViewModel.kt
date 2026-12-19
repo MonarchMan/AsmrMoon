@@ -71,6 +71,7 @@ class MoonViewModel(application: android.app.Application) : AndroidViewModel(app
 
     /** 本地目录的检查按钮已有进行中反馈，避免入队提示遮住同一位置的动画。 */
     internal fun download(item: dev.asmrmoon.model.MediaEntry, announce: Boolean = true) = operation(true) {
+        if (account.authBusy.value) throw dev.asmrmoon.data.repository.ExportProblem("请等待账号验证完成")
         app.downloads.enqueue(item)
         if (announce) app.downloadNotices.tryEmit("已加入下载")
     }

@@ -91,9 +91,24 @@ class NavigationSmoke : Instrumentation() {
         step = "验证字幕时间与回退"
         (targetContext.applicationContext as SmokeApp).verifyCaptions()
 
+        // 使用隔离库验证批量收藏及再次选择的幂等性，始终不接触手机原应用。
+        repeat(2) {
+            tap("多选")
+            tap("全选")
+            tap("收藏")
+            expect("搜索当前目录")
+        }
+
         // 2、从我的进入设置。切换网格后跨一级页面往返，应保留子页面及偏好。
         tap("我的")
         expect("登录 ASMR Moon")
+        tap("本地收藏")
+        expect("最近收藏")
+        tap("名称")
+        expect("夜风")
+        expect("细雨")
+        tap("作者")
+        back("登录 ASMR Moon")
         tap("设置")
         val initial = readGrid()
         tap("网格视图")

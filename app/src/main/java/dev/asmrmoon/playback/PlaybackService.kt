@@ -207,6 +207,7 @@ class PlaybackService : MediaSessionService(), Player.Listener {
             return
         }
         // 2、穷尽候选后提供可操作的错误提示。
+        failedTracks.beginFailure(player.currentMediaItem?.mediaId)
         val causes = generateSequence<Throwable>(error) { it.cause }
         val siteStatus = causes.filterIsInstance<SiteError>().firstOrNull()?.status
             ?: causes.filterIsInstance<retrofit2.HttpException>().firstOrNull()?.code()
@@ -283,6 +284,7 @@ class PlaybackService : MediaSessionService(), Player.Listener {
     override fun onPositionDiscontinuity(old: Player.PositionInfo, new: Player.PositionInfo, reason: Int) {
         pendingSkip?.cancel()
         if (reason == Player.DISCONTINUITY_REASON_AUTO_TRANSITION) failedTracks.reset()
+        else if (old.mediaItem?.mediaId != new.mediaItem?.mediaId) failedTracks.movedTo(new.mediaItem?.mediaId)
         val previous = old.mediaItem?.mediaId
         if (previous != null && previous != PREVIEW_ID) {
             // 用户切换到另一条作品后，原本「本首结束」的约定失效。固定倒计时继续按时钟执行。

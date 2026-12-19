@@ -4,7 +4,7 @@
 
 ## 1. 手动下载与订阅下载
 
-[OfflineLibrary](../../app/src/main/java/dev/asmrmoon/data/repository/OfflineLibrary.kt) 协调 Room 索引、文件发布和任务控制。MoonViewModel 先提交逻辑路径、类型与发起账号，再启动 [DownloadService](../../app/src/main/java/dev/asmrmoon/download/DownloadService.kt)。[DownloadQueue](../../app/src/main/java/dev/asmrmoon/data/repository/DownloadQueue.kt) 在 IO 调度器上按可用名额领取文件。数据库事务不包含网络调用。
+[OfflineLibrary](../../app/src/main/java/dev/asmrmoon/data/repository/OfflineLibrary.kt) 协调 Room 索引、文件发布和任务控制。MoonViewModel 先提交逻辑路径、类型与发起账号，再启动 [DownloadService](../../app/src/main/java/dev/asmrmoon/download/DownloadService.kt)。[DownloadQueue](../../app/src/main/java/dev/asmrmoon/data/repository/DownloadQueue.kt) 在 IO 调度器上按可用名额领取文件。数据库事务不包含网络调用。单项和批量任务都在准备前及入库前核对发起身份。已确认的游客可以下载公开文件，账号恢复中或校验失败时保留选择并提示验证，身份占位文字不写入任务。
 
 - **调度与恢复**　目录扫描成功后批量存入明细。置顶优先，其次为单项和目录，目录内也可置顶。默认同时处理 2 个文件，可设为 1 至 3 个。同一路径只有一个写入者。队列观察默认网络、下载偏好与播放器状态，网络不满足条件时撤回领取并保留断点。前台服务存活期间自动恢复，进程退出或系统限制服务后在下次启动恢复。
 - **订阅调度**　[Subscriptions](../../app/src/main/java/dev/asmrmoon/data/repository/Subscriptions.kt) 协调规则和版本记录。手动检查与 [SubscriptionJob](../../app/src/main/java/dev/asmrmoon/download/SubscriptionJob.kt) 共享扫描锁。JobScheduler 约每 6 小时在有网络、电量和存储充足时唤醒。自动扫描和传输另行要求 Wi-Fi。后台只消费订阅队列，前台同优先级时手动任务先行。停用检查保留已派发的任务，退订撤销对应的未完成任务。通知沿用下载结果开关。

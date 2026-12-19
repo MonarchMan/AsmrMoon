@@ -31,3 +31,7 @@ internal fun orderedPaths(original: List<String>, queue: List<String>): List<Str
 
 /** 已在当前项之前的作品移走后，当前下标也会前移。 */
 internal fun nextSlot(current: Int, from: Int) = if (from in 0 until current) current else current + 1
+
+/** 随机模式可按原列表再次点播。只有来源相同、现存成员完全一致时才沿用用户刚排好的顺序。 */
+internal fun sameQueue(request: List<String>, live: List<String>, original: List<String>?): Boolean =
+    request == live || (request == original && request.size == live.size && request.toSet() == live.toSet())

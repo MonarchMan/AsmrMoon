@@ -347,6 +347,8 @@ internal fun FullPlayer(shell: Shell, item: MediaEntry, progress: State<Float>, 
         }
     }
     val cover = LocalCoverMotion.current
+    // 收起后释放整页布局引用，下一次展开按新的屏幕尺寸重新定位。
+    DisposableEffect(cover) { onDispose { cover?.playerRoot = null } }
     BoxWithConstraints(Modifier.fillMaxSize().onSizeChanged { height = it.height.coerceAtLeast(1) }
         .draggable(rememberDraggableState { drag = (drag + it).coerceAtLeast(0f) },
             Orientation.Vertical, onDragStopped = { settle(it) })

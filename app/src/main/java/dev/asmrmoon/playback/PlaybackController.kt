@@ -64,8 +64,11 @@ class PlaybackController(private val app: MoonApp) : Player.Listener {
         val index = paths.indexOf(entry.path)
         if (index < 0) return
         // 相同队列沿用缓冲、随机顺序与本曲进度，重新点播暂停项只恢复播放。
-        if (!fromStart && !localOnly && paths == state.value.queue && player.playerError == null &&
-            paths.none { it in app.downloads.files.value }) { jump(index); return }
+        if (!fromStart && !localOnly && app.memory.matches(paths, state.value.queue) && player.playerError == null &&
+            paths.none { it in app.downloads.files.value }) {
+            val actual = indexOf(player, entry.path)
+            if (actual >= 0) { jump(actual); return }
+        }
         val position = if (fromStart) 0L
         else if (player.currentMediaItem?.mediaId == entry.path && player.playbackState != Player.STATE_ENDED) {
             player.currentPosition

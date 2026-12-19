@@ -39,4 +39,21 @@ class FailedTracksTest {
         guard.reset()
         assertTrue(guard.advance("c", "a"))
     }
+
+    @Test fun automaticChainIsBoundedButExplicitRetryAndNewQueueAreIndependent() {
+        val guard = FailedTracks()
+        guard.beginFailure("a")
+        assertTrue(guard.advance("a", "b"))
+        guard.movedTo("b")
+        guard.beginFailure("b")
+        assertTrue(guard.advance("b", "c"))
+        guard.movedTo("c")
+        guard.beginFailure("c")
+        assertFalse(guard.advance("c", "a"))
+        guard.beginFailure("c")
+        assertTrue(guard.advance("c", "a"))
+        guard.movedTo("x")
+        guard.beginFailure("x")
+        assertTrue(guard.advance("x", "c"))
+    }
 }

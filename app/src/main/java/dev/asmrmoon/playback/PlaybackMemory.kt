@@ -44,6 +44,9 @@ class PlaybackMemory(context: Context) {
         List(saved.length()) { saved.getString(it) }
     }
     internal val randomOrder get() = original != null
+    /** 纯离线队列不能作为在线点播队列复用，整个队列只读取一次来源集合。 */
+    internal fun matches(paths: List<String>, live: List<String>) =
+        sameQueue(paths, live, original) && prefs.getStringSet("localOnly", emptySet()).isNullOrEmpty()
     internal fun localOnly(path: String) = path in prefs.getStringSet("localOnly", emptySet()).orEmpty()
 
     /** 新队列替换旧队列时记录来源顺序，避免操作当前队列影响原始目录。 */

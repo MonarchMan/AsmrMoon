@@ -16,6 +16,12 @@ import kotlinx.coroutines.sync.withLock
 import java.io.File
 import java.util.UUID
 
+/** 游客允许下载公开资源。恢复中的身份占位值和过期请求都不能写入任务归属。 */
+internal fun checkDownloadOwner(requested: String?, current: String?) {
+    if (requested == "已保存的账号" || current == "已保存的账号") throw ExportProblem("请先联网验证账号")
+    if (requested != current) throw ExportProblem("账号已切换，请重新选择")
+}
+
 /** 单一下载索引。公共文件以系统 URI 定位，目录和 HLS 保存在私有持久区，与缓存无关。 */
 internal class OfflineLibrary(
     private val app: MoonApp,
@@ -150,11 +156,12 @@ internal class OfflineLibrary(
     }
 
     /** 2、任务入库后再启动前台服务。账号仅用于恢复时比对，绝不持久化播放链接。 */
-    suspend fun enqueue(item: MediaEntry) {
+    suspend fun enqueue(item: MediaEntry, owner: String? = app.account.username.value) {
         recovery.await()
         gate.withLock {
-            val owner = app.account.username.value
+            checkDownloadOwner(owner, app.account.username.value)
             val task = prepareTask(item, owner, tasks.first(), batch = false) ?: return@withLock
+            checkDownloadOwner(owner, app.account.username.value)
             dao.update(task)
             queue.wakeUp()
         }
@@ -164,11 +171,12 @@ internal class OfflineLibrary(
     suspend fun enqueueBatch(items: List<MediaEntry>, owner: String?): Int = withContext(Dispatchers.IO) {
         recovery.await()
         gate.withLock {
+            checkDownloadOwner(owner, app.account.username.value)
             val existing = tasks.first()
             val saved = files.value
             val pending = items.distinctBy { it.path }.filterNot { it.path in saved }
                 .mapNotNull { prepareTask(it, owner, existing, batch = true) }
-            if (app.account.username.value != owner) throw ExportProblem("账号已切换，请重新选择")
+            checkDownloadOwner(owner, app.account.username.value)
             if (pending.isNotEmpty()) {
                 dao.insertTasks(pending)
                 queue.wakeUp()

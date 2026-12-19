@@ -18,4 +18,14 @@ class OrderTest {
         assertEquals(3, nextSlot(2, 4))
         assertEquals(3, nextSlot(2, -1))
     }
+
+    @Test fun shuffledQueueKeepsManualNextButChecksSourceAndMembership() {
+        val original = listOf("a", "b", "c")
+        val actual = listOf("b", "c", "a")
+        assertEquals(true, sameQueue(original, actual, original))
+        assertEquals(false, sameQueue(original, actual, null))
+        assertEquals(false, sameQueue(original, listOf("b", "c", "d"), original))
+        assertEquals(false, sameQueue(original.reversed(), actual, original))
+        assertEquals(true, sameQueue(actual, actual, null))
+    }
 }
