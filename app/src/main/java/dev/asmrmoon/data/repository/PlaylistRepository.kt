@@ -7,7 +7,8 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.google.gson.JsonArray
-import com.google.gson.JsonParser
+import dev.asmrmoon.data.local.mediaPaths
+import dev.asmrmoon.data.local.storedStrings
 import dev.asmrmoon.domain.resourceUrl
 import dev.asmrmoon.model.Playlist
 import dev.asmrmoon.util.media
@@ -23,9 +24,10 @@ internal class PlaylistRepository(private val store: DataStore<Preferences>) {
     constructor(context: Context) : this(context.playlistStore)
 
     /** 第一项为名称，后续为有序路径。显式编码避免混淆影响格式。 */
-    private fun Preferences.read(): List<Playlist> = asMap().map { (key, value) ->
-        val values = JsonParser.parseString(value as String).asJsonArray.map { it.asString }
-        Playlist(key.name, values.first(), values.drop(1))
+    private fun Preferences.read(): List<Playlist> = asMap().mapNotNull { (key, value) ->
+        val values = storedStrings(value as? String) ?: return@mapNotNull null
+        val name = values.firstOrNull()?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+        Playlist(key.name, name, values.drop(1).mediaPaths())
     }.sortedBy { it.name.lowercase() }
 
     val items = store.data.map { it.read() }.flowOn(Dispatchers.IO)

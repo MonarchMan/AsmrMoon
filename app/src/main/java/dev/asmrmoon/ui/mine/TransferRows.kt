@@ -14,6 +14,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.asmrmoon.data.local.entity.Transfer
 import dev.asmrmoon.data.local.entity.TransferFile
+import dev.asmrmoon.data.local.dao.TransferSummary
 import dev.asmrmoon.data.repository.TransferProgress
 import dev.asmrmoon.data.repository.WorkKey
 import dev.asmrmoon.data.repository.savedProgress
@@ -55,7 +56,7 @@ internal fun DownloadArt(shell: Shell, entry: MediaEntry?) {
 
 /** 1、目录按已就绪的作品数计量，单项与展开明细共用文件行。 */
 @Composable
-internal fun TransferRow(task: Transfer, rows: List<TransferFile>, shell: Shell, open: Boolean, expand: () -> Unit) {
+internal fun TransferRow(task: Transfer, summary: TransferSummary?, shell: Shell, open: Boolean, expand: () -> Unit) {
     val progress by shell.vm.progress.collectAsStateWithLifecycle()
     val waiting by shell.vm.downloadWaiting.collectAsStateWithLifecycle()
     val wifi by shell.vm.downloadWifi.collectAsStateWithLifecycle()
@@ -64,18 +65,20 @@ internal fun TransferRow(task: Transfer, rows: List<TransferFile>, shell: Shell,
     val active = if (task.status == "running") progress.filter { (key, value) ->
         key.id == task.id && !value.held
     } else emptyMap()
-    val done = remember(rows) { rows.count { it.status == "done" || it.status == "reused" } }
-    val state = progress[WorkKey(task.id, task.path)] ?: rows.singleOrNull()?.takeUnless { directory }?.savedProgress()
+    val done = summary?.done ?: 0
+    val total = summary?.total ?: 0
+    val state = progress[WorkKey(task.id, task.path)] ?: summary?.takeIf { !directory && it.bytes > 0 }
+        ?.let { TransferProgress(it.bytes, it.length, held = true) }
     val warning = when (task.status) {
         "failed" -> task.error ?: "下载失败"
         "paused" -> null
         else -> waiting ?: if (task.subscriptionId != null && !wifi) "等待 Wi-Fi" else state?.message
     }
     val entry = MediaEntry(task.path, task.kind)
-    val fraction = if (directory && rows.isNotEmpty()) done.toFloat() / rows.size else null
+    val fraction = if (directory && total > 0) done.toFloat() / total else null
     val details = if (directory) {
         val rate = active.values.sumOf { it.speed }
-        if (rows.isEmpty()) "" else "$done / ${rows.size} 个作品" +
+        if (total == 0) "" else "$done / $total 个作品" +
             if (rate > 0) " · " + Formatter.formatShortFileSize(LocalContext.current, rate) + "/s" else ""
     } else progressText(state, active.isNotEmpty())
     val play = playAction(shell, task, entry, listOf(entry))

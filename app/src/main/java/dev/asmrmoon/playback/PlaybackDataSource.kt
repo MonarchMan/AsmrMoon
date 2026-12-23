@@ -22,6 +22,7 @@ internal class PlaybackDataSource(
     private val upstream: DataSource, private val resolver: MediaUrlResolver,
     private val library: OfflineLibrary, private val root: File,
     private val blocks: dev.asmrmoon.data.cache.MediaBlocks,
+    private val opened: OpenedSources,
     private val protected: (String) -> Boolean, private val owner: () -> String?,
 ) : DataSource by upstream {
     private data class Link(val path: String, val owner: String?, val url: String, val created: Long, val key: String?)
@@ -110,14 +111,16 @@ internal class PlaybackDataSource(
         if (uri.scheme != "moon") throw OfflineMissing()
         val path = uri.path?.takeIf { it.startsWith('/') } ?: throw IOException("缺少媒体路径")
         // 2、Media3 加载线程查索引并保留 Range。HLS 返回真实文件 URI 以便解析子清单。
-        val file = runBlocking { library.find(path) }
+        val file = try { runBlocking { library.find(path) } }
+        catch (_: InterruptedException) { throw InterruptedIOException() }
         if (file != null) {
             val source = if (file.storage.isEmpty()) file.uri.toUri() else android.net.Uri.fromFile(File(file.storage))
-            try { return upstream.open(dataSpec.withUri(source)) }
+            try { return upstream.open(dataSpec.withUri(source)).also { opened.opened(path, file.uri) } }
             catch (_: IOException) { upstream.close() }
             catch (_: SecurityException) { upstream.close() }
         }
         if (uri.authority == "offline") throw OfflineMissing()
+        opened.opened(path, null)
         val user = owner()
         val cached = link?.takeIf { dataSpec.position > 0 && it.path == path && it.owner == user &&
             SystemClock.elapsedRealtime() - it.created in 0 until 60_000L }

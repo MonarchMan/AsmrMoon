@@ -45,6 +45,8 @@ class NavigationSmoke : Instrumentation() {
             check(targetContext.checkSelfPermission(Manifest.permission.INTERNET) == PackageManager.PERMISSION_DENIED)
             check(targetContext.applicationContext is SmokeApp)
             automation = requireNotNull(getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES))
+            step = "验证发布恢复、单项继续、目录汇总和增量修复"
+            (targetContext.applicationContext as SmokeApp).verifyDownloads()
             exerciseApp()
             sendStatus(0, report)
             output.putString("stream", "\nASMRMOON_UI_OK\n")
@@ -149,10 +151,16 @@ class NavigationSmoke : Instrumentation() {
         expect("已选 1")
         tap("细雨")
         expect("已选 2")
-        tap("反选")
+        tap("取消全选")
         expect("已选 0")
+        tap("夜风")
+        expect("已选 1")
         tap("全选")
         expect("已选 2")
+        // 再点同一位置应清空选择，保留多选模式。
+        tap("取消全选")
+        expect("已选 0")
+        expect("全选")
         back("搜索当前目录")
         // 退出多选后应回到原来的表头位置。
         expect("播放全部")

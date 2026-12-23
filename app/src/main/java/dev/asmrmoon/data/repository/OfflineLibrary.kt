@@ -34,16 +34,19 @@ internal class OfflineLibrary(
     links: Flow<DownloadLink> = app.getSystemService(android.net.ConnectivityManager::class.java).networks()
 ) {
     private val destination = DownloadDestination(app)
+    private val journal = PublicationJournal(app.filesDir)
     private val gate = Mutex()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val root get() = File(app.filesDir, "offline")
     private val checkpoints = DownloadCheckpoints(app.filesDir, dao, destination)
     val files = dao.observe().map { rows -> rows.associateBy { it.path } }.stateIn(scope, SharingStarted.Eagerly, emptyMap())
     val tasks = dao.tasks()
-    private val queue = DownloadQueue(app, dao, gate, network, links, checkpoints, ::download)
+    private var folders: DownloadFolders? = null
+    private val queue = DownloadQueue(app, dao, gate, network, links, checkpoints, ::download) { folders = null }
     val subscriptions = Subscriptions(dao, gate, queue, network, links, app.account.username, app.account.access::protected)
     val wifi = queue.wifi
-    val children = dao.children()
+    val summaries = dao.summaries().map { rows -> rows.associateBy { it.taskId } }.distinctUntilChanged()
+    fun details(id: String) = dao.details(id).distinctUntilChanged()
     val progress = queue.progress
     val waiting = queue.waiting
     private val pictures = DownloadAvatars(app)
@@ -57,7 +60,14 @@ internal class OfflineLibrary(
     /** 进程内只执行一次冷恢复。所有下载入口等待同一结果，防止刚暂停的任务被当作上次退出遗留。 */
     private val recovery = scope.async {
         val days = app.preferences.downloads.first().retentionDays
-        gate.withLock { checkpoints.reconcile(days, cold = true, queue.occupied()) }
+        gate.withLock {
+            for (file in journal.entries()) {
+                try { recoverPublication(file) }
+                catch (_: java.io.IOException) { /* 存储暂不可用，重新领取前再查。 */ }
+                catch (_: SecurityException) { /* 不覆盖无法核验的文件。 */ }
+            }
+            checkpoints.reconcile(days, cold = true, queue.occupied())
+        }
     }
 
     init {
@@ -132,6 +142,7 @@ internal class OfflineLibrary(
             missing.forEach { dao.remove(it) }
             val changed = regroupedFiles(available)
             if (changed.isNotEmpty()) dao.save(changed)
+            folders = null
         }
     }
 
@@ -147,6 +158,7 @@ internal class OfflineLibrary(
     /** 删除只针对索引中准确匹配的文件。优先移除清单引用的分片。 */
     suspend fun delete(rows: List<Offline>) = withContext(Dispatchers.IO) {
         gate.withLock {
+            folders = null
             for (row in rows) {
                 if (dao.find(row.path) != row) continue
                 removeFile(row)
@@ -162,7 +174,7 @@ internal class OfflineLibrary(
             checkDownloadOwner(owner, app.account.username.value)
             val task = prepareTask(item, owner, tasks.first(), batch = false) ?: return@withLock
             checkDownloadOwner(owner, app.account.username.value)
-            dao.update(task)
+            dao.enqueue(listOf(task), listOfNotNull(task.singleFile(item)))
             queue.wakeUp()
         }
     }
@@ -170,20 +182,40 @@ internal class OfflineLibrary(
     /** 批量下载只读取一次活动任务。身份核对与任务准备都在写入锁内，复用原有暂停项。 */
     suspend fun enqueueBatch(items: List<MediaEntry>, owner: String?): Int = withContext(Dispatchers.IO) {
         recovery.await()
+        checkDownloadOwner(owner, app.account.username.value)
+        // 1、锁外校验版本与磁盘，避免大批 HLS 阻塞暂停。锁内再确认索引未被并发修改。
+        val candidates = items.distinctBy { it.path }
+        val saved = files.value
+        val public = if (candidates.any { saved[it.path]?.storage == "" }) destination.publishedUris() else emptySet()
+        val intact = candidates.mapNotNull { item ->
+            saved[item.path]?.takeIf { it.canReuse(SourceInfo.from(item.bytes, item.modified), public) }
+        }.associateBy { it.path }
         gate.withLock {
             checkDownloadOwner(owner, app.account.username.value)
             val existing = tasks.first()
-            val saved = files.value
-            val pending = items.distinctBy { it.path }.filterNot { it.path in saved }
-                .mapNotNull { prepareTask(it, owner, existing, batch = true) }
+            val pending = candidates.mapNotNull { item ->
+                if (intact[item.path]?.let { it == dao.find(item.path) } == true) null
+                else prepareTask(item, owner, existing, batch = true)
+            }
             checkDownloadOwner(owner, app.account.username.value)
             if (pending.isNotEmpty()) {
-                dao.insertTasks(pending)
+                val source = candidates.associateBy { it.path }
+                dao.enqueue(pending, pending.mapNotNull { it.singleFile(source.getValue(it.path)) })
                 queue.wakeUp()
             }
             pending.size
         }
     }
+
+    /** 单文件在入队时保存大小与修改时间，目录仍需扫描。 */
+    private fun Transfer.singleFile(item: MediaEntry): TransferFile? {
+        if (kind == MediaType.FOLDER) return null
+        val info = SourceInfo.from(item.bytes, item.modified)
+        return TransferFile(id, path, info.size, info.modified)
+    }
+
+    private fun Offline.canReuse(info: SourceInfo, public: Set<String>) =
+        !sourceChanged(info) && isIntact { uri, size -> uri in public && destination.readable(uri.toUri(), size) }
 
     /** 单项操作明确提示冲突。批次直接跳过已有任务，不恢复用户暂停的下载。 */
     private suspend fun prepareTask(item: MediaEntry, owner: String?, existing: List<Transfer>, batch: Boolean): Transfer? {
@@ -218,20 +250,58 @@ internal class OfflineLibrary(
         queue.drain({ _, _ -> }, automaticOnly = true)
     }
 
+    /** 3.a、仅补交仍属于原任务的完整文件。取消、删除和新版本优先，过期记录不得复活。 */
+    private suspend fun recoverPublication(marker: File): Boolean {
+        val record = journal.read(marker) ?: return false
+        val row = record.next
+        val current = dao.find(row.path)
+        val status = dao.childStatus(record.task, row.path)
+        val committed = current == row && status == "done"
+        if (!committed && (current != record.previous || status != "queued")) {
+            marker.delete()
+            return false
+        }
+        val public = if (row.storage.isEmpty() || record.previous?.storage == "") destination.publishedUris() else emptySet()
+        if (!committed) {
+            if (row.storage.isNotEmpty() && !File(row.storage).canonicalFile.startsWith(root.canonicalFile)) return false
+            if (!row.isIntact { uri, size -> uri in public && destination.readable(uri.toUri(), size) }) {
+                marker.delete()
+                return false
+            }
+            dao.publish(record.task, row)
+        }
+        cleanupPublication(record, public)
+        return true
+    }
+
+    /** 3.b、只在索引已提交后清理原副本，系统文件需仍位于本应用的下载区域。 */
+    private fun cleanupPublication(record: Publication, public: Set<String>) {
+        folders?.include(record.next)
+        val old = record.previous
+        if (old != null && old.uri != record.next.uri && (old.storage.isNotEmpty() || old.uri in public)) {
+            runCatching { removeFile(old) }.onFailure { app.downloadNotices.tryEmit("更新完成，旧文件未能清理") }
+        }
+        checkpoints.discard(WorkKey(record.task, record.next.path))
+        journal.marker(record.task, record.next.path).delete()
+    }
+
     /** 4、领取后再次按路径检查旧文件，避免单项和目录交叉排队时重复传输。 */
     private suspend fun download(task: Transfer, item: TransferFile, check: () -> Unit, report: (TransferProgress) -> Unit) {
         val path = item.path
+        val marker = journal.marker(task.id, path)
+        if (marker.exists() && gate.withLock { check(); recoverPublication(marker) }) return
         val listed = SourceInfo(item.sourceSize, item.sourceModified)
         val old = dao.find(path)
-        val public = if (old?.storage == "") destination.publishedUris() else emptySet()
+        val public = if (old != null && old.storage.isEmpty() && destination.published(old.uri.toUri()))
+            setOf(old.uri) else emptySet()
         // 归属以发布瞬间为准。锁外进行的长度校验、传输期间，可能已扫描了更上层的目录。
         suspend fun groupFor(current: Offline?): String {
-            val roots = dao.scannedRoots(task.owner) + listOfNotNull(current?.downloadRoot())
-            return DownloadFolders(files.value.values, task, roots).group(path)
+            val index = folders ?: DownloadFolders(dao.files()).also { folders = it }
+            val roots = dao.scannedRoots(task.owner) + listOfNotNull(current?.downloadRoot(),
+                task.path.takeIf { task.kind == MediaType.FOLDER })
+            return index.group(path, roots)
         }
-        if (old != null && !old.sourceChanged(listed) && old.isIntact { uri, size ->
-                uri in public && destination.readable(uri.toUri(), size)
-            }) {
+        if (old != null && old.canReuse(listed, public)) {
             val kept = gate.withLock {
                 check()
                 val current = dao.find(path)?.takeIf { it.uri == old.uri } ?: return@withLock false
@@ -239,7 +309,10 @@ internal class OfflineLibrary(
                 val row = current.regroup(group, listed)
                 val valid = if (row == current) true
                     else dao.regroup(path, row.uri, group, row.sourceSize, row.sourceModified) == 1
-                if (valid) dao.mark(task.id, path, "reused")
+                if (valid) {
+                    folders?.include(row)
+                    dao.mark(task.id, path, "reused")
+                }
                 valid
             }
             if (kept) return
@@ -258,7 +331,8 @@ internal class OfflineLibrary(
             check()
             var last = 0L
             var previous = 0L
-            network.transfer(path, temp, check, sink, { app.playbackPressure.value }) { n, total ->
+            val key = WorkKey(task.id, path)
+            network.transfer(path, temp, check, sink, { app.playbackPressure.value }, { queue.awaitTurn(key) }) { n, total ->
                 val now = android.os.SystemClock.elapsedRealtime()
                 if (now - last >= 500 || last == 0L) {
                     val speed = if (last == 0L) 0L else ((n - previous) * 1000 / (now - last)).coerceAtLeast(0)
@@ -277,35 +351,40 @@ internal class OfflineLibrary(
             check()
             val current = dao.find(path)
             val group = groupFor(current)
+            fun prepare(row: Offline): Publication {
+                val next = row.copy(sourceSize = source.size, sourceModified = source.modified)
+                return Publication(task.id, next, current).also(journal::prepare)
+            }
             // 4.b、发布到独立位置。提交新索引后才移除旧副本，失败仅回收本次写入。
-            val next = if (privateFile) {
+            val publication = if (privateFile) {
                 val relative = if (group.isEmpty()) name else "$group/$name"
                 val dest = File(File(root, task.id), relative)
                 val target = if (dest.exists()) File(File(root, UUID.randomUUID().toString()), relative) else dest
                 target.parentFile?.mkdirs()
+                val record = prepare(privateRow(path, name, if (hls) File(target, "index.m3u8") else target, group, size))
                 if (!temp.renameTo(target)) throw ExportProblem("无法保存下载文件")
-                privateRow(path, name, if (hls) File(target, "index.m3u8") else target, group, size)
+                record
             } else {
-                val uri = if (android.os.Build.VERSION.SDK_INT >= 29 && sink is DownloadSink.Pending) sink.publish()
-                else destination.save(name) { out -> temp.inputStream().use { it.copyTo(out) } }
+                lateinit var record: Publication
+                fun stage(uri: android.net.Uri) {
+                    record = prepare(Offline(path, uri.toString(), name, size, System.currentTimeMillis(), group, ""))
+                }
+                if (android.os.Build.VERSION.SDK_INT >= 29 && sink is DownloadSink.Pending) {
+                    stage(sink.uri)
+                    sink.publish()
+                } else destination.save(name, ::stage) { out -> temp.inputStream().use { it.copyTo(out) } }
                 temp.delete()
-                Offline(path, uri.toString(), name, size, System.currentTimeMillis(), group, "")
+                record
             }
             withContext(NonCancellable) {
                 try {
                     check()
-                    dao.publish(task.id, next.copy(sourceSize = source.size, sourceModified = source.modified))
+                    dao.publish(task.id, publication.next)
                 } catch (e: Exception) {
-                    runCatching { removeFile(next) }
+                    runCatching { removeFile(publication.next) }.onSuccess { marker.delete() }
                     throw e
                 }
-                if (current != null && current.uri != next.uri &&
-                    (current.storage.isNotEmpty() || current.uri in public)) {
-                    runCatching { removeFile(current) }.onFailure {
-                        app.downloadNotices.tryEmit("更新完成，旧文件未能清理")
-                    }
-                }
-                checkpoints.discard(WorkKey(task.id, path))
+                cleanupPublication(publication, public)
             }
         }
     }

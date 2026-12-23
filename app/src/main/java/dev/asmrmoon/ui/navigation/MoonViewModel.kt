@@ -31,7 +31,8 @@ class MoonViewModel(application: android.app.Application) : AndroidViewModel(app
     internal val offline = app.downloads.files
     internal val downloads = app.downloads.tasks.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     internal val progress = app.downloads.progress
-    internal val transferFiles = app.downloads.children.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    internal val transferSummaries = app.downloads.summaries
+    internal fun transferFiles(id: String) = app.downloads.details(id)
     internal val downloadWaiting = app.downloads.waiting
     internal val downloadWifi = app.downloads.wifi
     private val rules = app.downloads.subscriptions

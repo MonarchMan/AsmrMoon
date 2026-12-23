@@ -17,6 +17,7 @@ internal class HlsArchive(
     private val fetch: (HttpUrl) -> Response,
     private val copy: suspend (HttpUrl, File) -> Unit,
     private val reused: (Long) -> Unit,
+    private val awaitTurn: suspend () -> Unit = {},
 ) {
     private data class Asset(val url: HttpUrl, val entry: String, val playlist: Boolean)
     private val uri = Regex("""\bURI="([^"]+)"""")
@@ -124,6 +125,8 @@ internal class HlsArchive(
                             reused(file.length())
                             continue
                         }
+                        // 等待时不持有共享许可，避免两个暂停的分片阻塞仍可运行的作品。
+                        awaitTurn()
                         slots.withPermit {
                             file.parentFile?.mkdirs()
                             val temp = File(file.parentFile, file.name + ".part")

@@ -43,8 +43,6 @@ private fun DownloadsContent(shell: Shell, folder: String, columns: Int) {
     preview?.let { dev.asmrmoon.ui.detail.AttachmentPreview(shell, it, true) { preview = null } }
     val files by vm.offline.collectAsStateWithLifecycle()
     val tasks by vm.downloads.collectAsStateWithLifecycle()
-    val children by vm.transferFiles.collectAsStateWithLifecycle()
-    val groupsByTask = remember(children) { children.filterNot { it.status == "cancelled" }.groupBy { it.taskId } }
     var expanded by rememberSaveable { mutableStateOf<String?>(null) }
     var tab by rememberSaveable { mutableIntStateOf(if (folder.isEmpty() && tasks.isNotEmpty()) 1 else 0) }
     var filter by rememberSaveable { mutableIntStateOf(0) }
@@ -121,6 +119,12 @@ private fun DownloadsContent(shell: Shell, folder: String, columns: Int) {
         catch (_: Exception) { failed = true }
         finally { loading = false }
     }
+    // 任务页才订阅聚合计数。只有展开的目录需要完整明细和播放队列。
+    val summaries = if (tab == 1) vm.transferSummaries.collectAsStateWithLifecycle(emptyMap()).value else emptyMap()
+    val details = expanded?.takeIf { id -> tab == 1 && tasks.any { it.id == id } }?.let { id ->
+        key(id) { remember(id) { vm.transferFiles(id) }.collectAsStateWithLifecycle(emptyList()).value }
+    }.orEmpty()
+    val detailQueue = remember(details) { details.mapNotNull { dev.asmrmoon.util.media(it.path) } }
     PageList(shell, folder.substringAfterLast('/').ifEmpty { "本地下载" }, back = true, list = list,
         refreshing = loading, refresh = { refresh++ }, actions = {
             if (folder.isEmpty() && !selecting) {
@@ -155,14 +159,12 @@ private fun DownloadsContent(shell: Shell, folder: String, columns: Int) {
                 }
             }
             for (task in tasks) {
-                val entries = groupsByTask[task.id].orEmpty()
                 val open = expanded == task.id
                 item(key = task.id) {
-                    TransferRow(task, entries, shell, open) { expanded = if (open) null else task.id }
+                    TransferRow(task, summaries[task.id], shell, open) { expanded = if (open) null else task.id }
                 }
                 if (open) {
-                    val queue = entries.mapNotNull { dev.asmrmoon.util.media(it.path) }
-                    items(entries, key = { task.id + it.path }) { TransferChild(task, it, queue, shell) }
+                    items(details, key = { task.id + it.path }) { TransferChild(task, it, detailQueue, shell) }
                 }
             }
             return@PageList
@@ -178,7 +180,10 @@ private fun DownloadsContent(shell: Shell, folder: String, columns: Int) {
                 }
                 val actions: @Composable RowScope.() -> Unit = {
                     if (selecting) {
-                        TextButton(onClick = { toggle(choices) }) { Text("全选") }
+                        val allChosen = choices.isNotEmpty() && choices.all { it.path in selected }
+                        TextButton(onClick = { toggle(choices) }, enabled = choices.isNotEmpty()) {
+                            Text(if (allChosen) "取消全选" else "全选", maxLines = 1)
+                        }
                         Label("已选 ${selected.size}", Modifier.weight(1f))
                         Glyph(Icons.Rounded.DeleteOutline, "删除所选", selected.isNotEmpty()) { deleting = selected.mapNotNull(files::get) }
                     } else {

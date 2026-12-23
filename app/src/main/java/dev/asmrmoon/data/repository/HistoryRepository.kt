@@ -2,6 +2,8 @@ package dev.asmrmoon.data.repository
 
 import android.content.Context
 import androidx.core.content.edit
+import dev.asmrmoon.data.local.mediaPaths
+import dev.asmrmoon.data.local.storedStrings
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.json.JSONArray
 
@@ -9,8 +11,7 @@ class HistoryRepository(context: Context) {
     private val prefs = context.getSharedPreferences("queue", Context.MODE_PRIVATE)
     val recent = MutableStateFlow(readRecent())
     private fun readRecent(): List<String> {
-        val array = JSONArray(prefs.getString("recent", "[]") ?: "[]")
-        return List(array.length()) { array.getString(it) }.filter { it.startsWith('/') }
+        return storedStrings(prefs.getString("recent", null))?.mediaPaths().orEmpty().take(150)
     }
     // 同一曲目缓冲或拖动时不重新写回用户刚移除的记录，换曲后重新允许写入。
     private var lastPlaying: String? = null

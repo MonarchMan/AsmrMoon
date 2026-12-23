@@ -8,6 +8,9 @@ import dev.asmrmoon.data.local.entity.Subscription
 import dev.asmrmoon.data.local.entity.SeenFile
 import kotlinx.coroutines.flow.Flow
 
+/** 折叠目录只投影完成计数，单项保留自己的断点，无需构建全部子任务对象。 */
+data class TransferSummary(val taskId: String, val total: Int, val done: Int, val bytes: Long, val length: Long?)
+
 /** 文件发布和任务状态分别写入，下载过程不占用数据库事务。 */
 @Dao
 interface OfflineDao {
@@ -40,8 +43,25 @@ interface OfflineDao {
     @Insert
     suspend fun insertTasks(tasks: List<Transfer>)
 
+    /** 单文件携带列表中的版本信息原子入队，目录仍由调度器分页扫描。 */
+    @Transaction
+    suspend fun enqueue(tasks: List<Transfer>, files: List<TransferFile>) {
+        insertTasks(tasks)
+        if (files.isNotEmpty()) saveChildren(files)
+    }
+
     @Query("SELECT * FROM transfer_files ORDER BY priority DESC, rowid")
     fun children(): Flow<List<TransferFile>>
+
+    @Query("""SELECT taskId, COUNT(*) AS total,
+        SUM(CASE WHEN status IN ('done','reused') THEN 1 ELSE 0 END) AS done,
+        MAX(downloadedBytes) AS bytes, MAX(totalBytes) AS length
+        FROM transfer_files WHERE status != 'cancelled' GROUP BY taskId""")
+    fun summaries(): Flow<List<TransferSummary>>
+
+    @Query("""SELECT * FROM transfer_files WHERE taskId = :id AND status != 'cancelled'
+        ORDER BY priority DESC, rowid""")
+    fun details(id: String): Flow<List<TransferFile>>
 
     @Query("SELECT * FROM transfer_files WHERE taskId = :id ORDER BY priority DESC, rowid")
     suspend fun children(id: String): List<TransferFile>
@@ -55,6 +75,18 @@ interface OfflineDao {
 
     @Upsert
     suspend fun saveChildren(rows: List<TransferFile>)
+
+    /** 仅释放目标子项。整组暂停时保留兄弟项原来继承的到期起点。 */
+    @Query("""UPDATE transfer_files SET status = 'paused', pausedAt = :since
+        WHERE taskId = :id AND path != :path AND status = 'queued'""")
+    suspend fun freezeSiblings(id: String, path: String, since: Long)
+
+    @Transaction
+    suspend fun resumeChild(task: Transfer, path: String, now: Long) {
+        if (task.status == "paused") freezeSiblings(task.id, path, task.pausedAt ?: now)
+        mark(task.id, path, "queued")
+        update(task.copy(status = "queued", error = null, pausedAt = null))
+    }
 
     /** 只观察暂停时间。下载字节写入不会重置定时器。 */
     @Query("""SELECT pausedAt FROM transfers WHERE status = 'paused' AND pausedAt IS NOT NULL

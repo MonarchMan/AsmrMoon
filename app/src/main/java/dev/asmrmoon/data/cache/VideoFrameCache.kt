@@ -17,6 +17,7 @@ import java.io.File
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
@@ -53,6 +54,21 @@ internal class VideoFrameCache(
 ) {
     private val directory = File(context.cacheDir, "video-frames")
     private val aspects = VideoAspectCache(File(context.cacheDir, "video-aspects"))
+    private val revisions = VideoRevisions(File(context.cacheDir, "video-revisions"))
+
+    /** 仅采纳刚收到的站点结果。过期目录快照不能把版本倒退到上一次访问。 */
+    suspend fun observe(rows: List<MediaEntry>, owner: String?, current: () -> String?) = withContext(Dispatchers.IO) {
+        val videos = rows.filter(::canRead)
+        if (videos.isEmpty()) return@withContext
+        lock.withLock {
+            val scope = sessionScope() ?: return@withLock
+            if (current() == owner) revisions.observe(scope, videos)
+        }
+    }
+
+    fun revision(path: String) = revisions.changes.map {
+        sessionScope()?.let { revisions.key(it, path) }
+    }.distinctUntilChanged().flowOn(Dispatchers.IO)
     // CDN 可能先于连接池关闭空闲连接。允许 OkHttp 重新连接，沿用取帧字节和超时上限。
     private val client = http.newBuilder().callTimeout(6, TimeUnit.SECONDS)
         .followSslRedirects(false).retryOnConnectionFailure(true).build()
@@ -85,24 +101,28 @@ internal class VideoFrameCache(
         return bytes
     }
 
-    suspend fun bytes() = withContext(Dispatchers.IO) { lock.withLock { trimFrames() + aspects.bytes() } }
+    suspend fun bytes() = withContext(Dispatchers.IO) { lock.withLock { trimFrames() + aspects.bytes() + revisions.bytes() } }
     suspend fun clear() = withContext(Dispatchers.IO) {
         lock.withLock {
             generation++
             misses.clear()
             aspects.clear()
+            revisions.clear()
             directory.deleteRecursively()
         }
     }
 
-    private fun frameFile(item: MediaEntry, owner: String?): File {
-        val name = ("v2|" + owner.orEmpty() + "|" + item.path).encodeUtf8().sha256().hex()
+    private fun frameFile(item: MediaEntry, owner: String?, revision: String? = null): File {
+        val id = revision ?: item.path
+        val name = ("v2|" + owner.orEmpty() + "|" + id).encodeUtf8().sha256().hex()
         return File(directory, "$name.jpg")
     }
     suspend fun cached(item: MediaEntry, owner: String?) = withContext(Dispatchers.IO) {
-        frameFile(item, owner).takeIf { it.isFile && System.currentTimeMillis() - it.lastModified() in 0 until 7 * DAY }
+        val revision = sessionScope()?.let { revisions.key(it, item.path) }
+        frameFile(item, owner, revision).takeIf { fresh(it) }
             ?.also { trace("disk hit") }
     }
+    private fun fresh(file: File) = file.isFile && System.currentTimeMillis() - file.lastModified() in 0 until 7 * DAY
 
     /** 离线封面只读取本地媒体。复用帧缓存与解码并发限制，文件变更后不复用旧帧。 */
     suspend fun offline(context: Context, row: dev.asmrmoon.data.local.entity.Offline): File? = withContext(Dispatchers.IO) {
@@ -111,7 +131,7 @@ internal class VideoFrameCache(
         val file = frameFile(item, owner)
         val epoch = generation
         paths[file.name.hashCode() and paths.lastIndex].withLock {
-            cached(item, owner)?.let { return@withLock it }
+            if (fresh(file)) return@withLock file
             try {
                 val bitmap = decoders.withPermit {
                     val reader = MediaMetadataRetriever()
@@ -147,7 +167,7 @@ internal class VideoFrameCache(
             val scope = sessionScope() ?: return@withContext
             lock.withLock {
                 if (epoch == generation && scope == sessionScope() && !api.protected(path)) {
-                    aspects.put(aspectKey(scope, path), ratio, measured = true)
+                    aspects.put(revisions.key(scope, path), ratio, measured = true)
                 }
             }
         }
@@ -157,7 +177,7 @@ internal class VideoFrameCache(
     suspend fun aspect(item: MediaEntry, owner: String?, probe: Boolean): Float? = withContext(Dispatchers.IO) {
         if (!canRead(item)) return@withContext null
         val scope = sessionScope() ?: return@withContext null
-        val key = aspectKey(scope, item.path)
+        val key = revisions.key(scope, item.path)
         lock.withLock { aspects.get(key) }?.let { return@withContext it }
         cached(item, owner)?.let { file ->
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -183,14 +203,14 @@ internal class VideoFrameCache(
         if (!canRead(item)) return@coroutineScope null
         val epoch = generation
         val scope = sessionScope()
-        val key = scope?.let { aspectKey(it, item.path) }
-        val file = frameFile(item, owner)
+        val key = scope?.let { revisions.key(it, item.path) }
+        val file = frameFile(item, owner, key)
         val name = file.name
         val missKey = if (metadataOnly) "aspect:$name" else name
         val start = android.os.SystemClock.elapsedRealtime()
         // 同路径复用一次取帧，只有提交文件与清理缓存需要全局写锁。
         paths[name.hashCode() and paths.lastIndex].withLock {
-            if (!metadataOnly && cached(item, owner) != null) return@withLock file
+            if (!metadataOnly && fresh(file)) return@withLock file
             if (metadataOnly && (key == null || lock.withLock { aspects.get(key) } != null ||
                     misses.get(missKey)?.fresh(MINUTE) == true)) return@withLock null
             if (misses.get(name)?.fresh(10 * MINUTE) == true) return@withLock null
@@ -219,6 +239,7 @@ internal class VideoFrameCache(
                         lock.withLock commit@{
                             ensureActive()
                             if (epoch != generation || scope != sessionScope() || !canRead(item)) return@commit null
+                            if (scope != null && key != revisions.key(scope, item.path)) return@commit null
                             directory.mkdirs()
                             val temp = File(directory, "pending")
                             temp.outputStream().use { if (!bitmap.compress(Bitmap.CompressFormat.JPEG, 82, it)) throw IOException() }

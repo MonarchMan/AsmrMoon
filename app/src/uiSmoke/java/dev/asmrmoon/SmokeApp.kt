@@ -17,12 +17,18 @@ import java.util.concurrent.atomic.AtomicInteger
 class SmokeApp : MoonApp() {
     val shareRequests = AtomicInteger()
     val streams = AtomicInteger()
+    val downloadsRead = AtomicInteger()
     override val http by lazy {
         NetworkClient.publicClient().newBuilder().addInterceptor { chain ->
             val request = chain.request()
             val url = request.url
             if (url.host != "asmrmoon.com" || !url.isHttps) throw IOException("测试只响应预置接口")
             if (url.encodedPath.startsWith("/api/public/share/")) shareRequests.incrementAndGet()
+            if (url.encodedPath == "/sample.wav") {
+                downloadsRead.incrementAndGet()
+                return@addInterceptor Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
+                    .code(200).message("OK").body(silence().toResponseBody("audio/wav".toMediaType())).build()
+            }
             if (url.encodedPath == "/sp/offline" && url.queryParameter("type") == "preview") {
                 streams.incrementAndGet()
                 return@addInterceptor Response.Builder().request(request).protocol(Protocol.HTTP_1_1)

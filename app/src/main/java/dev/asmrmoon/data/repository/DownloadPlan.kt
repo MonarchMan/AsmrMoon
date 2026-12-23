@@ -15,12 +15,15 @@ internal class DownloadFolders(rows: Collection<Offline>, task: Transfer? = null
         addAll(scanned)
     }
 
-    fun group(path: String): String {
+    /** 发布与复用成功后增量追加根。删除、重分组时由外层在锁内失效整个索引。 */
+    fun include(row: Offline) { row.downloadRoot()?.let(roots::add) }
+
+    fun group(path: String, active: Collection<String> = emptyList()): String {
         val parent = path.substringBeforeLast('/')
         var end = path.indexOf('/', 1)
         while (end >= 0) {
             val prefix = path.substring(0, end)
-            if (prefix in roots) return parent.removePrefix(prefix.substringBeforeLast('/') + "/")
+            if (prefix in roots || prefix in active) return parent.removePrefix(prefix.substringBeforeLast('/') + "/")
             end = path.indexOf('/', end + 1)
         }
         return ""

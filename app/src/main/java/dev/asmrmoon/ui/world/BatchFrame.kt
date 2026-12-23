@@ -78,7 +78,6 @@ internal fun BatchFrame(shell: Shell, firstSelection: String?, rows: List<MediaE
             TextButton({ selected = if (all) emptySet() else paths }, enabled = canSelect) {
                 Text(if (all) "取消全选" else if (more) "全选已加载" else "全选", maxLines = 1)
             }
-            TextButton({ selected = paths - selected }, enabled = canSelect) { Text("反选") }
         }
         if (processing) LinearProgressIndicator(Modifier.fillMaxWidth())
         Box(Modifier.weight(1f)) {

@@ -47,6 +47,7 @@ internal class DownloadRepository(private val api: AsmrMoonApi, http: OkHttpClie
     private val client = http.newBuilder().followSslRedirects(false).build()
 
     private val segments = Semaphore(2)
+    private val budget = PlaybackBandwidth()
 
     /** 1、按页传递完整路径与站点元数据。未变更文件只用列表响应，不额外申请媒体地址。 */
     suspend fun walk(item: MediaEntry, check: () -> Unit, refresh: Boolean = false,
@@ -82,9 +83,11 @@ internal class DownloadRepository(private val api: AsmrMoonApi, http: OkHttpClie
     /** 2、续传前重新鉴权。只对具有强验证器且范围匹配的响应追加，防止拼接不同版本。 */
     suspend fun transfer(path: String, target: File, checkOwner: () -> Unit,
         sink: DownloadSink = DownloadSink.Private(target), pressure: () -> Int = { 0 },
+        awaitTurn: suspend () -> Unit = {},
         progress: (Long, Long?) -> Unit): SourceInfo {
         val context = currentCoroutineContext()
         fun check() { context.ensureActive(); checkOwner() }
+        awaitTurn()
         check()
         val remote = api.get(FileRequest(path)).checked()
         val source = SourceInfo.from(remote.size, remote.modified)
@@ -108,6 +111,7 @@ internal class DownloadRepository(private val api: AsmrMoonApi, http: OkHttpClie
         }
         target.parentFile?.mkdirs()
         // 2.a、在线缓冲时让出带宽，播放时按实际读取量限速，离线播放不参与限速。
+        val playlist = path.endsWith(".m3u8", true)
         suspend fun copy(response: Response, output: OutputStream, total: Long?) {
             val buffer = ByteArray(65536)
             val input = response.body.byteStream()
@@ -116,6 +120,7 @@ internal class DownloadRepository(private val api: AsmrMoonApi, http: OkHttpClie
             val job = currentCoroutineContext()
             while (true) {
                 job.ensureActive()
+                if (!playlist) awaitTurn()
                 check()
                 while (pressure() >= 2) { delay(200); check() }
                 if (written >= nextCheck) {
@@ -127,7 +132,7 @@ internal class DownloadRepository(private val api: AsmrMoonApi, http: OkHttpClie
                 output.write(buffer, 0, n)
                 written += n
                 advance(n.toLong(), total)
-                if (pressure() == 1) delay((n * 1000L / 524288).coerceAtLeast(1))
+                if (pressure() == 1) delay(budget.reserve(n))
             }
             check()
             if (written == 0L || response.body.contentLength().let { it >= 0 && it != written })
@@ -140,7 +145,7 @@ internal class DownloadRepository(private val api: AsmrMoonApi, http: OkHttpClie
                     var previous = 0L
                     try {
                         cachedTransfer(blocks, dev.asmrmoon.data.cache.segmentKey(version, link), link, null,
-                            out, DownloadSink.Private(out), null, pressure, ::check) { count, _ ->
+                            out, DownloadSink.Private(out), null, pressure, ::check, {}) { count, _ ->
                             advance(count - previous, null)
                             previous = count
                         }
@@ -156,7 +161,7 @@ internal class DownloadRepository(private val api: AsmrMoonApi, http: OkHttpClie
                     requireSpace(target.parentFile!!, part.body.contentLength())
                     out.outputStream().use { copy(part, it, null) }
                 }
-            }, { advance(it, null) }).write(url, "index.m3u8")
+            }, { advance(it, null) }, awaitTurn).write(url, "index.m3u8")
             return source
         }
         val tag = File(target.parentFile, target.name + ".etag")
@@ -166,7 +171,7 @@ internal class DownloadRepository(private val api: AsmrMoonApi, http: OkHttpClie
         val key = keyFor(path, source)
         if (blocks != null && key != null && source.size != null && offset == 0L) {
             try {
-                cachedTransfer(blocks, key, url, source.size, target, sink, tag, pressure, ::check, progress)
+                cachedTransfer(blocks, key, url, source.size, target, sink, tag, pressure, ::check, awaitTurn, progress)
                 tag.delete()
                 verifyHash(sink, remote.hashes, ::check)
                 return source
@@ -215,7 +220,8 @@ internal class DownloadRepository(private val api: AsmrMoonApi, http: OkHttpClie
     private suspend fun cachedTransfer(
         cache: dev.asmrmoon.data.cache.MediaBlocks, key: String, url: HttpUrl, length: Long?,
         target: File, sink: DownloadSink, tag: File?, pressure: () -> Int,
-        check: () -> Unit, progress: (Long, Long?) -> Unit
+        check: () -> Unit, awaitTurn: suspend () -> Unit,
+        progress: (Long, Long?) -> Unit
     ) {
         requireSpace(target.parentFile!!, (length ?: 0) - sink.length())
         val http = androidx.media3.datasource.okhttp.OkHttpDataSource.Factory(client).createDataSource()
@@ -230,6 +236,7 @@ internal class DownloadRepository(private val api: AsmrMoonApi, http: OkHttpClie
             sink.open(0).use { out ->
                 tag?.writeText(validator?.takeIf { it.startsWith('"') && it.endsWith('"') }.orEmpty())
                 while (expected < 0 || bytes < expected) {
+                    awaitTurn()
                     check()
                     while (pressure() >= 2) { delay(200); check() }
                     if (bytes >= next) {
@@ -241,11 +248,22 @@ internal class DownloadRepository(private val api: AsmrMoonApi, http: OkHttpClie
                     out.write(buffer, 0, count)
                     bytes += count
                     progress(bytes, length)
-                    if (pressure() == 1 && http.uri != null) delay((count * 1000L / 524288).coerceAtLeast(1))
+                    if (pressure() == 1 && http.uri != null) delay(budget.reserve(count))
                 }
                 if (bytes == 0L || expected >= 0 && bytes != expected) throw IOException("文件传输不完整")
             }
         } finally { input.close() }
+    }
+}
+
+/** 所有网络流共享 512 KiB/s 预算。按单调时间累积配额，避免 HLS 并行分片各占一份带宽。 */
+internal class PlaybackBandwidth {
+    private var until: Long? = null
+    @Synchronized fun reserve(bytes: Int, now: Long = System.nanoTime()): Long {
+        val backlog = until?.let { (it - now).coerceAtLeast(0L) } ?: 0L
+        val wait = backlog + bytes * 1_000_000_000L / 524288L
+        until = now + wait
+        return (wait + 999_999) / 1_000_000
     }
 }
 

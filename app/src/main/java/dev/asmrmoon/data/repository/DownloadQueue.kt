@@ -4,6 +4,7 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import dev.asmrmoon.MoonApp
+import dev.asmrmoon.download.awaitSubscriptionWifi
 import dev.asmrmoon.data.local.dao.OfflineDao
 import dev.asmrmoon.data.local.entity.*
 import dev.asmrmoon.data.local.preferences.DownloadOptions
@@ -54,7 +55,8 @@ internal class DownloadQueue(
     private val network: DownloadRepository,
     private val links: Flow<DownloadLink>,
     private val checkpoints: DownloadCheckpoints,
-    private val transfer: suspend (Transfer, TransferFile, () -> Unit, (TransferProgress) -> Unit) -> Unit
+    private val transfer: suspend (Transfer, TransferFile, () -> Unit, (TransferProgress) -> Unit) -> Unit,
+    private val invalidateFolders: () -> Unit,
 ) {
     private val worker = Mutex()
     private val foreground = java.util.concurrent.atomic.AtomicInteger()
@@ -62,6 +64,15 @@ internal class DownloadQueue(
     /** 新单项在已有目录传输期间即可竞争空闲名额。 */
     fun wakeUp() { wake.trySend(Unit) }
     private val jobs = mutableMapOf<WorkKey, Job>()
+    private val permitted = MutableStateFlow<Set<WorkKey>>(emptySet())
+
+    /** 降低并发时保留已打开的文件与断点。普通文件按块等待，HLS 在申请分片名额前等待。 */
+    suspend fun awaitTurn(key: WorkKey) {
+        if (key in permitted.value) return
+        progress.update { map -> map[key]?.let { map + (key to it.copy(held = true, speed = 0)) } ?: map }
+        permitted.first { key in it }
+        progress.update { map -> map[key]?.let { map + (key to it.copy(held = false)) } ?: map }
+    }
     /** 持有 gate 时调用，保护已收到取消命令但尚未退出的写入者。 */
     fun occupied() = jobs.keys.toSet()
     val progress = MutableStateFlow<Map<WorkKey, TransferProgress>>(emptyMap())
@@ -106,10 +117,9 @@ internal class DownloadQueue(
             when (action) {
                 "top" -> dao.saveChildren(listOf(row.copy(priority = now)))
                 "cancel" -> dao.mark(id, path, "cancelled")
+                "queued" -> dao.resumeChild(task, path, now)
                 else -> dao.mark(id, path, action, pausedAt = now.takeIf { action == "paused" })
             }
-            if (action == "queued")
-                dao.update(task.copy(status = "queued", error = null, pausedAt = null))
             if (action == "cancel" && task.status in setOf("paused", "failed")) {
                 val remaining = rows.filter { it.path != path && it.status in controllable }
                 when {
@@ -208,9 +218,16 @@ internal class DownloadQueue(
         }
         val limit = if (app.playbackPressure.value > 0) 1 else options.limit
         var pending = false
+        var needsWifi = false
         for (task in dao.tasks().first().filter { it.status == "queued" || it.status == "running" }) {
+            // 已无空位时由写入者退出事件唤醒，避免每次调度查询全部排队任务的明细。
+            if (jobs.size >= limit) break
             if (automaticOnly && task.subscriptionId == null) continue
-            if (task.subscriptionId != null && (task.owner != app.account.username.value || !wifi.value && automaticOnly)) continue
+            if (task.subscriptionId != null && task.owner != app.account.username.value) continue
+            if (task.subscriptionId != null && !wifi.value) {
+                needsWifi = true
+                continue
+            }
             val id = task.id
             val busy = jobs.keys.any { it.id == id }
             val rows = dao.candidates(id)
@@ -222,7 +239,7 @@ internal class DownloadQueue(
                 }
             }
             pending = true
-            if (waiting.value != null || jobs.size >= limit || task.subscriptionId != null && !wifi.value) continue
+            if (waiting.value != null) continue
             if (task.owner != app.account.username.value) {
                 if (!busy) { fail(task, "请切回下载时的账号再重试"); wake.trySend(Unit) }
                 continue
@@ -234,6 +251,9 @@ internal class DownloadQueue(
                 if (row.status == "queued" && jobs.keys.none { it.path == row.path }) start(scope, task, row, notify)
             }
         }
+        permitted.value = jobs.keys.filter { it.path.isNotEmpty() }.take(limit).toSet()
+        // 仅剩受限订阅时释放前台通知。网络恢复交给系统，周期任务继续兜底。
+        if (!pending && jobs.isEmpty() && needsWifi && !automaticOnly) app.awaitSubscriptionWifi()
         return pending || jobs.isNotEmpty()
     }
 
@@ -263,6 +283,7 @@ internal class DownloadQueue(
                         // 扫描中断时不改旧分组。成功后一次合入先前的单项和子树，再逐文件校验。
                         if (task.kind == MediaType.FOLDER) {
                             dao.commitDirectory(regroupedFiles(dao.files(), task), rows)
+                            invalidateFolders()
                         } else dao.saveChildren(rows)
                         if (rows.isEmpty()) settle(task, rows)
                     }

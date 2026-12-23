@@ -46,11 +46,12 @@ internal fun rememberVideoPresentation(
     player: PlayerState, live: PlaybackState, item: MediaEntry?, owner: String?, visible: Boolean,
 ): PlaybackState {
     if (item == null || (item.kind != MediaType.VIDEO && item.kind != MediaType.HLS)) return live
-    var known by remember(item.path, owner) { mutableStateOf<Float?>(null) }
+    val revision by remember(item.path, owner) { player.videoRevision(item.path) }.collectAsState(null)
+    var known by remember(item.path, owner, revision) { mutableStateOf<Float?>(null) }
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
     val probe = visible && !live.loading && !live.wantsPlay && live.error == null &&
         live.controller?.playbackState == Player.STATE_IDLE
-    LaunchedEffect(item, owner, live.videoAspect, probe, lifecycle) {
+    LaunchedEffect(item, owner, revision, live.videoAspect, probe, lifecycle) {
         // 1、迷你条出现就预读本机索引。短暂撤下视频轨时沿用同一作品已知的比例。
         if (live.videoAspect != null) known = live.videoAspect
         if (known == null) known = player.videoAspect(item, owner, probe = false)

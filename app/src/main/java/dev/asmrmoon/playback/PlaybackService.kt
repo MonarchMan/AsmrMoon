@@ -81,7 +81,7 @@ class PlaybackService : MediaSessionService(), Player.Listener {
         val data = DataSource.Factory {
             PlaybackDataSource(androidx.media3.datasource.DefaultDataSource(this, http.createDataSource()),
                 app.resolver, app.downloads, java.io.File(filesDir, "offline"), app.mediaBlocks,
-                app.account.access::protected) { app.account.username.value }
+                memory.opened, app.account.access::protected) { app.account.username.value }
         }
         val renderers = DefaultRenderersFactory(this).setEnableDecoderFallback(true).setMediaCodecSelector { mime, secure, tunneling ->
             val codecs = MediaCodecSelector.DEFAULT.getDecoderInfos(mime, secure, tunneling)
@@ -299,6 +299,12 @@ class PlaybackService : MediaSessionService(), Player.Listener {
         }
     }
 
+    // 加载出时长、刷新 HLS 清单均不会改变队列成员。
+    private var playlistChanged = false
+    override fun onTimelineChanged(timeline: Timeline, reason: Int) {
+        if (reason == Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED) playlistChanged = true
+    }
+
     override fun onEvents(player: Player, events: Player.Events) {
         if (events.containsAny(Player.EVENT_MEDIA_ITEM_TRANSITION, Player.EVENT_IS_PLAYING_CHANGED,
                 Player.EVENT_PLAYBACK_PARAMETERS_CHANGED, Player.EVENT_POSITION_DISCONTINUITY)) applySleepVolume()
@@ -325,7 +331,9 @@ class PlaybackService : MediaSessionService(), Player.Listener {
             updateCover()
             sample()
             if (player.isPlaying) player.currentMediaItem?.mediaId?.takeUnless { it == PREVIEW_ID }?.let(app.history::record)
-            memory.save(player, events.contains(Player.EVENT_TIMELINE_CHANGED))
+            val changed = playlistChanged
+            playlistChanged = false
+            memory.save(player, changed)
         }
     }
 

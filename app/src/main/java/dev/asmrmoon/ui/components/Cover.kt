@@ -42,7 +42,7 @@ fun Cover(item: MediaEntry, modifier: Modifier, contentScale: ContentScale = Con
     if (item.restriction != null || app.account.access.protected(item.path)) return
     if (item.kind == MediaType.VIDEO || item.kind == MediaType.HLS) {
         val user by app.account.username.collectAsStateWithLifecycle()
-        key(item.path, user, item.thumbnail) {
+        key(item.path, user, item.thumbnail, item.bytes, item.modified) {
             var checked by remember { mutableStateOf(false) }
             var cached by remember { mutableStateOf<File?>(null) }
             LaunchedEffect(Unit) {

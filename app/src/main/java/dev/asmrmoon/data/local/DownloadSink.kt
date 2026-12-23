@@ -23,7 +23,7 @@ internal interface DownloadSink {
 
     /** Android 10 起直接写入同一个 MediaStore 文件，避免在发布时再复制一份。 */
     @RequiresApi(29)
-    class Pending(private val store: ContentResolver, private val uri: Uri, private val marker: File) : DownloadSink {
+    class Pending(private val store: ContentResolver, val uri: Uri, private val marker: File) : DownloadSink {
         override fun length() = store.openFileDescriptor(uri, "r")?.use { it.statSize.coerceAtLeast(0) } ?: 0
         override fun inputStream() = store.openInputStream(uri) ?: throw IOException()
         override fun open(offset: Long): OutputStream {

@@ -13,6 +13,7 @@ internal class PlayerState(private val app: MoonApp, private val scope: Coroutin
     private val connection = PlaybackController(app)
 
     val playback = connection.state
+    internal fun videoRevision(path: String) = app.frames.revision(path)
 
     /** 只允许为当前作品补查。用户开始播放后由 Media3 读取数据，避免再开启独立的探测请求。 */
     suspend fun videoAspect(item: MediaEntry, owner: String?, probe: Boolean): Float? {

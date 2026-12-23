@@ -89,6 +89,13 @@ class BrowseViewModel(application: Application) : AndroidViewModel(application) 
                 state = BrowseUiState(loc)
                 return
             }
+            if (generation == app.resourcesCache.generation) {
+                app.frames.observe(result.entries, user) { app.account.username.value }
+                if (user != app.account.username.value) {
+                    state = BrowseUiState(loc)
+                    return
+                }
+            }
             val rows = if (first) result.entries else before.entries + result.entries
             val next = BrowseUiState(loc, rows.distinctBy { it.path }, if (first) 1 else before.page + 1,
                 result.hasMore, saved = if (first) System.currentTimeMillis() else before.saved)

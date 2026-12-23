@@ -1,6 +1,8 @@
 package dev.asmrmoon.data.repository
 
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
 import java.io.File
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
@@ -12,6 +14,23 @@ import org.junit.rules.TemporaryFolder
 /** 独立的文件和协程作用域验证 DataStore 提交顺序，不依赖设备账号。 */
 class PlaylistRepositoryTest {
     @get:Rule val folder = TemporaryFolder()
+
+    /** 读坏记录时不改原始值，修改其他歌单也不删除它。 */
+    @Test fun malformedRecordDoesNotHideHealthyPlaylists() = runBlocking {
+        val io = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            val store = PreferenceDataStoreFactory.create(scope = io) { File(folder.root, "bad.preferences_pb") }
+            val broken = stringPreferencesKey("broken")
+            store.edit {
+                it[broken] = "["
+                it[stringPreferencesKey("ok")] = """["歌单",null,"/a.mp3",42,"/b.mp4"]"""
+            }
+            val repo = PlaylistRepository(store)
+            assertEquals(listOf("/a.mp3", "/b.mp4"), repo.items.first().single().paths)
+            repo.create("另一张")
+            assertEquals("[", store.data.first()[broken])
+        } finally { io.coroutineContext.job.cancelAndJoin() }
+    }
 
     private fun withPlaylist(test: suspend PlaylistRepository.() -> Unit) = runBlocking {
         val io = CoroutineScope(SupervisorJob() + Dispatchers.IO)

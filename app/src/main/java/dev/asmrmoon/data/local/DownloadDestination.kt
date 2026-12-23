@@ -39,6 +39,17 @@ internal class DownloadDestination(private val context: Context) {
         }
     }
 
+    /** 单项复用按 URI 查询归属，避免更新大合集时为每条作品枚举整个下载区。 */
+    suspend fun published(uri: Uri): Boolean {
+        if (Build.VERSION.SDK_INT < 29) return uri.toString() in publishedUris()
+        val id = uri.lastPathSegment?.toLongOrNull() ?: return false
+        if (ContentUris.withAppendedId(MediaStore.Downloads.EXTERNAL_CONTENT_URI, id) != uri) return false
+        return context.contentResolver.query(uri, arrayOf("_id"),
+            "relative_path = ? AND is_pending = 0 AND owner_package_name = ?",
+            arrayOf("$folder/", context.packageName), null)?.use { it.moveToFirst() }
+            ?: throw IOException("无法读取下载文件")
+    }
+
     /** 2、增量下载前实际打开已登记的公共文件，避免只按索引跳过被删除或截断的内容。 */
     fun readable(uri: Uri, expected: Long): Boolean = try {
         context.contentResolver.openFileDescriptor(uri, "r")?.use { it.statSize == expected && expected > 0 } == true
@@ -91,12 +102,13 @@ internal class DownloadDestination(private val context: Context) {
     }
 
     /** 4、旧版已有私有断点时继续原文件，完成后再复制。 */
-    suspend fun save(name: String, write: suspend (OutputStream) -> Unit): Uri {
+    suspend fun save(name: String, beforePublish: (Uri) -> Unit, write: suspend (OutputStream) -> Unit): Uri {
         if (Build.VERSION.SDK_INT >= 29) {
             val temp = File(context.cacheDir, java.util.UUID.randomUUID().toString())
             val file = pending(name, temp)
             try {
                 file.open(0).use { write(it) }
+                beforePublish(file.uri)
                 return file.publish()
             } finally { discard(File(temp.path + ".pending")) }
         }
@@ -108,8 +120,10 @@ internal class DownloadDestination(private val context: Context) {
             var file = File(dir, name)
             var index = 1
             while (file.exists()) file = File(dir, "(" + index++ + ") " + name)
+            val uri = FileProvider.getUriForFile(context, context.packageName + ".downloads", file)
+            beforePublish(uri)
             if (!temp.renameTo(file)) throw IOException("无法保存下载文件")
-            return FileProvider.getUriForFile(context, context.packageName + ".downloads", file)
+            return uri
         } finally { temp.delete() }
     }
 }

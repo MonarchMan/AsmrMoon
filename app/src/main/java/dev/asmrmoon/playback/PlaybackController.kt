@@ -32,7 +32,15 @@ class PlaybackController(private val app: MoonApp) : Player.Listener {
         }, ContextCompat.getMainExecutor(app))
     }
 
-    override fun onEvents(player: Player, events: Player.Events) = update(player, events.contains(Player.EVENT_TIMELINE_CHANGED))
+    private var playlistChanged = false
+    override fun onTimelineChanged(timeline: Timeline, reason: Int) {
+        if (reason == Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED) playlistChanged = true
+    }
+
+    override fun onEvents(player: Player, events: Player.Events) {
+        update(player, playlistChanged || player.mediaItemCount != mutable.value.queue.size)
+        playlistChanged = false
+    }
 
     private fun update(player: Player, rebuildQueue: Boolean = true) {
         // 队列跳转时上一条的 Surface 可能仍在显示。仅当前条目已选中视频轨时采纳播放器尺寸。
@@ -64,8 +72,8 @@ class PlaybackController(private val app: MoonApp) : Player.Listener {
         val index = paths.indexOf(entry.path)
         if (index < 0) return
         // 相同队列沿用缓冲、随机顺序与本曲进度，重新点播暂停项只恢复播放。
-        if (!fromStart && !localOnly && app.memory.matches(paths, state.value.queue) && player.playerError == null &&
-            paths.none { it in app.downloads.files.value }) {
+        if (!fromStart && app.memory.matches(paths, state.value.queue, localOnly) && player.playerError == null &&
+            app.memory.opened.unchanged(entry.path, app.downloads.files.value[entry.path]?.uri)) {
             val actual = indexOf(player, entry.path)
             if (actual >= 0) { jump(actual); return }
         }

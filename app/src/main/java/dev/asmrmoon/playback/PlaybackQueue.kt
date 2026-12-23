@@ -35,3 +35,20 @@ internal fun nextSlot(current: Int, from: Int) = if (from in 0 until current) cu
 /** 随机模式可按原列表再次点播。只有来源相同、现存成员完全一致时才沿用用户刚排好的顺序。 */
 internal fun sameQueue(request: List<String>, live: List<String>, original: List<String>?): Boolean =
     request == live || (request == original && request.size == live.size && request.toSet() == live.toSet())
+
+/** 在线与纯离线约束不能互换。仅比较实际打开过的目标文件，下载兄弟项不影响当前缓冲。 */
+internal class OpenedSources {
+    private val revisions = linkedMapOf<String, String?>()
+
+    @Synchronized fun opened(path: String, uri: String?) {
+        revisions.remove(path)
+        revisions[path] = uri
+        if (revisions.size > 32) revisions.remove(revisions.keys.first())
+    }
+
+    @Synchronized fun unchanged(path: String, uri: String?) =
+        if (path in revisions) revisions[path] == uri else uri == null
+}
+
+internal fun sameConstraints(paths: List<String>, offline: Set<String>, localOnly: Boolean) =
+    if (localOnly) offline.size == paths.size && paths.all(offline::contains) else offline.isEmpty()

@@ -9,6 +9,10 @@ import androidx.media3.common.MimeTypes
 import androidx.media3.common.Player
 import dev.asmrmoon.model.MediaType
 import dev.asmrmoon.util.classify
+import dev.asmrmoon.data.local.mediaPaths
+import dev.asmrmoon.data.local.storedStrings
+import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.json.JSONArray
 
@@ -39,15 +43,35 @@ class PlaybackMemory(context: Context) {
     }
     var error: String? = null
     // 随机顺序直接存入 Media3 时间线，控制器、锁屏和队列看到相同的下一首。
-    private var original: List<String>? = prefs.getString("originalOrder", null)?.let { json ->
-        val saved = JSONArray(json)
-        List(saved.length()) { saved.getString(it) }
+    internal val opened = OpenedSources()
+    private var original = storedStrings(prefs.getString("originalOrder", null))?.mediaPaths()
+    private data class Order(val paths: List<String>, val offline: Set<String>, val original: List<String>?)
+    private data class Snapshot(val order: Order, val path: String)
+    @Volatile private var latest: Snapshot? = null
+    private val snapshots = Channel<Snapshot>(Channel.CONFLATED)
+    init {
+        // PlaybackMemory 与进程同寿命。顺序写入不可变快照，连续拖动时只保留最后一次待写结果。
+        CoroutineScope(Dispatchers.IO).launch {
+            var saved: Order? = null
+            for (snapshot in snapshots) {
+                prefs.edit {
+                    putString("current", snapshot.path)
+                    if (saved != snapshot.order) {
+                        putStringSet("localOnly", snapshot.order.offline)
+                        putString("originalOrder", snapshot.order.original?.let { JSONArray(it).toString() })
+                        putString("paths", JSONArray(snapshot.order.paths).toString())
+                    }
+                }
+                saved = snapshot.order
+            }
+        }
     }
     internal val randomOrder get() = original != null
     /** 纯离线队列不能作为在线点播队列复用，整个队列只读取一次来源集合。 */
-    internal fun matches(paths: List<String>, live: List<String>) =
-        sameQueue(paths, live, original) && prefs.getStringSet("localOnly", emptySet()).isNullOrEmpty()
-    internal fun localOnly(path: String) = path in prefs.getStringSet("localOnly", emptySet()).orEmpty()
+    private fun offlinePaths() = latest?.order?.offline ?: prefs.getStringSet("localOnly", emptySet()).orEmpty()
+    internal fun matches(paths: List<String>, live: List<String>, localOnly: Boolean) =
+        sameQueue(paths, live, original) && sameConstraints(paths, offlinePaths(), localOnly)
+    internal fun localOnly(path: String) = path in offlinePaths()
 
     /** 新队列替换旧队列时记录来源顺序，避免操作当前队列影响原始目录。 */
     internal fun newOrder(paths: List<String>, current: String): List<String> {
@@ -91,40 +115,41 @@ class PlaybackMemory(context: Context) {
         if (path == PREVIEW_ID) return
         val value = savedPosition(ms, completed)
         if (position(path) == value) return
-        prefs.edit { putLong("position:$path", value) }
+        // 已播完与无断点的恢复位置相同，避免给每首听完的作品保留一个零值键。
+        prefs.edit { if (value == 0L) remove("position:$path") else putLong("position:$path", value) }
     }
 
     fun save(player: Player, queueChanged: Boolean = false) {
         val path = player.currentMediaItem?.mediaId ?: return
         if (path == PREVIEW_ID) return
-        if (queueChanged || prefs.getString("current", null) != path) {
-            prefs.edit {
-                putString("current", path)
-                if (queueChanged) {
-                    val paths = JSONArray()
-                    val offline = mutableSetOf<String>()
-                    for (i in 0 until player.mediaItemCount) {
-                        val item = player.getMediaItemAt(i)
-                        paths.put(item.mediaId)
-                        if (item.localConfiguration?.uri?.authority == "offline") offline.add(item.mediaId)
-                    }
-                    putStringSet("localOnly", offline)
-                    putString("originalOrder", original?.let { JSONArray(it).toString() })
-                    val json = paths.toString()
-                    if (prefs.getString("paths", null) != json) putString("paths", json)
+        val last = latest
+        if (queueChanged || last?.path != path) {
+            val order = if (!queueChanged && last != null) last.order else {
+                val offline = mutableSetOf<String>()
+                val paths = List(player.mediaItemCount) { i ->
+                    val item = player.getMediaItemAt(i)
+                    if (item.localConfiguration?.uri?.authority == "offline") offline.add(item.mediaId)
+                    item.mediaId
                 }
+                Order(paths, offline, original)
+            }
+            val snapshot = Snapshot(order, path)
+            if (snapshot != last) {
+                latest = snapshot
+                snapshots.trySend(snapshot)
             }
         }
         mark(path, player.currentPosition, player.playbackState == Player.STATE_ENDED)
     }
 
     fun restore(player: Player) {
-        val path = prefs.getString("current", null) ?: return
-        val saved = JSONArray(prefs.getString("paths", "[]") ?: "[]")
-        val paths = List(saved.length()) { saved.getString(it) }.filter { it.startsWith('/') }
-        val index = paths.indexOf(path)
-        // Remain idle until the user presses play. No network request on startup.
-        val offline = prefs.getStringSet("localOnly", emptySet()).orEmpty()
-        if (index >= 0) player.setMediaItems(paths.map { queueItem(it, it in offline) }, index, position(path))
+        val paths = latest?.order?.paths ?: storedStrings(prefs.getString("paths", null))?.mediaPaths().orEmpty()
+        if (paths.isEmpty()) return
+        val path = latest?.path ?: prefs.getString("current", null)
+        val index = paths.indexOf(path).coerceAtLeast(0)
+        val offline = offlinePaths().intersect(paths.toSet())
+        // 服务重建优先使用尚未写盘的快照。仅恢复时间线，用户主动播放前不发起请求。
+        latest = Snapshot(Order(paths, offline, original), paths[index])
+        player.setMediaItems(paths.map { queueItem(it, it in offline) }, index, position(paths[index]))
     }
 }
