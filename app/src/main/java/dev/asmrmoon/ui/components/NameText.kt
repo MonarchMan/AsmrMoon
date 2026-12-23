@@ -19,19 +19,19 @@ import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
 
-/** 仅截断的名称响应长按。短按和滚动继续由外层资源项处理。 */
+/** 仅截断的名称响应长按。外层需要长按多选或拖动时，文字不争抢手势。 */
 @Composable
 internal fun NameText(
     text: String, modifier: Modifier = Modifier, color: Color = Color.Unspecified,
     fontSize: TextUnit = TextUnit.Unspecified, lineHeight: TextUnit = TextUnit.Unspecified,
     fontWeight: FontWeight? = null, textAlign: TextAlign? = null,
-    dragging: Boolean = false,
+    previewOnHold: Boolean = true,
 ) {
     var clipped by remember(text) { mutableStateOf(false) }
     var shown by remember(text) { mutableStateOf(false) }
     Box(modifier, contentAlignment = if (textAlign == TextAlign.Center) Alignment.Center else Alignment.CenterStart) {
-        Text(text, Modifier.pointerInput(text, clipped, dragging) {
-            if (!clipped || dragging) return@pointerInput
+        Text(text, Modifier.pointerInput(text, clipped, previewOnHold) {
+            if (!clipped || !previewOnHold) return@pointerInput
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false)
                 awaitLongPressOrCancellation(down.id) ?: return@awaitEachGesture

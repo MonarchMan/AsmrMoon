@@ -1,7 +1,7 @@
 package dev.asmrmoon.ui.components
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
@@ -24,7 +24,7 @@ import dev.asmrmoon.model.MediaType
 import dev.asmrmoon.ui.navigation.Shell
 import dev.asmrmoon.ui.theme.colors
 
-/** 作者头像只提供长按锚点，作品角标与常规列表按钮共用菜单。 */
+/** 资料库作者头像只提供长按锚点，作品角标与常规列表按钮共用菜单。 */
 internal enum class MenuPlacement { BUTTON, CORNER, LONG_PRESS }
 
 /** 仅在对应资料库页面显示专属操作，避免从本地收藏误删站点收藏。 */
@@ -35,7 +35,7 @@ internal val LocalLibrarySection = staticCompositionLocalOf<LibrarySection?> { n
 @Composable
 internal fun ResourceMenu(shell: Shell, item: MediaEntry, rows: List<MediaEntry>, cloud: Boolean = false,
     player: Boolean = false, placement: MenuPlacement = MenuPlacement.BUTTON, anchor: Any = remember(item.path) { Any() },
-    beforeOpen: () -> Unit = {}) {
+    onSelect: (() -> Unit)? = null, beforeOpen: () -> Unit = {}) {
     val ui = shell.ui
     val files by shell.vm.offline.collectAsStateWithLifecycle()
     val saved = files[item.path]
@@ -58,9 +58,11 @@ internal fun ResourceMenu(shell: Shell, item: MediaEntry, rows: List<MediaEntry>
         when (placement) {
             MenuPlacement.BUTTON -> Glyph(Icons.Rounded.MoreHoriz,
                 "更多操作", action = open)
-            // 只移动可见角标，保留 48 dp 触控区，圆形裁剪让格子中央仍可点按播放。
+            // 48 dp 触控区会覆盖小格的部分封面，按住这里也应选中，短按仍开菜单。
             MenuPlacement.CORNER -> Box(Modifier.size(48.dp).clip(CircleShape)
-                .clickable(role = Role.Button, onClick = open).padding(4.dp), contentAlignment = Alignment.TopEnd) {
+                .combinedClickable(role = Role.Button, onClick = open, onLongClick = onSelect,
+                    onLongClickLabel = if (onSelect != null) "选中并多选" else null)
+                .padding(4.dp), contentAlignment = Alignment.TopEnd) {
                 Icon(Icons.Rounded.MoreHoriz, "更多操作", Modifier.size(24.dp)
                     .background(colors.surface.copy(alpha = .9f), CircleShape).padding(2.dp), tint = colors.onSurface)
             }

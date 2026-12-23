@@ -31,7 +31,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 class PlaybackService : MediaSessionService(), Player.Listener {
     private lateinit var session: MediaSession
     private lateinit var player: ExoPlayer
-    private lateinit var loadControl: StreamLoadControl
     private val app get() = application as MoonApp
     private val memory get() = app.memory
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -90,9 +89,8 @@ class PlaybackService : MediaSessionService(), Player.Listener {
             val lastChoice = failedDecoder[mime]
             if (lastChoice == null) codecs else codecs.sortedBy { it.name == lastChoice }
         }
-        loadControl = StreamLoadControl(getSystemService(ConnectivityManager::class.java))
         player = ExoPlayer.Builder(this, renderers)
-            .setLoadControl(loadControl)
+            .setLoadControl(streamLoadControl())
             .setMediaSourceFactory(DefaultMediaSourceFactory(data))
             .setAudioAttributes(AudioAttributes.DEFAULT, true)
             .setHandleAudioBecomingNoisy(true)
@@ -343,7 +341,6 @@ class PlaybackService : MediaSessionService(), Player.Listener {
         sleepFade.restore()?.let { player.volume = it }
         session.release()
         player.release()
-        loadControl.close()
         super.onDestroy()
     }
 }

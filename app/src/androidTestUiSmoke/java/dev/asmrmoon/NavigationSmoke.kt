@@ -70,13 +70,7 @@ class NavigationSmoke : Instrumentation() {
         tap("世界")
         expect("搜索作品或作者")
         tap("回归目录")
-        expect("夜风")
-        tap("多选")
-        tap("全选")
-        expect("已选 2")
-        tap("反选")
-        expect("已选 0")
-        back("搜索当前目录")
+        verifySelection()
         expect("细雨")
         tap("更多操作")
         tap("附件")
@@ -93,8 +87,10 @@ class NavigationSmoke : Instrumentation() {
 
         // 使用隔离库验证批量收藏及再次选择的幂等性，始终不接触手机原应用。
         repeat(2) {
-            tap("多选")
+            tap("细雨", longPress = true)
+            expect("已选 1")
             tap("全选")
+            expect("已选 2")
             tap("收藏")
             expect("搜索当前目录")
         }
@@ -122,6 +118,7 @@ class NavigationSmoke : Instrumentation() {
         readGrid(!initial)
         tap("世界")
         expect("搜索当前目录")
+        verifySelection()
         tap("返回")
         expect("搜索作品或作者")
         tap("我的")
@@ -138,6 +135,27 @@ class NavigationSmoke : Instrumentation() {
         back("睡眠定时")
         awaitNode("睡眠定时") { it.contentDescription?.toString() == "睡眠定时" }
         exerciseShare()
+    }
+
+    /** 列表与网格都由作品本身发起多选。点击另一项后数量应增加，确保首选的正是长按项。 */
+    private fun verifySelection() {
+        expect("夜风")
+        step = "检查目录顶栏已移除多选按钮"
+        val root = checkNotNull(automation.rootInActiveWindow)
+        check(root.packageName?.toString() == targetContext.packageName)
+        check(find(root, "多选") { it.isClickable } == null)
+
+        tap("夜风", longPress = true)
+        expect("已选 1")
+        tap("细雨")
+        expect("已选 2")
+        tap("反选")
+        expect("已选 0")
+        tap("全选")
+        expect("已选 2")
+        back("搜索当前目录")
+        // 退出多选后应回到原来的表头位置。
+        expect("播放全部")
     }
 
     /** 4、在隔离包内建立暂停的两曲队列，验证预览的访问边界、真实播放及无损恢复。 */
@@ -173,6 +191,10 @@ class NavigationSmoke : Instrumentation() {
             tap("播放预览")
             awaitPlayer("等待静音样本开始播放") {
                 controller.mediaItemCount == 1 && controller.isPlaying && controller.currentPosition > 0L
+            }
+            // 渐进式文件按读取块补充，实际终点可能越过 180 秒。检查稳定停载且未读完整首。
+            awaitPlayer("验证三分钟预读") {
+                !controller.isLoading && controller.bufferedPosition in 180_000L until controller.duration
             }
             check(app.streams.get() > 0)
             back("播放预览")
@@ -242,12 +264,14 @@ class NavigationSmoke : Instrumentation() {
         idle()
     }
 
-    private fun tap(label: String) {
-        step = "点击「$label」"
+    /** 从文字向上查找支持目标手势的控件，不依赖条目在列表或网格中的坐标。 */
+    private fun tap(label: String, longPress: Boolean = false) {
+        step = if (longPress) "长按「$label」" else "点击「$label」"
+        val action = if (longPress) AccessibilityNodeInfo.ACTION_LONG_CLICK else AccessibilityNodeInfo.ACTION_CLICK
         // 转场期间旧页面节点可能在查询与点击之间失效。仅在系统明确拒绝时重取，成功不重复点击。
         repeat(5) {
-            val target = awaitNode(label) { it.isClickable && it.isEnabled }
-            if (target.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+            val target = awaitNode(label) { it.isEnabled && (if (longPress) it.isLongClickable else it.isClickable) }
+            if (target.performAction(action)) {
                 idle()
                 return
             }

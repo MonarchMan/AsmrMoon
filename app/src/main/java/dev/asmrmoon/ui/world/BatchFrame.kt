@@ -30,15 +30,16 @@ private data class PendingBatch(val items: List<MediaEntry>, val owner: String?,
 
 /** 当前筛选范围内的多选。选择按路径保存，执行顺序始终来自最新显示顺序。 */
 @Composable
-internal fun BatchFrame(shell: Shell, selecting: Boolean, rows: List<MediaEntry>, unlocked: Set<String>,
+internal fun BatchFrame(shell: Shell, firstSelection: String?, rows: List<MediaEntry>, unlocked: Set<String>,
     more: Boolean, done: () -> Unit, content: @Composable (ResourceSelection?) -> Unit) {
-    if (!selecting) {
+    if (firstSelection == null) {
         content(null)
         return
     }
     val available = remember(rows, unlocked) { selectableResources(rows, unlocked) }
     val paths = remember(available) { available.mapTo(linkedSetOf()) { it.path } }
-    var selected by remember { mutableStateOf<Set<String>>(emptySet()) }
+    // 第一帧即勾选长按项。分页与刷新只能收窄已有选择，不能重新勾选用户取消的条目。
+    var selected by remember(firstSelection) { mutableStateOf(setOf(firstSelection)) }
     val chosen = remember(available, selected) { available.filter { it.path in selected } }
     val tracks = remember(chosen) { chosen.filter { it.kind != MediaType.FOLDER } }
     val vm = shell.vm

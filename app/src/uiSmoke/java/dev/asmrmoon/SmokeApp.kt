@@ -85,9 +85,9 @@ class SmokeApp : MoonApp() {
         }
     }
 
-    /** 生成 20 秒、8 kHz、单声道 16 位静音样本，真实经过 Media3 解析和渲染。 */
+    /** 四分钟的单声道静音样本长于预读目标，避免用文件末尾误判缓冲上限。 */
     private fun silence(): ByteArray {
-        val samples = ByteArray(20 * 8_000 * 2)
+        val samples = ByteArray(240 * 8_000 * 2)
         return Buffer().writeUtf8("RIFF").writeIntLe(36 + samples.size).writeUtf8("WAVEfmt ")
             .writeIntLe(16).writeShortLe(1).writeShortLe(1).writeIntLe(8_000).writeIntLe(16_000)
             .writeShortLe(2).writeShortLe(16).writeUtf8("data").writeIntLe(samples.size)

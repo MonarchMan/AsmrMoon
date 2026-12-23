@@ -48,7 +48,7 @@ internal fun resourceOpen(entry: MediaEntry, shell: Shell, rows: List<MediaEntry
 
 /** 列表和网格共用访问提示，标签过长时沿用长按查看全文的交互。 */
 @Composable
-internal fun ResourceMeta(entry: MediaEntry, shell: Shell) {
+internal fun ResourceMeta(entry: MediaEntry, shell: Shell, previewOnHold: Boolean = true) {
     val offline by shell.vm.offline.collectAsStateWithLifecycle()
     if (entry.path in offline) Icon(Icons.Rounded.DownloadDone, "已下载", Modifier.size(16.dp), tint = colors.primary)
     if (entry.unavailable) Text("资源已失效", style = MaterialTheme.typography.labelMedium, color = colors.error)
@@ -57,20 +57,20 @@ internal fun ResourceMeta(entry: MediaEntry, shell: Shell) {
         if (lock.reason != "password" || entry.path !in unlocked) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Rounded.Lock, null, Modifier.size(15.dp), tint = colors.primary)
-                NameText(lock.message(), Modifier.padding(start = 3.dp), color = colors.primary,
+                NameText(lock.message(), Modifier.padding(start = 3.dp), color = colors.primary, previewOnHold = previewOnHold,
                     fontSize = MaterialTheme.typography.labelSmall.fontSize)
             }
         }
     }
     if (!entry.labels.isNullOrEmpty()) NameText(entry.labels.joinToString(" · "),
-        fontSize = MaterialTheme.typography.labelSmall.fontSize, color = colors.onSurfaceVariant)
+        fontSize = MaterialTheme.typography.labelSmall.fontSize, color = colors.onSurfaceVariant, previewOnHold = previewOnHold)
     entry.bytes?.let { Label(android.text.format.Formatter.formatShortFileSize(androidx.compose.ui.platform.LocalContext.current, it)) }
 }
 
 @Composable
 internal fun TrackRow(entry: MediaEntry, shell: Shell, source: List<MediaEntry>, subtitle: String? = null,
     cloud: Boolean = false, showAuthor: Boolean = true, groupIndex: Int? = null, preview: Boolean = false,
-    selection: ResourceSelection? = null) {
+    selection: ResourceSelection? = null, select: (() -> Unit)? = null) {
     val folder = entry.kind == MediaType.FOLDER
     val active = selection?.checked?.contains(entry.path) ?: (shell.playback.path == entry.path)
     val author = authorOf(entry)
@@ -81,7 +81,7 @@ internal fun TrackRow(entry: MediaEntry, shell: Shell, source: List<MediaEntry>,
         else Modifier.resourceGroup(groupIndex, if (preview) minOf(3, source.size) else source.size)
     Row(Modifier.fillMaxWidth().then(container)
         .then(if (active) Modifier.background(selectedSurface(if (grouped) colors.surface else colors.background)) else Modifier)
-        .then(selection?.run { Modifier.target(entry.path) } ?: Modifier.clickable(onClick = open))
+        .resourceTarget(entry.path, selection, select, open)
         .then(if (grouped) Modifier.padding(start = 12.dp, end = 3.dp) else Modifier)
         .heightIn(min = if (grouped) 66.dp else 72.dp), verticalAlignment = Alignment.CenterVertically) {
         if (folder && author == null) {
@@ -91,16 +91,18 @@ internal fun TrackRow(entry: MediaEntry, shell: Shell, source: List<MediaEntry>,
             }
         } else MoonArt(entry, Modifier.size(coverSize), author?.path == entry.path)
         Column(Modifier.weight(1f).padding(horizontal = 12.dp, vertical = 6.dp)) {
-            NameText(entry.title, fontWeight = FontWeight.Medium,
+            val previewOnHold = selection != null || select == null
+            NameText(entry.title, fontWeight = FontWeight.Medium, previewOnHold = previewOnHold,
                 color = if (active) colors.primary else colors.onSurface)
             val description = subtitle ?: if (folder || !showAuthor) null else author?.name ?: entry.name.substringAfterLast('.').uppercase()
             if (!description.isNullOrBlank()) {
                 if (selection == null && showAuthor && author != null && author.path != entry.path) {
-                    NameText(description, Modifier.clickable { shell.folder(author) },
+                    NameText(description, Modifier.resourceTarget(entry.path, null, select) { shell.folder(author) },
+                        previewOnHold = previewOnHold,
                         color = colors.onSurfaceVariant, fontSize = MaterialTheme.typography.bodySmall.fontSize)
                 } else Label(description)
             }
-            if (!preview || entry.restriction != null || entry.unavailable) ResourceMeta(entry, shell)
+            if (!preview || entry.restriction != null || entry.unavailable) ResourceMeta(entry, shell, previewOnHold)
         }
         val date = remember(entry.modified) { modifiedDate(entry.modified) }
         val inlineDate = folder && (author == null || author.path == entry.path)

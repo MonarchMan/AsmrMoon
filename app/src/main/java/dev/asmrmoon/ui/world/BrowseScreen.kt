@@ -90,8 +90,9 @@ internal fun BrowseScreen(shell: Shell, location: Location, directory: BrowseVie
     val state = model.state
     val list = if (search) resultList else directoryList
     val filter = if (search) resultFilter else directoryFilter
-    // 身份、搜索词、筛选和目录边界变化后不复用上一次选择。
-    var selecting by remember(user, location, target, filter) { mutableStateOf(false) }
+    // 首选路径只在本轮进入多选时使用。账号、搜索范围、筛选或目录变化后清空。
+    var firstSelection by remember(user, location, target, filter) { mutableStateOf<String?>(null) }
+    val selecting = firstSelection != null
     if (selecting) DisposableEffect(shell.ui) {
         shell.ui.selectingResources = true
         onDispose { shell.ui.selectingResources = false }
@@ -128,7 +129,7 @@ internal fun BrowseScreen(shell: Shell, location: Location, directory: BrowseVie
     }
     BackHandler((selecting || expanded) && !shell.ui.expanded && shell.ui.panel == null &&
         shell.ui.detail == null && shell.ui.discussion == null && shell.ui.libraryPanel == null) {
-        if (selecting) selecting = false else closeSearch()
+        if (selecting) firstSelection = null else closeSearch()
     }
 
     // 2、输入法组词结束后再查询。作用域或类型发生变化时从第一页开始。
@@ -186,14 +187,6 @@ internal fun BrowseScreen(shell: Shell, location: Location, directory: BrowseVie
             .padding(horizontal = if (root) 19.dp else 16.dp)) {
             if (!selecting && !compactSearch(focused)) Header(title, if (root) null else if (expanded) ::closeSearch else shell::back, compact) {
                 if (root && !expanded && short) RootSearchEntry(Modifier.weight(3f).padding(end = 8.dp), true, openSearch)
-                if ((!expanded || search) && state.entries.isNotEmpty()) {
-                    Glyph(Icons.Rounded.Checklist, "多选", !busy && (!search || state.location == target)) {
-                        focused = false
-                        focus.clearFocus()
-                        if (search) results.rememberSearch(user, target)
-                        selecting = true
-                    }
-                }
                 if (!expanded) DirectorySortButton(sort) {
                     sort = sort.next()
                     directoryList.requestScrollToItem(0)
@@ -249,7 +242,12 @@ internal fun BrowseScreen(shell: Shell, location: Location, directory: BrowseVie
                     }
                     BrowseResources(shell, folder, model, list, search, busy || search && state.location != target, filter, ::setFilter,
                         activeSort.field, activeSort.descending, labels.orEmpty(), Modifier.fillMaxSize().then(interaction),
-                        selecting, { selecting = false }) {
+                        firstSelection, onSelect = { path ->
+                            focused = false
+                            focus.clearFocus()
+                            if (search) results.rememberSearch(user, target)
+                            firstSelection = path
+                        }, done = { firstSelection = null }) {
                         if (root && !search) labelRefresh++
                         shell.vm.fetchArtwork(true)
                         submit(true)

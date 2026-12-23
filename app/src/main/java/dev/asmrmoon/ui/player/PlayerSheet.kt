@@ -257,7 +257,7 @@ internal fun QueueContent(shell: Shell, compact: Boolean = false, save: (@Compos
                     if (!compact) MoonArt(entry, Modifier.size(44.dp))
                     Column(Modifier.weight(1f)) {
                         NameText(entry.title, color = if (current) colors.primary else colors.onSurface,
-                            dragging = moving)
+                            previewOnHold = !moving)
                         if (!compact) Label(listOfNotNull(if (current) "当前作品" else (index + 1).toString(),
                             authorOf(entry)?.name).joinToString(" · "))
                     }

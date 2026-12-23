@@ -22,6 +22,7 @@ import dev.asmrmoon.domain.orderDirectory
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import dev.asmrmoon.domain.authorOf
+import dev.asmrmoon.domain.canSelect
 import dev.asmrmoon.domain.filterEntries
 import dev.asmrmoon.domain.mediaFilters
 import dev.asmrmoon.model.MediaEntry
@@ -40,17 +41,23 @@ import dev.asmrmoon.ui.navigation.Shell
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun BrowseResources(
-    shell: Shell, folder: MediaEntry, model: BrowseViewModel, list: LazyListState,
+    shell: Shell, folder: MediaEntry, model: BrowseViewModel, browseList: LazyListState,
     search: Boolean, pending: Boolean, filter: Int, setFilter: (Int) -> Unit,
     order: DirectoryOrder, descending: Boolean, labels: List<SiteLabel>, modifier: Modifier,
-    selecting: Boolean, done: () -> Unit, refresh: () -> Unit,
+    firstSelection: String?, onSelect: (String) -> Unit, done: () -> Unit, refresh: () -> Unit,
 ) {
     val state = model.state
     val unlocked by shell.vm.unlocked.collectAsStateWithLifecycle()
+    val selecting = firstSelection != null
+    // 旧搜索结果、失效作品和未解锁的目录都不能启动一轮空选择。
+    fun beginSelection(entry: MediaEntry) {
+        if (pending || selecting) return
+        if (entry.canSelect(unlocked)) onSelect(entry.path)
+        else shell.ui.message(entry.restriction?.message() ?: "资源已失效")
+    }
     val root = !search && folder.path == "/"
     val author = !search && authorOf(folder) == folder
     LaunchedEffect(state.page) { if (state.page > 0) shell.vm.fetchArtwork() }
-    LaunchedEffect(list) { shell.ui.scrollToTop.collect { list.animateScrollToItem(0) } }
     val filters = remember(state.entries) { mediaFilters(state.entries) }
     LaunchedEffect(model, filters, state.page) {
         if (state.page > 0 && filter !in filters) setFilter(0)
@@ -63,6 +70,14 @@ internal fun BrowseResources(
         sortedRows
     }
     val rows = remember(sorted, filter) { filterEntries(sorted, filter) }
+    val mediaHeader = filter != 0 || state.entries.any { it.kind != MediaType.FOLDER }
+    val headers = (if (author) 1 else 0) + (if (mediaHeader || root && rows.isNotEmpty()) 1 else 0)
+    // 多选隐藏作者和筛选行。单独保存这一轮的滚动位置，避免返回时首个作品的稳定键挤走原页头。
+    val list = if (!selecting) browseList else remember(browseList) {
+        val row = browseList.firstVisibleItemIndex - headers
+        LazyListState(row.coerceAtLeast(0), if (row < 0) 0 else browseList.firstVisibleItemScrollOffset)
+    }
+    LaunchedEffect(list) { shell.ui.scrollToTop.collect { list.animateScrollToItem(0) } }
     val nearEnd by remember(list) {
         derivedStateOf {
             val layout = list.layoutInfo
@@ -85,14 +100,11 @@ internal fun BrowseResources(
     }
     BoxWithConstraints(modifier) {
         val columns = if (root) 1 else columnsFor(shell, maxWidth.value.toInt())
-        // 旋转时只扣除实际展示的表头。多选隐藏了作者和筛选行，不应多跳两行作品。
-        val mediaHeader = filter != 0 || state.entries.any { it.kind != MediaType.FOLDER }
-        val headers = if (selecting) 0 else (if (author) 1 else 0) +
-            (if (mediaHeader || (root && rows.isNotEmpty())) 1 else 0)
         val short = isShortLandscape()
         val inline = short && maxWidth >= 420.dp * LocalDensity.current.fontScale && filters.isNotEmpty()
-        RememberGridAnchor(list, columns, headers, rows.size)
-        BatchFrame(shell, selecting, rows, unlocked, state.hasMore, done) { selection ->
+        RememberGridAnchor(browseList, columns, headers, rows.size)
+        if (selecting) RememberGridAnchor(list, columns, 0, rows.size)
+        BatchFrame(shell, firstSelection, rows, unlocked, state.hasMore, done) { selection ->
             RefreshArea(state.refreshing || pending, refresh) {
                 LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(top = if (short) 4.dp else 12.dp, bottom = 20.dp)) {
                     if (!selecting && author) item { AuthorHeader(folder) { shell.details(folder, rows) } }
@@ -112,7 +124,8 @@ internal fun BrowseResources(
                         }
                         if (!inline && filters.isNotEmpty()) picker()
                     } else if (!selecting && root && rows.isNotEmpty()) item { Section("资源目录") }
-                    resources(rows, shell, columns, showAuthor = !author, grouped = root, selection = selection) { row ->
+                    resources(rows, shell, columns, showAuthor = !author, grouped = root,
+                        selection = selection, onSelect = ::beginSelection) { row ->
                         if (search) row.path.substringBeforeLast('/') else null
                     }
                     item {
