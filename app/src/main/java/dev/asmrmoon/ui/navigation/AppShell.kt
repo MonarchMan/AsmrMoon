@@ -353,22 +353,26 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, inboxRequest: B
     // 下拉和预测返回共用实际露出距离。播放器离开状态栏后，底页立即接管底色和图标。
     val density = LocalDensity.current
     val barHeight = WindowInsets.statusBars.getTop(density)
-    val playerHeight = window.height - if (wide || theatre || pip) 0 else portraitInsets.getBottom(density)
+    val playerHeight = window.height
     val coverage by remember(playerDepth, playerHeight, barHeight) {
         derivedStateOf { playerStatusBarCoverage(playerDepth.value, playerHeight, barHeight) }
     }
     val backdrop = if (coverage == 0f) colors.background
         else lerp(colors.background, nightColors.background, coverage * (1f - depth))
-    SystemBarAppearance(backdrop.luminance() < .45f, wide, fullscreen = theatre, pip = pip)
+    val dark = backdrop.luminance() < .45f
+    val playerAtBottom by remember(playerDepth) { derivedStateOf { playerDepth.value > .015f } }
+    SystemBarAppearance(dark, wide, fullscreen = theatre, pip = pip, darkNavigation = dark || playerAtBottom && overlay == null)
     val showNavigation = !WindowInsets.isImeVisible && !ui.selectingResources
     val topAndSides = contentInsets.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
-    Box(Modifier.fillMaxSize().background(backdrop)
-        .then(if (wide || theatre || pip) Modifier else Modifier.windowInsetsPadding(portraitInsets)).clipToBounds()) {
+    // 播放器底图覆盖整个窗口。普通页面仍在原来的安全区内布局，避免底栏和唱片转场的坐标跳变。
+    val pageInsets = if (wide || theatre || pip) Modifier else Modifier.windowInsetsPadding(portraitInsets)
+    Box(Modifier.fillMaxSize().background(backdrop).clipToBounds()) {
         CompositionLocalProvider(LocalContentColor provides colors.onBackground, LocalCoverMotion provides cover) {
             Box(Modifier.fillMaxSize().pageDepth(hideWhenCovered = true) { depth * (1f - maxOf(overlayBack.value, manualBack.value)) }
                 .then(if (overlay != null) Modifier.clearAndSetSemantics { } else Modifier)) {
-                Column(Modifier.fillMaxSize().pageDepth(hideWhenCovered = true) { playerDepth.value }
+                Column(Modifier.fillMaxSize().pageDepth(hideWhenCovered = true, shrink = false) { playerDepth.value }
                     .onPlaced { cover?.miniRoot = it }
+                    .then(pageInsets)
                     .windowInsetsPadding(if (showNavigation) topAndSides else contentInsets)
                     .imePadding().then(if (full) Modifier.clearAndSetSemantics { } else Modifier)) {
                     Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
@@ -436,7 +440,8 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, inboxRequest: B
                 }
                 playerMotion.AnimatedVisibility(visible = { it }, enter = EnterTransition.None, exit = ExitTransition.None) {
                     if (current != null) PlayerTheme {
-                        FullPlayer(shell, current, openness, playerBack, audioOnly, theatre || pip, wide, contentInsets) { enabled ->
+                        FullPlayer(shell, current, openness, playerBack, audioOnly, theatre || pip,
+                            if (wide) contentInsets else WindowInsets.safeDrawing) { enabled ->
                             vm.player.setAudioOnly(current.path, enabled)
                             preferAudio = enabled
                         }
@@ -469,7 +474,7 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, inboxRequest: B
                     val distance by transition.animateFloat({ tween(PageMillis, easing = LinearOutSlowInEasing) },
                         label = "全屏边界") { if (it == EnterExitState.Visible) 0f else 1f }
                     val exiting = transition.targetState == EnterExitState.PostExit
-                    Box(Modifier.fillMaxSize().detailSwipe(page is Overlay.Detail && page == overlay, detailDrag) { ui.detail = null }
+                    Box(Modifier.fillMaxSize().then(pageInsets).detailSwipe(page is Overlay.Detail && page == overlay, detailDrag) { ui.detail = null }
                         .graphicsLayer {
                         val back = maxOf(overlayBack.value, manualBack.value)
                         translationX = size.width * (back + (1f - back) * if (exiting) distance else 0f)

@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.*
@@ -68,7 +69,7 @@ internal fun ResourceMenu(shell: Shell, item: MediaEntry, rows: List<MediaEntry>
             }
             MenuPlacement.LONG_PRESS -> Unit
         }
-        DropdownMenu(ui.actions === anchor, ::close) {
+        MoonMenu("更多操作", ui.actions === anchor, ::close) {
             if (item.kind != MediaType.FOLDER && !item.unavailable) {
                 ActionItem(Icons.AutoMirrored.Rounded.PlaylistAdd, "加入队列") {
                     close()
@@ -177,5 +178,6 @@ internal fun DeleteDownloads(rows: List<Offline>, shell: Shell, close: () -> Uni
 /** 使用系统菜单项的最小触控高度、键盘导航和焦点反馈。 */
 @Composable
 private fun ActionItem(icon: ImageVector, label: String, action: () -> Unit) {
-    DropdownMenuItem(text = { Text(label) }, leadingIcon = { Icon(icon, null) }, onClick = action)
+    DropdownMenuItem(text = { Text(label) }, leadingIcon = { Icon(icon, null) },
+        modifier = Modifier.clip(RoundedCornerShape(12.dp)), onClick = action)
 }

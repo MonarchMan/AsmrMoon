@@ -72,7 +72,6 @@ import dev.asmrmoon.ui.components.Label
 import dev.asmrmoon.ui.components.MoonArt
 import dev.asmrmoon.ui.components.NameText
 import dev.asmrmoon.ui.navigation.Panel
-import dev.asmrmoon.ui.navigation.pageSurface
 import dev.asmrmoon.ui.navigation.Shell
 import dev.asmrmoon.ui.theme.colors
 import dev.asmrmoon.ui.theme.miniSurface
@@ -312,7 +311,7 @@ internal fun SeekBar(state: PlaybackState, player: Player, inlineTime: Boolean =
 /** 播放详情的两个标签共用整张山水底图，只有交互内容避让系统栏。 */
 @Composable
 internal fun FullPlayer(shell: Shell, item: MediaEntry, progress: State<Float>, dragFraction: MutableFloatState,
-    audioOnly: Boolean, detached: Boolean, wide: Boolean, contentInsets: WindowInsets, setAudioOnly: (Boolean) -> Unit) {
+    audioOnly: Boolean, detached: Boolean, contentInsets: WindowInsets, setAudioOnly: (Boolean) -> Unit) {
     val openness by progress
     val state = shell.playback
     val player = state.controller ?: return
@@ -371,11 +370,14 @@ internal fun FullPlayer(shell: Shell, item: MediaEntry, progress: State<Float>, 
         .nestedScroll(handoff)
         .graphicsLayer {
             translationY = size.height * (1f - openness) + offset * openness
+            // 纵向移动只让上沿浮起，左右和底边始终铺满。避免共用横向页面的描边和下圆角。
+            val edge = (translationY / 64.dp.toPx()).coerceIn(0f, 1f)
+            shape = RoundedCornerShape(topStart = 24.dp * edge, topEnd = 24.dp * edge)
+            clip = true
+            shadowElevation = 16.dp.toPx() * edge
         }
         .onPlaced { cover?.playerRoot = it }
-        // 顶部延伸至透明状态栏背后，竖屏仅在侧边和底部保留卡片阴影。
-        .then(if (wide) Modifier else Modifier.padding(start = 5.dp, end = 5.dp, bottom = 4.dp))
-        .pageSurface(player = !wide) { 1f - openness + offset / (320f * density) }
+        .background(colors.background)
     ) {
         PlayerBackdrop(Modifier.matchParentSize())
         val landscape = useSplitDetail(maxWidth, maxHeight)

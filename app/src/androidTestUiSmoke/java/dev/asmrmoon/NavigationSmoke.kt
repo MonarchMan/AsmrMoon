@@ -230,6 +230,17 @@ class NavigationSmoke : Instrumentation() {
             tap("画面")
             tap("全屏")
             expect("退出全屏")
+            // 画面比例和倍速共用单选菜单，验证选择后关闭、重新打开可识别当前值。
+            tap("画面比例")
+            tap("铺满画面")
+            tap("画面比例")
+            awaitNode("铺满画面") { it.isSelected || it.isChecked }
+            tap("适应画面")
+            tap("播放倍速")
+            tap("1.25×")
+            tap("播放倍速")
+            awaitNode("1.25×") { it.isSelected || it.isChecked }
+            tap("1×")
             tap("播放队列")
             expect("移出队列")
             step = "全屏队列仅保留单项移除按钮"

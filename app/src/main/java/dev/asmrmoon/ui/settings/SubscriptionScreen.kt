@@ -38,7 +38,7 @@ internal fun SubscriptionEditor(shell: Shell, path: String, current: Subscriptio
                 NameText(path.substringAfterLast('/'))
                 Label("包含所有子目录。约每 6 小时检查一次，仅在 Wi-Fi 下下载，实际时间由系统决定。", lines = 5)
                 SegmentedPicker(titles, option) { option = it }
-                SettingsChoice(Icons.Rounded.Download, "每次最多", batches, batch, { "$it 项" }) { batch = it }
+                SettingsChoice(Icons.Rounded.Download, "每次最多", batches, batch, { "$it 项" }, compact = true) { batch = it }
                 if (current == null) {
                     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(history, role = Role.Checkbox) {
                         history = it

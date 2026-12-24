@@ -40,7 +40,7 @@ internal fun SettingsScreen(shell: Shell) {
             Section("显示")
             Group {
                 SettingsChoice(Icons.Rounded.Palette, "外观", Appearance.entries, appearance, Appearance::title,
-                    vm.settings::changeAppearance)
+                    select = vm.settings::changeAppearance)
                 GroupDivider()
                 SettingsToggle(Icons.Rounded.GridView, "网格视图", grid, vm.settings::setGrid)
             }
@@ -63,7 +63,7 @@ internal fun SettingsScreen(shell: Shell) {
                 GroupDivider()
                 val destination by vm.settings.destination.collectAsStateWithLifecycle()
                 SettingsChoice(Icons.Rounded.FavoriteBorder, "收藏位置", FavoriteDestination.entries,
-                    destination, FavoriteDestination::title, vm.settings::setDestination)
+                    destination, FavoriteDestination::title, select = vm.settings::setDestination)
                 GroupDivider()
                 SettingsToggle(Icons.Rounded.Sync, "同步听音时长到站点", sync, vm.settings::enableSync)
                 GroupDivider()

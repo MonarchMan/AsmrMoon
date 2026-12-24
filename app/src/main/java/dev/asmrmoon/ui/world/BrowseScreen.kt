@@ -41,6 +41,7 @@ import dev.asmrmoon.model.SearchKind
 import dev.asmrmoon.model.MediaEntry
 import dev.asmrmoon.model.MediaType
 import dev.asmrmoon.ui.components.Glyph
+import dev.asmrmoon.ui.components.MoonMenu
 import dev.asmrmoon.ui.components.FormDialog
 import dev.asmrmoon.ui.components.NameText
 import dev.asmrmoon.ui.components.compactHeader
@@ -192,10 +193,11 @@ internal fun BrowseScreen(shell: Shell, location: Location, directory: BrowseVie
                         if (!expanded) Glyph(Icons.Rounded.Search, "搜索当前目录", action = openSearch)
                         Box {
                             Glyph(Icons.Rounded.AccountTree, "路径层级") { closeSearch(); crumbs = true }
-                            DropdownMenu(crumbs, { crumbs = false }) {
+                            MoonMenu("路径层级", crumbs, { crumbs = false }) {
                                 val parts = location.path.trim('/').split('/')
                                 for (i in parts.indices) {
-                                    DropdownMenuItem(text = { Text(if (i == 0) "根目录" else parts[i - 1]) }, onClick = {
+                                    DropdownMenuItem(text = { NameText(if (i == 0) "根目录" else parts[i - 1]) },
+                                        modifier = Modifier.clip(RoundedCornerShape(12.dp)), onClick = {
                                         crumbs = false
                                         shell.ancestor("/" + parts.take(i).joinToString("/"))
                                     })

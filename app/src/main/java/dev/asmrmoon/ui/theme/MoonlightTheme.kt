@@ -60,7 +60,7 @@ internal fun MoonlightTheme(appearance: Appearance, content: @Composable () -> U
 /** 统一交接横屏、全屏和小窗的系统栏，避免全屏退出时再次显示横屏已收起的手势条。 */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun SystemBarAppearance(dark: Boolean, wide: Boolean, fullscreen: Boolean, pip: Boolean) {
+internal fun SystemBarAppearance(dark: Boolean, wide: Boolean, fullscreen: Boolean, pip: Boolean, darkNavigation: Boolean) {
     val activity = LocalActivity.current ?: return
     val window = activity.window
     val view = LocalView.current
@@ -87,10 +87,11 @@ internal fun SystemBarAppearance(dark: Boolean, wide: Boolean, fullscreen: Boole
         if (hidden != 0) bars.hide(hidden)
     }
     // 3、左右横屏互转时 orientation 不变，但边到边窗口仍会重设图标。跟随完整窗口配置校准颜色。
-    DisposableEffect(bars, dark, hidden, pip, configuration) {
+    DisposableEffect(bars, dark, darkNavigation, hidden, pip, configuration) {
         fun applyAppearance() {
             bars.isAppearanceLightStatusBars = !dark
-            bars.isAppearanceLightNavigationBars = !dark
+            // 纵向浮层先经过导航栏，最后才覆盖状态栏，两个区域独立交接前景色。
+            bars.isAppearanceLightNavigationBars = !darkNavigation
         }
         applyAppearance()
         // 下一帧再校准一次，切页时撤销旧页面尚未执行的回调。

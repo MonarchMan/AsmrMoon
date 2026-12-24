@@ -41,6 +41,8 @@ import dev.asmrmoon.MoonActivity
 import dev.asmrmoon.playback.ExternalSubtitles
 import dev.asmrmoon.ui.components.FormDialog
 import dev.asmrmoon.ui.components.Glyph
+import dev.asmrmoon.ui.components.ChoiceMenu
+import dev.asmrmoon.ui.components.MoonMenu
 import androidx.compose.ui.layout.ContentScale
 import dev.asmrmoon.ui.components.Cover
 import dev.asmrmoon.util.media
@@ -188,14 +190,10 @@ internal fun VideoStage(shell: Shell, activity: MoonActivity, modifier: Modifier
                                 }
                                 Box {
                                     Glyph(Icons.Rounded.AspectRatio, "画面比例") { ratioMenu = true }
-                                    DropdownMenu(ratioMenu, onDismissRequest = { ratioMenu = false }) {
-                                        VideoFrame.entries.forEach { choice ->
-                                            val active = frame == choice
-                                            DropdownMenuItem(text = { Text(choice.label) },
-                                                trailingIcon = { if (active) Icon(Icons.Rounded.Check, null) },
-                                                modifier = Modifier.semantics { selected = active },
-                                                onClick = { frame = choice; ratioMenu = false; interaction++ })
-                                        }
+                                    ChoiceMenu("画面比例", ratioMenu, VideoFrame.entries, frame, VideoFrame::label,
+                                        { ratioMenu = false }, video = true) {
+                                        frame = it
+                                        interaction++
                                     }
                                 }
                             } else if (!splitActions) Spacer(Modifier.weight(1f))
@@ -322,7 +320,7 @@ private fun VideoOptions(shell: Shell, activity: MoonActivity, expanded: Boolean
     }
     Box {
         Glyph(Icons.Rounded.MoreHoriz, "更多播放选项") { change(true) }
-        DropdownMenu(expanded && !confirm && !subtitles, onDismissRequest = { change(false) }) {
+        MoonMenu("更多播放选项", expanded && !confirm && !subtitles, { change(false) }, video = true) {
             DropdownMenuItem(text = { Text("自动连播") },
                 trailingIcon = { if (autoNext) Icon(Icons.Rounded.Check, null) },
                 modifier = Modifier.semantics { selected = autoNext },
@@ -367,17 +365,9 @@ private fun FullscreenSpeed(shell: Shell, expanded: Boolean, onExpanded: (Boolea
         }, colors = ButtonDefaults.textButtonColors(contentColor = Color.White)) {
             Text(speedLabel(options.speed), maxLines = 1)
         }
-        DropdownMenu(expanded, onDismissRequest = { onExpanded(false) }) {
-            playbackSpeeds.forEach { speed ->
-                val current = speed == options.speed
-                DropdownMenuItem(text = { Text(speedLabel(speed)) },
-                    modifier = Modifier.semantics { selected = current },
-                    trailingIcon = { if (current) Icon(Icons.Rounded.Check, null) },
-                    onClick = {
-                        onExpanded(false)
-                        if (!current) shell.vm.player.configure(options.copy(speed = speed))
-                    })
-            }
+        ChoiceMenu("播放倍速", expanded, playbackSpeeds, options.speed, ::speedLabel,
+            { onExpanded(false) }, compact = true, video = true) { speed ->
+            shell.vm.player.configure(options.copy(speed = speed))
         }
     }
 }

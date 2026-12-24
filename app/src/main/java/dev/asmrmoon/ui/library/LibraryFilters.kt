@@ -3,8 +3,6 @@ package dev.asmrmoon.ui.library
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Sort
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -15,6 +13,7 @@ import androidx.compose.ui.unit.dp
 import dev.asmrmoon.domain.filterEntries
 import dev.asmrmoon.model.MediaEntry
 import dev.asmrmoon.ui.components.Glyph
+import dev.asmrmoon.ui.components.ChoiceMenu
 import dev.asmrmoon.ui.components.LocalSearch
 import dev.asmrmoon.ui.components.SegmentedPicker
 import dev.asmrmoon.ui.components.compactSearch
@@ -65,12 +64,6 @@ private fun FavoriteSort(sort: Int, change: (Int) -> Unit) {
     var open by remember { mutableStateOf(false) }
     Box(Modifier.semantics(mergeDescendants = true) { stateDescription = labels[sort] }) {
         Glyph(Icons.AutoMirrored.Rounded.Sort, "收藏排序") { open = true }
-        DropdownMenu(open, { open = false }) {
-            labels.forEachIndexed { index, label ->
-                DropdownMenuItem(text = { Text(label) }, trailingIcon = {
-                    if (index == sort) Icon(Icons.Rounded.Check, "已选中")
-                }, onClick = { open = false; change(index) })
-            }
-        }
+        ChoiceMenu("收藏排序", open, labels.indices.toList(), sort, { labels[it] }, { open = false }, select = change)
     }
 }

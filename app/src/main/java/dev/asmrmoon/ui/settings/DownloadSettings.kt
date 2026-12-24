@@ -131,7 +131,7 @@ internal fun DownloadSettings(shell: Shell) {
                 SettingsToggle(Icons.Rounded.Wifi, "仅 Wi-Fi 下载", options.wifi,
                     { enabled -> settings.changeDownloads { it.copy(wifi = enabled) } })
                 GroupDivider()
-                SettingsChoice(Icons.Rounded.Speed, "同时下载数量", listOf(1, 2, 3), options.limit, { it.toString() }) { limit ->
+                SettingsChoice(Icons.Rounded.Speed, "同时下载数量", listOf(1, 2, 3), options.limit, { it.toString() }, compact = true) { limit ->
                     settings.changeDownloads { it.copy(limit = limit) }
                 }
                 GroupDivider()
