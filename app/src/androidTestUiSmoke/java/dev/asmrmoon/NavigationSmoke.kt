@@ -103,6 +103,12 @@ class NavigationSmoke : Instrumentation() {
         tap("我的收藏")
         expect("本地收藏")
         expect("站点收藏")
+        tap("视频")
+        expect("暂无视频")
+        tap("显示全部")
+        tap("音频")
+        expect("细雨")
+        tap("收藏排序")
         expect("最近收藏")
         tap("名称")
         expect("夜风")
@@ -112,6 +118,7 @@ class NavigationSmoke : Instrumentation() {
         expect("登录后继续查看站点收藏")
         back("搜索本地收藏")
         expect("夜风")
+        tap("收藏排序")
         tap("作者")
         back("登录 ASMR Moon")
         tap("设置")
@@ -216,6 +223,24 @@ class NavigationSmoke : Instrumentation() {
             expect("收起播放器")
             back("登录 ASMR Moon")
             awaitPlayer("验证播放页开合不改变会话", ::originalQueue)
+            // 仅在隔离会话装入暂停的视频队列，无需联网取流或替换真机原应用的队列。
+            val video = "/回归目录/画面.mp4"
+            runOnMainSync { controller.setMediaItems(listOf(queueItem(video), queueItem(paths.first())), 0, 0L) }
+            awaitPlayer("等待暂停的视频队列") { controller.currentMediaItem?.mediaId == video }
+            tap("画面")
+            tap("全屏")
+            expect("退出全屏")
+            tap("播放队列")
+            expect("移出队列")
+            step = "全屏队列仅保留单项移除按钮"
+            check(find(checkNotNull(automation.rootInActiveWindow), "关闭队列") { true } == null)
+            back("退出全屏")
+            tap("退出全屏")
+            // 全屏销毁后再让播放详情接管返回，避免方向或系统栏恢复时连续发送两次返回。
+            expect("收起播放器")
+            back("登录 ASMR Moon")
+            runOnMainSync { controller.setMediaItems(paths.map { queueItem(it) }, 1, 12_000L) }
+            awaitPlayer("恢复隔离样本队列", ::originalQueue)
         } finally {
             runOnMainSync { controller.release() }
         }

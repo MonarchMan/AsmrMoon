@@ -12,6 +12,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -61,13 +62,22 @@ internal fun RememberGridAnchor(list: LazyListState, columns: Int, headerCount: 
 }
 
 /** 选择模式下整项作为复选框，禁用独立播放、导航或菜单入口。 */
-internal class ResourceSelection(val checked: Set<String>, val allowed: Set<String>, val toggle: (String) -> Unit) {
+internal class ResourceSelection(val checked: Set<String>, val allowed: Set<String>,
+    private val progress: State<Float>, val toggle: (String) -> Unit) {
     fun Modifier.target(path: String): Modifier = toggleable(
         value = path in checked, enabled = path in allowed, role = Role.Checkbox, onValueChange = { toggle(path) })
 
     @Composable
     fun Mark(path: String, modifier: Modifier = Modifier) {
-        Checkbox(checked = path in checked, onCheckedChange = null, enabled = path in allowed, modifier = modifier)
+        // 全屏共享一次入场进度，滚动进来的条目不重复播放。长按触感由 combinedClickable 提供。
+        Checkbox(checked = path in checked, onCheckedChange = null, enabled = path in allowed,
+            modifier = Modifier.graphicsLayer {
+                val fraction = progress.value
+                alpha = fraction
+                val bounce = if (path in checked) .14f * kotlin.math.sin(Math.PI.toFloat() * fraction) else 0f
+                scaleX = .8f + .2f * fraction + bounce
+                scaleY = scaleX
+            }.then(modifier))
     }
 }
 
@@ -83,17 +93,18 @@ internal fun Modifier.resourceTarget(path: String, selection: ResourceSelection?
 internal fun LazyListScope.resources(
     rows: List<MediaEntry>, shell: Shell, columns: Int, cloud: Boolean = false, showAuthor: Boolean = true,
     grouped: Boolean = false, selection: ResourceSelection? = null, onSelect: ((MediaEntry) -> Unit)? = null,
+    rowModifier: Modifier = Modifier,
     subtitle: (MediaEntry) -> String? = { null },
 ) {
     if (columns == 1) {
         itemsIndexed(rows, key = { _, row -> row.path }) { index, row ->
-            TrackRow(row, shell, rows, subtitle(row), cloud, showAuthor, groupIndex = index.takeIf { grouped },
+            TrackRow(row, shell, rows, rowModifier, subtitle(row), cloud, showAuthor, groupIndex = index.takeIf { grouped },
                 selection = selection, select = onSelect?.let { start -> { start(row) } })
         }
         return
     }
     items((rows.size + columns - 1) / columns, key = { rows[it * columns].path }) { line ->
-        Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(rowModifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             repeat(columns) { column ->
                 val entry = rows.getOrNull(line * columns + column)
                 if (entry == null) Spacer(Modifier.weight(1f)) else {

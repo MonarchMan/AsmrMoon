@@ -1,5 +1,7 @@
 package dev.asmrmoon.ui.world
 
+import androidx.compose.animation.*
+import androidx.compose.animation.core.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -9,6 +11,11 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -17,7 +24,7 @@ import dev.asmrmoon.domain.selectableResources
 import dev.asmrmoon.model.FavoriteDestination
 import dev.asmrmoon.model.MediaEntry
 import dev.asmrmoon.model.MediaType
-import dev.asmrmoon.ui.components.Header
+import dev.asmrmoon.ui.components.BackChevron
 import dev.asmrmoon.ui.components.FormDialog
 import dev.asmrmoon.ui.components.ResourceSelection
 import dev.asmrmoon.ui.components.isShortLandscape
@@ -28,31 +35,74 @@ import kotlinx.coroutines.launch
 /** 确认期间冻结条目、账号和目标位置，避免新到的一页被一同操作。 */
 private data class PendingBatch(val items: List<MediaEntry>, val owner: String?, val destination: FavoriteDestination?)
 
+/** 退场中的按钮只能观看，不能触发播放、导航或批量操作。 */
+private fun Modifier.blockExiting(visible: Boolean) = if (visible) this else
+    clearAndSetSemantics { }.pointerInput(Unit) {
+        awaitPointerEventScope {
+            while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() }
+        }
+    }
+
+/** 原页头与批量工具栏同步改变高度，始终只保留一个资源列表。 */
+@Composable
+internal fun BrowseChrome(visible: Boolean, content: @Composable ColumnScope.() -> Unit) {
+    AnimatedVisibility(visible, Modifier.blockExiting(visible),
+        enter = expandVertically(tween(240), expandFrom = Alignment.Top) + fadeIn(tween(180)),
+        exit = shrinkVertically(tween(240), shrinkTowards = Alignment.Top) + fadeOut(tween(180))) {
+        Column(Modifier.fillMaxWidth(), content = content)
+    }
+}
+
+/** 只滚动数字，读屏始终读出完整的新数量，避免同时播报进场和退场的数字。 */
+@Composable
+private fun BatchHeader(count: Int, all: Boolean, enabled: Boolean, done: () -> Unit, toggle: () -> Unit) {
+    Row(Modifier.fillMaxWidth().heightIn(min = if (isShortLandscape()) 48.dp else 52.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        BackChevron(done)
+        Row(Modifier.weight(1f).clearAndSetSemantics { contentDescription = "已选 $count" },
+            verticalAlignment = Alignment.CenterVertically) {
+            val title = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
+            Text("已选 ", style = title, maxLines = 1)
+            AnimatedContent(count, transitionSpec = {
+                val sign = if (targetState > initialState) 1 else -1
+                (slideInVertically(tween(150)) { sign * it } + fadeIn(tween(140))) togetherWith
+                    (slideOutVertically(tween(150)) { -sign * it } + fadeOut(tween(110)))
+            }, label = "多选数量") {
+                Text(it.toString(), style = title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        TextButton(toggle, enabled = enabled) {
+            Text(if (all) "取消全选" else "全选", maxLines = 1)
+        }
+    }
+}
+
 /** 当前筛选范围内的多选。选择按路径保存，执行顺序始终来自最新显示顺序。 */
 @Composable
 internal fun BatchFrame(shell: Shell, firstSelection: String?, rows: List<MediaEntry>, unlocked: Set<String>,
-    more: Boolean, done: () -> Unit, content: @Composable (ResourceSelection?) -> Unit) {
-    if (firstSelection == null) {
-        content(null)
-        return
-    }
-    val available = remember(rows, unlocked) { selectableResources(rows, unlocked) }
+    done: () -> Unit, content: @Composable (ResourceSelection?) -> Unit) {
+    val selecting = firstSelection != null
+    val transition = updateTransition(selecting, label = "多选模式")
+    val progress = transition.animateFloat({ tween(180) }, label = "勾选框") { if (it) 1f else 0f }
+    // 退场沿用最后一帧的勾选状态，动画结束后释放路径集合。普通浏览不扫描可选项。
+    val active = selecting || transition.currentState
+    val available = remember(active, rows, unlocked) { if (active) selectableResources(rows, unlocked) else emptyList() }
     val paths = remember(available) { available.mapTo(linkedSetOf()) { it.path } }
     // 第一帧即勾选长按项。分页与刷新只能收窄已有选择，不能重新勾选用户取消的条目。
-    var selected by remember(firstSelection) { mutableStateOf(setOf(firstSelection)) }
+    var selected by remember(active) { mutableStateOf(setOfNotNull(firstSelection)) }
     val chosen = remember(available, selected) { available.filter { it.path in selected } }
     val tracks = remember(chosen) { chosen.filter { it.kind != MediaType.FOLDER } }
     val vm = shell.vm
     val owner by vm.account.username.collectAsStateWithLifecycle()
     val destination by vm.settings.destination.collectAsStateWithLifecycle()
     val processing by vm.batches.busy.collectAsStateWithLifecycle()
-    val scope = rememberCoroutineScope()
-    var confirm by remember { mutableStateOf<PendingBatch?>(null) }
+    val scope = if (selecting) rememberCoroutineScope() else null
+    var confirm by remember(firstSelection) { mutableStateOf<PendingBatch?>(null) }
     // 下拉刷新时已失效或刚刚失去权限的作品从本轮选择中移除。
-    LaunchedEffect(paths) { selected = selected.intersect(paths) }
+    if (selecting) LaunchedEffect(paths) { selected = selected.intersect(paths) }
     fun submit(batch: PendingBatch) {
         confirm = null
-        scope.launch {
+        scope?.launch {
             val remaining = vm.batches.submit(batch.items, batch.owner, batch.destination)
             if (remaining.isEmpty()) done() else selected = remaining
         }
@@ -72,46 +122,49 @@ internal fun BatchFrame(shell: Shell, firstSelection: String?, rows: List<MediaE
             dismissButton = { TextButton({ confirm = null }) { Text("取消") } })
     }
     Column(Modifier.fillMaxSize()) {
-        Header("已选 ${chosen.size}", done) {
+        BrowseChrome(selecting) {
             val all = paths.isNotEmpty() && chosen.size == paths.size
-            val canSelect = !processing && paths.isNotEmpty()
-            TextButton({ selected = if (all) emptySet() else paths }, enabled = canSelect) {
-                Text(if (all) "取消全选" else if (more) "全选已加载" else "全选", maxLines = 1)
+            BatchHeader(chosen.size, all, !processing && paths.isNotEmpty(), done) {
+                selected = if (all) emptySet() else paths
             }
+            if (processing) LinearProgressIndicator(Modifier.fillMaxWidth())
         }
-        if (processing) LinearProgressIndicator(Modifier.fillMaxWidth())
         Box(Modifier.weight(1f)) {
-            content(ResourceSelection(selected, if (processing) emptySet() else paths) { path ->
+            content(if (!active) null else ResourceSelection(selected, if (processing || !selecting) emptySet() else paths, progress) { path ->
                 selected = if (path in selected) selected - path else selected + path
             })
         }
-        val short = isShortLandscape()
-        Surface(shape = RoundedCornerShape(18.dp), color = colors.surface,
-            modifier = Modifier.padding(vertical = if (short) 4.dp else 6.dp)) {
-            Row(Modifier.fillMaxWidth().padding(vertical = if (short) 0.dp else 4.dp)) {
-                val canEdit = !processing && chosen.isNotEmpty()
-                val canPlay = canEdit && tracks.isNotEmpty() && shell.playback.controller != null
-                BatchButton(Icons.Rounded.PlayArrow, "播放", canPlay) {
-                    done()
-                    shell.start(tracks.first(), tracks)
-                }
-                BatchButton(Icons.AutoMirrored.Rounded.PlaylistAdd, "加入队列", canPlay) {
-                    val count = vm.player.appendAll(tracks)
-                    shell.ui.message(if (count == 0) "所选作品已在队列中" else "已加入队列 $count 首")
-                    done()
-                }
-                BatchButton(Icons.Rounded.FavoriteBorder, "收藏", canEdit) {
-                    val batch = PendingBatch(chosen, owner, destination)
-                    when {
-                        destination == FavoriteDestination.LOCAL -> submit(batch)
-                        owner == null -> shell.account()
-                        owner == "已保存的账号" -> shell.ui.message("请先联网验证账号")
-                        else -> confirm = batch
+        AnimatedVisibility(selecting, Modifier.blockExiting(selecting),
+            enter = expandVertically(tween(240), expandFrom = Alignment.Top) + fadeIn(tween(180)),
+            exit = shrinkVertically(tween(240), shrinkTowards = Alignment.Top) + fadeOut(tween(180))) {
+            val short = isShortLandscape()
+            Surface(shape = RoundedCornerShape(18.dp), color = colors.surface,
+                modifier = Modifier.padding(vertical = if (short) 4.dp else 6.dp)) {
+                Row(Modifier.fillMaxWidth().padding(vertical = if (short) 0.dp else 4.dp)) {
+                    val canEdit = !processing && chosen.isNotEmpty()
+                    val canPlay = canEdit && tracks.isNotEmpty() && shell.playback.controller != null
+                    BatchButton(Icons.Rounded.PlayArrow, "播放", canPlay) {
+                        done()
+                        shell.start(tracks.first(), tracks)
                     }
-                }
-                BatchButton(Icons.Rounded.Download, "下载", canEdit) {
-                    val batch = PendingBatch(chosen, owner, null)
-                    if (tracks.size == chosen.size) submit(batch) else confirm = batch
+                    BatchButton(Icons.AutoMirrored.Rounded.PlaylistAdd, "加入队列", canPlay) {
+                        val count = vm.player.appendAll(tracks)
+                        shell.ui.message(if (count == 0) "所选作品已在队列中" else "已加入队列 $count 首")
+                        done()
+                    }
+                    BatchButton(Icons.Rounded.FavoriteBorder, "收藏", canEdit) {
+                        val batch = PendingBatch(chosen, owner, destination)
+                        when {
+                            destination == FavoriteDestination.LOCAL -> submit(batch)
+                            owner == null -> shell.account()
+                            owner == "已保存的账号" -> shell.ui.message("请先联网验证账号")
+                            else -> confirm = batch
+                        }
+                    }
+                    BatchButton(Icons.Rounded.Download, "下载", canEdit) {
+                        val batch = PendingBatch(chosen, owner, null)
+                        if (tracks.size == chosen.size) submit(batch) else confirm = batch
+                    }
                 }
             }
         }

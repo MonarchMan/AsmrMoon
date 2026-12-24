@@ -1,6 +1,10 @@
 package dev.asmrmoon.ui.world
 
-import androidx.compose.animation.Crossfade
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
@@ -11,6 +15,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -30,12 +36,19 @@ internal fun DirectorySortButton(sort: DirectorySort, onClick: () -> Unit) {
         contentDescription = "目录排序"
         stateDescription = "${sort.label}，点击切换为${sort.next().label}"
     }) {
-        Crossfade(sort, animationSpec = tween(140), label = "目录排序") { mode ->
-            if (mode == DirectorySort.ORIGINAL) {
-                Box(Modifier.size(32.dp), contentAlignment = Alignment.Center) {
-                    Icon(Icons.AutoMirrored.Rounded.Sort, null)
+        AnimatedContent(sort, transitionSpec = { fadeIn(tween(160)) togetherWith fadeOut(tween(120)) },
+            label = "目录排序") { mode ->
+            val angle by transition.animateFloat({ tween(160) }, label = "排序图标转动") {
+                when (it) {
+                    androidx.compose.animation.EnterExitState.PreEnter -> -18f
+                    androidx.compose.animation.EnterExitState.Visible -> 0f
+                    androidx.compose.animation.EnterExitState.PostExit -> 18f
                 }
-            } else SortGlyph(mode)
+            }
+            Box(Modifier.size(32.dp).graphicsLayer { rotationZ = angle }, contentAlignment = Alignment.Center) {
+                if (mode == DirectorySort.ORIGINAL) Icon(Icons.AutoMirrored.Rounded.Sort, null)
+                else SortGlyph(mode)
+            }
         }
     }
 }

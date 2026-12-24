@@ -72,10 +72,9 @@ internal fun BrowseResources(
     val rows = remember(sorted, filter) { filterEntries(sorted, filter) }
     val mediaHeader = filter != 0 || state.entries.any { it.kind != MediaType.FOLDER }
     val headers = (if (author) 1 else 0) + (if (mediaHeader || root && rows.isNotEmpty()) 1 else 0)
-    // 多选隐藏作者和筛选行。单独保存这一轮的滚动位置，避免返回时首个作品的稳定键挤走原页头。
+    // 页头原位收起，索引不变。多选从相同的行和像素偏移开始，退出时恢复浏览位置。
     val list = if (!selecting) browseList else remember(browseList) {
-        val row = browseList.firstVisibleItemIndex - headers
-        LazyListState(row.coerceAtLeast(0), if (row < 0) 0 else browseList.firstVisibleItemScrollOffset)
+        LazyListState(browseList.firstVisibleItemIndex, browseList.firstVisibleItemScrollOffset)
     }
     LaunchedEffect(list) { shell.ui.scrollToTop.collect { list.animateScrollToItem(0) } }
     val nearEnd by remember(list) {
@@ -103,12 +102,12 @@ internal fun BrowseResources(
         val short = isShortLandscape()
         val inline = short && maxWidth >= 420.dp * LocalDensity.current.fontScale && filters.isNotEmpty()
         RememberGridAnchor(browseList, columns, headers, rows.size)
-        if (selecting) RememberGridAnchor(list, columns, 0, rows.size)
-        BatchFrame(shell, firstSelection, rows, unlocked, state.hasMore, done) { selection ->
+        if (selecting) RememberGridAnchor(list, columns, headers, rows.size)
+        BatchFrame(shell, firstSelection, rows, unlocked, done) { selection ->
             RefreshArea(state.refreshing || pending, refresh) {
                 LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(top = if (short) 4.dp else 12.dp, bottom = 20.dp)) {
-                    if (!selecting && author) item { AuthorHeader(folder) { shell.details(folder, rows) } }
-                    if (!selecting && mediaHeader) item {
+                    if (author) item { BrowseChrome(!selecting) { AuthorHeader(folder) { shell.details(folder, rows) } } }
+                    if (mediaHeader) item { BrowseChrome(!selecting) {
                         val picker: @Composable () -> Unit = {
                             val options = filters.map { listOf("全部", "音频", "视频")[it] }
                             SegmentedPicker(options, filters.indexOf(filter).coerceAtLeast(0)) { setFilter(filters[it]) }
@@ -123,7 +122,7 @@ internal fun BrowseResources(
                             }
                         }
                         if (!inline && filters.isNotEmpty()) picker()
-                    } else if (!selecting && root && rows.isNotEmpty()) item { Section("资源目录") }
+                    } } else if (root && rows.isNotEmpty()) item { BrowseChrome(!selecting) { Section("资源目录") } }
                     resources(rows, shell, columns, showAuthor = !author, grouped = root,
                         selection = selection, onSelect = ::beginSelection) { row ->
                         if (search) row.path.substringBeforeLast('/') else null

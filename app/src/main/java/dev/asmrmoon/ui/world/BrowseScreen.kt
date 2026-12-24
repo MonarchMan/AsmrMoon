@@ -185,38 +185,40 @@ internal fun BrowseScreen(shell: Shell, location: Location, directory: BrowseVie
     Box(Modifier.fillMaxSize().onGloballyPositioned { pageLayout = it }.then(dismissOnBlank)) {
         Column(Modifier.fillMaxSize().then(if (root) Modifier.pageLight(PageLight.World, list) else Modifier)
             .padding(horizontal = if (root) 19.dp else 16.dp)) {
-            if (!selecting && !compactSearch(focused)) Header(title, if (root) null else if (expanded) ::closeSearch else shell::back, compact) {
-                if (root && !expanded && short) RootSearchEntry(Modifier.weight(3f).padding(end = 8.dp), true, openSearch)
-                if (!expanded) DirectorySortButton(sort) {
-                    sort = sort.next()
-                    directoryList.requestScrollToItem(0)
-                }
-                if (root && labels == null) TextButton({ closeSearch(); shell.ui.libraryPanel = LibraryTarget("标签") }) { Text("标签") }
-                if (!root) {
-                    if (!expanded) Glyph(Icons.Rounded.Search, "搜索当前目录", action = openSearch)
-                    Box {
-                        Glyph(Icons.Rounded.AccountTree, "路径层级") { closeSearch(); crumbs = true }
-                        DropdownMenu(crumbs, { crumbs = false }) {
-                            val parts = location.path.trim('/').split('/')
-                            for (i in parts.indices) {
-                                DropdownMenuItem(text = { Text(if (i == 0) "根目录" else parts[i - 1]) }, onClick = {
-                                    crumbs = false
-                                    shell.ancestor("/" + parts.take(i).joinToString("/"))
-                                })
+            BrowseChrome(!selecting) {
+                if (!compactSearch(focused)) Header(title, if (root) null else if (expanded) ::closeSearch else shell::back, compact) {
+                    if (root && !expanded && short) RootSearchEntry(Modifier.weight(3f).padding(end = 8.dp), true, openSearch)
+                    if (!root) {
+                        if (!expanded) Glyph(Icons.Rounded.Search, "搜索当前目录", action = openSearch)
+                        Box {
+                            Glyph(Icons.Rounded.AccountTree, "路径层级") { closeSearch(); crumbs = true }
+                            DropdownMenu(crumbs, { crumbs = false }) {
+                                val parts = location.path.trim('/').split('/')
+                                for (i in parts.indices) {
+                                    DropdownMenuItem(text = { Text(if (i == 0) "根目录" else parts[i - 1]) }, onClick = {
+                                        crumbs = false
+                                        shell.ancestor("/" + parts.take(i).joinToString("/"))
+                                    })
+                                }
                             }
                         }
                     }
-                    ResourceMenu(shell, folder, filterEntries(directory.state.entries, directoryFilter), beforeOpen = ::closeSearch)
+                    if (!expanded) DirectorySortButton(sort) {
+                        sort = sort.next()
+                        directoryList.requestScrollToItem(0)
+                    }
+                    if (root && labels == null) TextButton({ closeSearch(); shell.ui.libraryPanel = LibraryTarget("标签") }) { Text("标签") }
+                    if (!root) ResourceMenu(shell, folder, filterEntries(directory.state.entries, directoryFilter), beforeOpen = ::closeSearch)
                 }
-            }
-            if (!selecting) Column(Modifier.fillMaxWidth().animateContentSize(tween(160))) {
-                if (root && !expanded && !short) RootSearchEntry(Modifier.fillMaxWidth(), false, openSearch)
-                if (expanded) SearchField(field, requester, siteWide, kind, { field = it }, { siteWide = it }, { kind = it },
-                    { focused = it }, {
-                        focus.clearFocus()
-                        if (search && !busy) results.rememberSearch(user, target)
-                        submit()
-                    }, Modifier.onGloballyPositioned { inputLayout = it })
+                Column(Modifier.fillMaxWidth().animateContentSize(tween(160))) {
+                    if (root && !expanded && !short) RootSearchEntry(Modifier.fillMaxWidth(), false, openSearch)
+                    if (expanded) SearchField(field, requester, siteWide, kind, { field = it }, { siteWide = it }, { kind = it },
+                        { focused = it }, {
+                            focus.clearFocus()
+                            if (search && !busy) results.rememberSearch(user, target)
+                            submit()
+                        }, Modifier.onGloballyPositioned { inputLayout = it })
+                }
             }
 
             // 3、只遮住空查询下的原目录。输入有效关键词后立即移除遮罩，首击即可操作结果。

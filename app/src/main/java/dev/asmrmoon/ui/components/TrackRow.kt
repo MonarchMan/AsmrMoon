@@ -68,7 +68,7 @@ internal fun ResourceMeta(entry: MediaEntry, shell: Shell, previewOnHold: Boolea
 }
 
 @Composable
-internal fun TrackRow(entry: MediaEntry, shell: Shell, source: List<MediaEntry>, subtitle: String? = null,
+internal fun TrackRow(entry: MediaEntry, shell: Shell, source: List<MediaEntry>, modifier: Modifier = Modifier, subtitle: String? = null,
     cloud: Boolean = false, showAuthor: Boolean = true, groupIndex: Int? = null, preview: Boolean = false,
     selection: ResourceSelection? = null, select: (() -> Unit)? = null) {
     val folder = entry.kind == MediaType.FOLDER
@@ -79,7 +79,7 @@ internal fun TrackRow(entry: MediaEntry, shell: Shell, source: List<MediaEntry>,
     val coverSize = if (grouped) 46.dp else 52.dp
     val container = if (groupIndex == null) Modifier.clip(RoundedCornerShape(14.dp))
         else Modifier.resourceGroup(groupIndex, if (preview) minOf(3, source.size) else source.size)
-    Row(Modifier.fillMaxWidth().then(container)
+    Row(modifier.fillMaxWidth().then(container)
         .then(if (active) Modifier.background(selectedSurface(if (grouped) colors.surface else colors.background)) else Modifier)
         .resourceTarget(entry.path, selection, select, open)
         .then(if (grouped) Modifier.padding(start = 12.dp, end = 3.dp) else Modifier)

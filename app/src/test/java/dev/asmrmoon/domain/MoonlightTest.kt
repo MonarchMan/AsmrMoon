@@ -4,6 +4,7 @@ import dev.asmrmoon.model.MediaEntry
 import dev.asmrmoon.model.MediaType
 import dev.asmrmoon.model.title
 import dev.asmrmoon.playback.queuePaths
+import dev.asmrmoon.ui.library.LibraryMedia
 import dev.asmrmoon.ui.listen.authorCapacity
 import dev.asmrmoon.ui.player.speedLabel
 import dev.asmrmoon.util.clock
@@ -32,6 +33,16 @@ class MoonlightTest {
         assertEquals(listOf(audio), filterEntries(rows, 1))
         assertEquals(listOf(stream, video), filterEntries(rows, 2))
         assertEquals(listOf(stream.path, video.path), queuePaths(filterEntries(rows, 2)))
+    }
+
+    /** 资料库的类型展示顺序与目录不同。过滤后队列必须与屏幕对应，目录不能混入。 */
+    @Test fun librarySearchIntersectsTypeAndKeepsVisiblePlaybackOrder() {
+        assertEquals(listOf("全部", "视频", "音频"), LibraryMedia.entries.map { it.label })
+        assertEquals(rows, LibraryMedia.ALL.applyTo(rows, " "))
+        assertEquals(listOf(stream, video), LibraryMedia.VIDEO.applyTo(rows, "青屿"))
+        assertEquals(listOf(video.path), queuePaths(LibraryMedia.VIDEO.applyTo(rows, " 风声 ")))
+        assertEquals(listOf(audio), LibraryMedia.AUDIO.applyTo(rows, "MP3"))
+        assertTrue(LibraryMedia.AUDIO.applyTo(rows, "雨").isEmpty())
     }
 
     @Test fun showOnlyMediaTypesPresentInLoadedRows() {

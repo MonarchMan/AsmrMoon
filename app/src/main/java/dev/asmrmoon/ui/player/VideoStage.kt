@@ -237,7 +237,7 @@ internal fun VideoStage(shell: Shell, activity: MoonActivity, modifier: Modifier
                                 Spacer(Modifier.weight(1f))
                                 FullscreenSpeed(shell, speedMenu) { speedMenu = it }
                                 Box {
-                                    Glyph(Icons.AutoMirrored.Rounded.QueueMusic, "播放队列") { queueMenu = true }
+                                    Glyph(Icons.AutoMirrored.Rounded.QueueMusic, "播放队列") { queueMenu = !queueMenu }
                                     if (queueMenu) FullscreenQueue(shell) { queueMenu = false }
                                 }
                             }
