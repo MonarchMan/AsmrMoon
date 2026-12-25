@@ -77,6 +77,7 @@ DAO 返回收藏列表的 Flow。写入后观察者收到新列表，重复添�
 | 持有者 | 持久内容 | 默认值与恢复 |
 | --- | --- | --- |
 | AppPreferences · DataStore | `playback` 中的 `mode`、`speed`、`appearance`、`grid_enabled` | 默认顺序、1 倍速。旧模式 `ALL` 按顺序播放读取，缺失或未知模式时兼容旧 `repeat_one` |
+| 播放缓存时长 | `playback` 中的 `forward_buffer_minutes` | 按整数分钟保存，范围 1–5。旧安装缺少此键或数值无效时读作 3，不覆盖播放模式、速度或断点 |
 | AppPreferences · 下载 | `downloads_wifi`、`downloads_limit`、`downloads_results`、`downloads_retention_days` | 默认允许移动网络、同时下载 2 个文件、关闭结果通知、暂停断点保留 3 天。详见[断点管理](downloads.md#3-断点恢复与空间管理) |
 | PlaybackMemory · SharedPreferences | `paths`、`current`、`position:<path>` | 队列按数组顺序恢复，当前路径必须在队列中，缺省位置为 0 毫秒 |
 | HistoryRepository 和 PlaybackMemory · SharedPreferences | `recent`、`sync` | 最近 150 条，最新在前。同步默认开启，实际发送另需有效身份与签名 |

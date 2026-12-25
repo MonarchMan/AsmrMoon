@@ -9,6 +9,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import dev.asmrmoon.model.FavoriteDestination
 import dev.asmrmoon.model.Appearance
+import dev.asmrmoon.model.BufferDuration
 import dev.asmrmoon.model.Mode
 import dev.asmrmoon.model.Options
 import dev.asmrmoon.model.nextMode
@@ -20,6 +21,7 @@ private val repeatKey = booleanPreferencesKey("repeat_one")
 
 private val modeKey = stringPreferencesKey("mode")
 private val speedKey = floatPreferencesKey("speed")
+private val bufferMinutesKey = androidx.datastore.preferences.core.intPreferencesKey("forward_buffer_minutes")
 
 private val appearanceKey = stringPreferencesKey("appearance")
 
@@ -109,6 +111,12 @@ class AppPreferences(context: Context) {
         preferences.edit { it[appearanceKey] = value.name }
     }
     val options = preferences.data.map { Options(it.playbackMode(), it[speedKey] ?: 1f) }
+
+    /** 单独更新时长，避免播放模式或倍速的异步写入覆盖预读偏好。 */
+    internal val bufferDuration = preferences.data.map { BufferDuration.fromMinutes(it[bufferMinutesKey]) }
+    internal suspend fun setBufferDuration(value: BufferDuration) {
+        preferences.edit { it[bufferMinutesKey] = value.minutes }
+    }
 
     suspend fun cycleMode() {
         preferences.edit { it[modeKey] = it.playbackMode().nextMode().name }

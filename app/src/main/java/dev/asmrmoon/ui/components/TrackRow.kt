@@ -105,14 +105,15 @@ internal fun TrackRow(entry: MediaEntry, shell: Shell, source: List<MediaEntry>,
             if (!preview || entry.restriction != null || entry.unavailable) ResourceMeta(entry, shell, previewOnHold)
         }
         val date = remember(entry.modified) { modifiedDate(entry.modified) }
-        val inlineDate = folder && (author == null || author.path == entry.path)
+        // 世界根目录只保留日期和更多。作者目录、子目录与普通媒体共用两行尾部布局。
+        val inlineDate = folder && grouped
         if (inlineDate && !preview && date != null) UpdatedDate(date)
         if (selection != null) selection.Mark(entry.path, Modifier.padding(12.dp))
         else Column(horizontalAlignment = Alignment.End) {
             if (!inlineDate && !preview && date != null) UpdatedDate(date, Modifier.padding(end = 10.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (active) Icon(Icons.Rounded.GraphicEq, "当前作品", tint = colors.primary)
-                if (!folder && !preview) FavoriteButton(shell, entry, cloud)
+                if (!inlineDate && !preview) FavoriteButton(shell, entry, cloud)
                 ResourceMenu(shell, entry, source, cloud)
             }
         }

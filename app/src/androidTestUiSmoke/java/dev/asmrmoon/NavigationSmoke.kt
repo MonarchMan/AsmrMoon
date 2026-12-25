@@ -154,7 +154,11 @@ class NavigationSmoke : Instrumentation() {
         check(root.packageName?.toString() == targetContext.packageName)
         check(find(root, "多选") { it.isClickable } == null)
 
-        tap("夜风", longPress = true)
+        // 无障碍长按会直接执行语义动作。用真实触摸时长覆盖列表和网格的两秒门槛。
+        holdResource("夜风", 1_000)
+        expect("播放全部")
+        check(find(checkNotNull(automation.rootInActiveWindow), "已选 1") { true } == null)
+        holdResource("夜风", 2_250)
         expect("已选 1")
         tap("细雨")
         expect("已选 2")
@@ -173,10 +177,22 @@ class NavigationSmoke : Instrumentation() {
         expect("播放全部")
     }
 
+    /** 在目标文字中心保持按下，模拟中途取消和完整长按。 */
+    private fun holdResource(label: String, duration: Int) {
+        step = "按住资源 ${duration}ms"
+        val bounds = android.graphics.Rect()
+        awaitNode(label) { it.isVisibleToUser }.getBoundsInScreen(bounds)
+        val point = "${bounds.centerX()} ${bounds.centerY()}"
+        val command = automation.executeShellCommand("input swipe $point $point $duration")
+        android.os.ParcelFileDescriptor.AutoCloseInputStream(command).use { it.readBytes() }
+        idle()
+    }
+
     /** 4、在隔离包内建立暂停的两曲队列，验证预览的访问边界、真实播放及无损恢复。 */
     private fun exerciseShare() {
         step = "连接播放服务"
         val app = targetContext.applicationContext as SmokeApp
+        app.setBufferMinutes(3)
         val token = SessionToken(targetContext, ComponentName(targetContext, PlaybackService::class.java))
         val controller = MediaController.Builder(targetContext, token)
             .setApplicationLooper(android.os.Looper.getMainLooper()).buildAsync().get(10, TimeUnit.SECONDS)
@@ -209,7 +225,12 @@ class NavigationSmoke : Instrumentation() {
             }
             // 渐进式文件按读取块补充，实际终点可能越过 180 秒。检查稳定停载且未读完整首。
             awaitPlayer("验证三分钟预读") {
-                !controller.isLoading && controller.bufferedPosition in 180_000L until controller.duration
+                !controller.isLoading && controller.bufferedPosition in 180_000L until 240_000L
+            }
+            app.setBufferMinutes(5)
+            awaitPlayer("验证同一播放会话从三分钟补充到五分钟") {
+                controller.isPlaying && !controller.isLoading &&
+                    controller.bufferedPosition in 300_000L until controller.duration
             }
             check(app.streams.get() > 0)
             back("播放预览")
@@ -253,6 +274,7 @@ class NavigationSmoke : Instrumentation() {
             runOnMainSync { controller.setMediaItems(paths.map { queueItem(it) }, 1, 12_000L) }
             awaitPlayer("恢复隔离样本队列", ::originalQueue)
         } finally {
+            app.setBufferMinutes(3)
             runOnMainSync { controller.release() }
         }
     }

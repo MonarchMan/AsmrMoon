@@ -1,11 +1,20 @@
 package dev.asmrmoon.ui.components
 
 import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.Checkbox
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.onLongClick
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.composed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -69,7 +78,7 @@ internal class ResourceSelection(val checked: Set<String>, val allowed: Set<Stri
 
     @Composable
     fun Mark(path: String, modifier: Modifier = Modifier) {
-        // 全屏共享一次入场进度，滚动进来的条目不重复播放。长按触感由 combinedClickable 提供。
+        // 全屏共享一次入场进度，滚动进来的条目不重复播放。
         Checkbox(checked = path in checked, onCheckedChange = null, enabled = path in allowed,
             modifier = Modifier.graphicsLayer {
                 val fraction = progress.value
@@ -81,11 +90,44 @@ internal class ResourceSelection(val checked: Set<String>, val allowed: Set<Stri
     }
 }
 
+private const val SELECTION_HOLD_MS = 2_000L
+
+/** 只延长进入多选的触摸手势。保留原生点击反馈、键盘操作和无障碍长按指令。 */
+internal fun Modifier.selectionClick(path: String, select: () -> Unit, open: () -> Unit, role: Role? = null) = composed {
+    val haptics = LocalHapticFeedback.current
+    val selectLatest by rememberUpdatedState(select)
+    clickable(role = role, onClick = open).semantics {
+        onLongClick("选中并多选") { selectLatest(); true }
+    }.pointerInput(path) {
+        awaitEachGesture {
+            // 1、由内层先观察按下。收藏、更多等子按钮已接管的触摸不会启动行级计时。
+            val down = awaitFirstDown()
+            val ended = withTimeoutOrNull(SELECTION_HOLD_MS) {
+                val up = waitForUpOrCancellation()
+                // 2、滚动或移出条目时终止等待。已按过系统长按阈值再松手，避免误触播放或跳转。
+                if (up != null && up.uptimeMillis - down.uptimeMillis >= viewConfiguration.longPressTimeoutMillis) {
+                    up.consume()
+                }
+                true
+            }
+            if (ended == null) {
+                // 3、到时立即选中，不等松手。即使条目无权限、界面没有切换，也不把松手交给点击。
+                selectLatest()
+                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                do {
+                    val event = awaitPointerEvent()
+                    event.changes.forEach { it.consume() }
+                } while (event.changes.any { it.pressed })
+            }
+        }
+    }
+}
+
 /** 浏览页长按首选，资料库沿用单击。多选中整项只切换勾选，避免松手后误播放。 */
 internal fun Modifier.resourceTarget(path: String, selection: ResourceSelection?,
     select: (() -> Unit)?, open: () -> Unit): Modifier = when {
     selection != null -> with(selection) { target(path) }
-    select != null -> combinedClickable(onClick = open, onLongClickLabel = "选中并多选", onLongClick = select)
+    select != null -> selectionClick(path, select, open)
     else -> clickable(onClick = open)
 }
 

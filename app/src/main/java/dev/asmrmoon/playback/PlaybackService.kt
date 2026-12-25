@@ -22,6 +22,9 @@ import dev.asmrmoon.MainActivity
 import dev.asmrmoon.MoonApp
 import dev.asmrmoon.data.remote.SiteError
 import dev.asmrmoon.model.Mode
+import dev.asmrmoon.model.BufferDuration
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
@@ -89,8 +92,10 @@ class PlaybackService : MediaSessionService(), Player.Listener {
             val lastChoice = failedDecoder[mime]
             if (lastChoice == null) codecs else codecs.sortedBy { it.name == lastChoice }
         }
+        // 播放线程只读取 StateFlow 快照，调整缓存时长不触发 seek、重建播放器或重新取流。
+        val duration = app.preferences.bufferDuration.stateIn(scope, SharingStarted.Eagerly, BufferDuration.THREE)
         player = ExoPlayer.Builder(this, renderers)
-            .setLoadControl(streamLoadControl())
+            .setLoadControl(streamLoadControl { duration.value })
             .setMediaSourceFactory(DefaultMediaSourceFactory(data))
             .setAudioAttributes(AudioAttributes.DEFAULT, true)
             .setHandleAudioBecomingNoisy(true)

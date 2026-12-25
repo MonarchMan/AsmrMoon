@@ -4,6 +4,8 @@ import dev.asmrmoon.data.remote.NetworkClient
 import android.graphics.Bitmap
 import java.io.ByteArrayOutputStream
 import dev.asmrmoon.playback.parseSubtitles
+import dev.asmrmoon.model.BufferDuration
+import kotlinx.coroutines.runBlocking
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Protocol
 import okhttp3.Response
@@ -32,7 +34,7 @@ class SmokeApp : MoonApp() {
             if (url.encodedPath == "/sp/offline" && url.queryParameter("type") == "preview") {
                 streams.incrementAndGet()
                 return@addInterceptor Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
-                    .code(200).message("OK").body(silence().toResponseBody("audio/wav".toMediaType())).build()
+                    .code(200).message("OK").body(silence(360).toResponseBody("audio/wav".toMediaType())).build()
             }
             if (url.encodedPath == "/sample.txt" || url.encodedPath == "/sample.png") {
                 val bytes = if (url.encodedPath.endsWith("txt")) "离线附件正文".toByteArray()
@@ -91,9 +93,14 @@ class SmokeApp : MoonApp() {
         }
     }
 
-    /** 四分钟的单声道静音样本长于预读目标，避免用文件末尾误判缓冲上限。 */
-    private fun silence(): ByteArray {
-        val samples = ByteArray(240 * 8_000 * 2)
+    /** 仅供验收线程修改隔离包的偏好，复用正常应用的持久化路径。 */
+    fun setBufferMinutes(minutes: Int) = runBlocking {
+        preferences.setBufferDuration(BufferDuration.fromMinutes(minutes))
+    }
+
+    /** 分享预览使用长于五分钟上限的静音样本，避免把播到文件末尾当作停止预读。 */
+    private fun silence(seconds: Int = 240): ByteArray {
+        val samples = ByteArray(seconds * 8_000 * 2)
         return Buffer().writeUtf8("RIFF").writeIntLe(36 + samples.size).writeUtf8("WAVEfmt ")
             .writeIntLe(16).writeShortLe(1).writeShortLe(1).writeIntLe(8_000).writeIntLe(16_000)
             .writeShortLe(2).writeShortLe(16).writeUtf8("data").writeIntLe(samples.size)

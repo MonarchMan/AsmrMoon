@@ -112,15 +112,14 @@ internal fun PlayerSheet(shell: Shell, panel: Panel) {
         scrimColor = androidx.compose.ui.graphics.Color.Black.copy(alpha = .32f),
         containerColor = colors.surface, shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = if (short) 8.dp else 16.dp)) {
-            // 2、短横屏只保留拖动提示。队列通过下拉、点按外部或返回收起，叉号只用于移除单项。
+            // 2、所有面板通过下拉、点按外部或返回收起。保留标题高度，避免正文紧贴标题。
             if (short) Box(Modifier.align(Alignment.CenterHorizontally).padding(top = 8.dp, bottom = 2.dp)
                 .size(32.dp, 4.dp).background(colors.onSurfaceVariant.copy(alpha = .65f), RoundedCornerShape(2.dp)))
-            if (!shortQueue) Row(verticalAlignment = Alignment.CenterVertically) {
+            if (!shortQueue) Row(Modifier.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(panel.title + if (panel == Panel.Queue) " · " + state.queue.size else "",
                     Modifier.weight(1f), fontSize = 21.sp, fontWeight = FontWeight.Bold,
                     maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                 if (panel == Panel.Queue) saveQueue()
-                else Glyph(Icons.Rounded.Close, "关闭", action = ::close)
             }
             selection?.let { paths -> dev.asmrmoon.ui.library.AddToPlaylist(shell, paths) { selection = null } }
             if (panel == Panel.Queue) QueueContent(shell, save = if (shortQueue) saveQueue else null, close = ::close)

@@ -17,6 +17,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.asmrmoon.model.Appearance
+import dev.asmrmoon.model.BufferDuration
 import dev.asmrmoon.model.FavoriteDestination
 import dev.asmrmoon.ui.components.Group
 import dev.asmrmoon.ui.components.GroupDivider
@@ -66,6 +67,10 @@ internal fun SettingsScreen(shell: Shell) {
                     destination, FavoriteDestination::title, select = vm.settings::setDestination)
                 GroupDivider()
                 SettingsToggle(Icons.Rounded.Sync, "同步听音时长到站点", sync, vm.settings::enableSync)
+                GroupDivider()
+                val duration by vm.settings.bufferDuration.collectAsStateWithLifecycle()
+                SettingsChoice(Icons.Rounded.Timelapse, "播放缓存时长", BufferDuration.entries, duration,
+                    { "${it.minutes} 分钟" }, compact = true, select = vm.settings::setBufferDuration)
                 GroupDivider()
                 MenuRow(Icons.Rounded.Storage, "缓存管理") { shell.panel(Panel.Cache) }
             }
