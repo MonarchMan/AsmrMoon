@@ -248,7 +248,7 @@ internal fun LoginScreen(shell: Shell, site: Boolean) {
                     TextButton({ shell.nav.navigate("register") }, enabled = !busy) { Text("注册账号") }
                     TextButton({ shell.nav.navigate("recover") }, enabled = !busy) { Text("忘记密码") }
                 }
-                if (settings?.googleEnabled == true) GoogleButton(shell, link = false, enabled = !busy)
+                if (settings?.googleEnabled == true) GoogleLoginButton(shell, enabled = !busy)
                 if (settingsFailed) Text("站点登录选项更新失败，下拉重试", color = colors.onSurfaceVariant,
                     style = MaterialTheme.typography.bodySmall)
                 Row(Modifier.padding(top = 18.dp), verticalAlignment = Alignment.CenterVertically,

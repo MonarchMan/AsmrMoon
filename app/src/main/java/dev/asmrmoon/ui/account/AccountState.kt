@@ -48,24 +48,23 @@ internal class AccountState(private val app: MoonApp, private val scope: Corouti
     suspend fun submitEmail(email: String, code: String, password: String, name: String?) =
         app.account.submitEmail(email, code, password, name)
 
-    suspend fun google(link: Boolean) = app.account.beginGoogle(link)
+    suspend fun google() = app.account.beginGoogle()
     suspend fun unlink() {
-        app.account.changeBinding("", username.value ?: throw SiteError(401))
+        app.account.unlinkGoogle(username.value ?: throw SiteError(401))
         accounts.clear()
         profileChanged.value++
     }
 
     /** 只消费已验证的授权回调，网页拒绝或过期时保持原账号。 */
     fun completeGoogle(url: String) {
-        if (authBusy.value) return
-        val linking = username.value != null
+        if (authBusy.value || username.value != null) return
         authBusy.value = true
         scope.launch {
             try {
                 app.account.finishGoogle(url)
                 accounts.clear()
                 profileChanged.value++
-                accountMessage.emit(if (linking) "已绑定 Google" else "Google 登录成功")
+                accountMessage.emit("Google 登录成功")
             } catch (e: Exception) {
                 ensureActive()
                 accountMessage.emit("Google 授权未完成，请重新发起")

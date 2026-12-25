@@ -1,7 +1,7 @@
 package dev.asmrmoon.data.remote.dto
 
 class LoginRequest(val username: String, val password: String, val otp_code: String)
-class LoginResult(val token: String?, val device_key: String? = null, val sso_id: String? = null)
+class LoginResult(val token: String?, val device_key: String? = null)
 /** 邮箱验证码区分注册和找回，注册以外的请求不发送用户名。 */
 class SendCode(val email: String, val purpose: String)
 class EmailAction(val email: String, val code: String, val password: String, val username: String? = null)

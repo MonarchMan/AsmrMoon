@@ -101,12 +101,11 @@ internal fun EmailScreen(shell: Shell, reset: Boolean) {
 
 /** 站点回调使用 HTTPS。未关联域名时引导用户自行选择，不能将授权结果留给普通网页。 */
 @Composable
-internal fun GoogleButton(shell: Shell, link: Boolean, enabled: Boolean) {
+internal fun GoogleLoginButton(shell: Shell, enabled: Boolean) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
     var settings by remember { mutableStateOf(false) }
-    var confirm by remember { mutableStateOf(false) }
     fun start() {
         busy = true
         scope.launch {
@@ -119,18 +118,14 @@ internal fun GoogleButton(shell: Shell, link: Boolean, enabled: Boolean) {
                     }
                     if (!allowed) { settings = true; return@launch }
                 }
-                val uri = shell.vm.account.google(link)
+                val uri = shell.vm.account.google()
                 context.startActivity(Intent(Intent.ACTION_VIEW, uri.toUri()).addCategory(Intent.CATEGORY_BROWSABLE))
             } catch (e: Exception) { ensureActive(); shell.ui.message("无法启动 Google 授权，请检查站点与浏览器") }
             finally { busy = false }
         }
     }
-    OutlinedButton({ if (link) confirm = true else start() }, Modifier.fillMaxWidth().heightIn(min = 50.dp),
-        enabled = enabled && !busy) { Text(if (busy) "正在准备…" else if (link) "绑定 Google" else "使用 Google 登录") }
-    if (confirm) AlertDialog(onDismissRequest = { confirm = false }, title = { Text("绑定 Google 账号？") },
-        text = { Text("请在系统浏览器中选择本人账号，授权完成后将与当前站点账号绑定。") },
-        dismissButton = { TextButton({ confirm = false }) { Text("取消") } },
-        confirmButton = { TextButton({ confirm = false; start() }) { Text("继续") } })
+    OutlinedButton(::start, Modifier.fillMaxWidth().heightIn(min = 50.dp),
+        enabled = enabled && !busy) { Text(if (busy) "正在准备…" else "使用 Google 登录") }
     if (settings) FormDialog(onDismissRequest = { settings = false }, title = { Text("允许从浏览器返回") },
         text = { Text("Google 授权后会返回 asmrmoon.com。请在「默认打开」中允许打开支持的链接，添加该域名，再回来重试。") },
         confirmButton = { TextButton({

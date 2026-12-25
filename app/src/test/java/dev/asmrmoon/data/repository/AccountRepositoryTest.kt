@@ -39,7 +39,7 @@ class AccountRepositoryTest {
         val redirect = "https://accounts.google.com/o/oauth2/v2/auth?response_type=code&state=$state&redirect_uri=" +
             java.net.URLEncoder.encode(callback, "UTF-8")
         server.enqueue(MockResponse().setResponseCode(302).setHeader("Location", redirect))
-        assertEquals(redirect, session.beginGoogle(false))
+        assertEquals(redirect, session.beginGoogle())
         val url = "$callback&state=$state&code=example"
         for (bad in listOf(url.replace(state, "unknown"), url.replace("asmrmoon.com", "example.org"),
             "$url&state=$state", url.replace("sso_get_token", "get_sso_id"))) {
@@ -52,6 +52,19 @@ class AccountRepositoryTest {
         assertEquals("test", session.username.value)
         assertThrows(SiteError::class.java) { runBlocking { session.finishGoogle(url) } }
         assertEquals(4, server.requestCount)
+    }
+
+    /** 已登录账号不发起 Google 授权，旧绑定回调不得请求接口或修改当前会话。 */
+    @Test fun signedInAccountRejectsGoogleBinding() = runBlocking {
+        enqueue(ok)
+        enqueue(me)
+        session.login("test", "example", "")
+        val oldLink = callback.replace("sso_get_token", "get_sso_id") + "&state=isolated-sample-42&code=example"
+        assertThrows(SiteError::class.java) { runBlocking { session.beginGoogle() } }
+        assertThrows(SiteError::class.java) { runBlocking { session.finishGoogle(oldLink) } }
+        assertEquals(2, server.requestCount)
+        assertEquals("test", session.username.value)
+        assertEquals("test-token", store.value)
     }
 
     /** 邮件验证码保留前导零。找回请求省略用户名，且两个流程均不发送站点令牌。 */

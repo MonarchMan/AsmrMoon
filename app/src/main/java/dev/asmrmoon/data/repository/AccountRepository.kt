@@ -143,20 +143,22 @@ class AccountRepository(
     }
 
     /** 只把经过校验的 Google 授权页交给浏览器，不向浏览器传递本站会话。 */
-    internal suspend fun beginGoogle(link: Boolean) = withContext(Dispatchers.IO) {
-        if (link != (username.value != null) || !api.settings().checked().googleEnabled) throw SiteError(403)
-        googleSession.start(api, store.clientId, username.value)
+    internal suspend fun beginGoogle() = withContext(Dispatchers.IO) {
+        if (username.value != null || !api.settings().checked().googleEnabled) throw SiteError(403)
+        googleSession.start(api, store.clientId)
     }
+    /** 只接受游客发起的登录。授权期间若已有账号登录，不能覆盖其会话。 */
     internal suspend fun finishGoogle(url: String) = withContext(Dispatchers.IO) {
-        val owner = username.value
-        val result = googleSession.finish(api, url, owner)
-        if (username.value != owner) throw SiteError(409)
-        if (owner == null) establish(result) else changeBinding(requireNotNull(result.sso_id), owner)
+        if (username.value != null) throw SiteError(409)
+        val result = googleSession.finish(api, url)
+        if (username.value != null) throw SiteError(409)
+        establish(result)
     }
-    internal suspend fun changeBinding(id: String, owner: String) {
+    /** 确认后仅允许清空当前用户的第三方绑定。新增绑定由网站完成。 */
+    internal suspend fun unlinkGoogle(owner: String) {
         val user = identify()
-        if (owner != user.username || (id.isNotEmpty() && !user.sso_id.isNullOrEmpty())) throw SiteError(409)
-        api.updateProfile(ProfileUpdate(owner, "", id)).accepted()
+        if (owner != user.username || user.sso_id.isNullOrBlank()) throw SiteError(409)
+        api.updateProfile(ProfileUpdate(owner, "", "")).accepted()
     }
 
     suspend fun logout() = withContext(Dispatchers.IO) {

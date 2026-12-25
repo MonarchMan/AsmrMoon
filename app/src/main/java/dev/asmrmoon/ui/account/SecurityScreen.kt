@@ -103,7 +103,7 @@ internal fun SecurityScreen(shell: Shell) {
                         MenuRow(Icons.Rounded.Devices, "登录设备") { if (!busy) shell.nav.navigate("devices") }
                     }
                     if (settings?.googleEnabled == true) {
-                        if (current.sso_id.isNullOrBlank()) GoogleButton(shell, link = true, enabled = !busy)
+                        if (current.sso_id.isNullOrBlank()) GoogleBindingNotice(enabled = !busy)
                         else TextButton({ disconnect = true }, enabled = !busy) { Text("解除 Google 绑定") }
                     }
                 }
@@ -131,6 +131,21 @@ internal fun SecurityScreen(shell: Shell) {
             }
         }
     }
+}
+
+/** 绑定由网站完成。提示仅在本页展示，不发起授权或跳转到浏览器。 */
+@Composable
+private fun GoogleBindingNotice(enabled: Boolean) {
+    var visible by remember { mutableStateOf(false) }
+    OutlinedButton({ visible = true }, Modifier.fillMaxWidth().heightIn(min = 50.dp), enabled = enabled) {
+        Text("绑定 Google")
+    }
+    if (visible) AlertDialog(
+        onDismissRequest = { visible = false },
+        title = { Text("绑定 Google 账号") },
+        text = { Text("App 暂不支持绑定 Google 账号。请使用当前账号登录 asmrmoon.com 完成绑定。") },
+        confirmButton = { TextButton({ visible = false }) { Text("知道了") } },
+    )
 }
 
 /** 安全弹窗禁止截图，密钥只在本机渲染，不加载外部二维码链接。 */
