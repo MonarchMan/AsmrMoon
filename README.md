@@ -5,6 +5,11 @@
 <h1 align="center">AsmrMoon</h1>
 
 <p align="center">
+  <a href="https://github.com/MonarchMan/AsmrMoon/releases/latest"><img src="https://img.shields.io/github/v/release/MonarchMan/AsmrMoon.svg?display_name=tag&amp;logo=github&amp;label=Release&amp;labelColor=36344F&amp;color=7256BE" alt="查看最新正式版"></a>
+  <a href="https://github.com/MonarchMan/AsmrMoon/releases/latest/download/AsmrMoon.apk"><img src="https://img.shields.io/badge/Android-%E4%B8%8B%E8%BD%BD%20APK-14796E?logo=android&amp;logoColor=white&amp;labelColor=36344F" alt="下载最新版 APK"></a>
+</p>
+
+<p align="center">
   在 Android 上浏览和播放 <a href="https://asmrmoon.com/">ASMR Moon</a> 的公开音视频。
 </p>
 

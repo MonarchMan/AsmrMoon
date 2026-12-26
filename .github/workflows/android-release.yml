@@ -109,6 +109,9 @@ jobs:
           bash scripts/verify-release.sh "AsmrMoon-$TAG.apk" "$TAG"
           sha256sum "AsmrMoon-$TAG.apk" > "AsmrMoon-$TAG.apk.sha256"
           sha256sum --check "AsmrMoon-$TAG.apk.sha256"
+          # README 固定直链始终使用本次已验签的 APK，保留原版本文件供归档。
+          cp "AsmrMoon-$TAG.apk" AsmrMoon.apk
+          cmp "AsmrMoon-$TAG.apk" AsmrMoon.apk
 
       - name: 仅创建草稿，等待手动发布
         if: steps.version.outputs.exists != 'true'
@@ -122,4 +125,4 @@ jobs:
             printf 'AsmrMoon %s\n\n下载 AsmrMoon-%s.apk 安装，使用同名 .sha256 文件核对完整性。\n' "${TAG#v}" "$TAG" > "$notes"
           fi
           gh release create "$TAG" --draft --target "$GITHUB_SHA" --title "AsmrMoon ${TAG#v}" \
-            --notes-file "$notes" "AsmrMoon-$TAG.apk" "AsmrMoon-$TAG.apk.sha256"
+            --notes-file "$notes" "AsmrMoon-$TAG.apk" "AsmrMoon-$TAG.apk.sha256" AsmrMoon.apk

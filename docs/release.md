@@ -47,6 +47,6 @@ bash scripts/verify-release.sh app/build/outputs/apk/release/app-release.apk v0.
 
 ## 4. 发布前检查
 
-1. 检查草稿的目标提交、版本、说明和两份附件。下载 APK 和同名 `.sha256` 文件，在同一目录执行 `shasum -a 256 -c AsmrMoon-v0.4.1.apk.sha256`。
+1. 检查草稿的目标提交、版本、说明和三份附件。版本化 APK 与固定文件名 `AsmrMoon.apk` 的 SHA-256 应一致。后者供 README 的[最新版下载入口](https://github.com/MonarchMan/AsmrMoon/releases/latest/download/AsmrMoon.apk)使用。下载版本化 APK 和同名 `.sha256` 文件，在同一目录执行 `shasum -a 256 -c AsmrMoon-v0.4.1.apk.sha256`。
 2. 用 `bash scripts/verify-release.sh AsmrMoon-v0.4.1.apk v0.4.1` 验证 APK 的包名、安装序号、版本、对齐和正式签名。
 3. 确认安装、启动及主要功能正常后，由维护者手动点击 **Publish release**。工作流不执行此操作。
