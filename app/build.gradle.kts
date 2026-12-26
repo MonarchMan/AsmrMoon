@@ -16,6 +16,14 @@ require(appVersionCode in 1..Int.MAX_VALUE.toLong()) { "应用安装序号必须
 
 // 独立的设备测试仅在显式启用时替换测试变体，保持日常 Debug 单测任务不变。
 val smoke = providers.gradleProperty("uiSmoke").orNull == "true"
+
+// 只在显式提供完整配置时签署本地 Release。普通开发和 CI 构建不读取本机密钥。
+val releaseStorePath = providers.environmentVariable("ASMRMOON_KEYSTORE_PATH").orNull
+val releaseStorePassword = providers.environmentVariable("ASMRMOON_KEYSTORE_PASSWORD").orNull
+require((releaseStorePath == null && releaseStorePassword == null) ||
+    (!releaseStorePath.isNullOrBlank() && !releaseStorePassword.isNullOrBlank())) {
+    "正式签名需要同时指定密钥库路径和密码"
+}
 android {
     namespace = "dev.asmrmoon"
     compileSdk {
@@ -36,6 +44,15 @@ android {
         // 只给仪器测试包提供旧版建表语句，正常应用不打包历史结构。
         sourceSets.getByName("androidTest").assets.directories.add("schemas")
     }
+    val releaseKey = releaseStorePath?.let { path ->
+        signingConfigs.create("official") {
+            storeFile = file(path)
+            storeType = "PKCS12"
+            storePassword = releaseStorePassword
+            keyAlias = "asmrmoon"
+            keyPassword = releaseStorePassword
+        }
+    }
     buildTypes {
         if (smoke) create("uiSmoke") {
             initWith(getByName("debug"))
@@ -43,6 +60,7 @@ android {
             matchingFallbacks += "debug"
         }
         release {
+            signingConfig = releaseKey
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")

@@ -1,0 +1,125 @@
+name: Android Release 草稿
+
+on:
+  push:
+    tags: ['v*.*.*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 版本标签，例如 v0.4.1
+        type: string
+        required: true
+
+# 同一版本串行执行。草稿和已公开的版本均不能被重复运行覆盖。
+concurrency:
+  group: android-release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  draft:
+    if: github.event_name == 'push' || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    environment: android-release
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: 检查标签和已有版本
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]?)\.(0|[1-9][0-9]?)$ ]] || {
+            echo "::error::标签必须为 v主版本.次版本.修订号"
+            exit 1
+          }
+          releases=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name')
+          if grep -Fxq "$TAG" <<< "$releases"; then
+            echo "已存在 $TAG 的草稿或正式版，保留原附件。"
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: 检出待发布提交
+        if: steps.version.outputs.exists != 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: 核对主线与标签
+        if: steps.version.outputs.exists != 'true'
+        run: |
+          set -euo pipefail
+          git merge-base --is-ancestor HEAD origin/main || {
+            echo "::error::仅允许发布已合入 main 的提交"
+            exit 1
+          }
+          if git show-ref --verify --quiet "refs/tags/$TAG"; then
+            [[ "$(git rev-parse "refs/tags/$TAG^{commit}")" == "$(git rev-parse HEAD)" ]] || {
+              echo "::error::已有标签指向其他提交"
+              exit 1
+            }
+          fi
+
+      - name: 配置 JDK
+        if: steps.version.outputs.exists != 'true'
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: 安装 Android SDK 并执行测试与构建
+        if: steps.version.outputs.exists != 'true'
+        run: |
+          set -euo pipefail
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.2" "build-tools;37.0.0"
+          ./gradlew --no-daemon --no-configuration-cache --max-workers=2 \
+            :app:testDebugUnitTest :app:lintDebug :app:lintRelease :app:assembleRelease
+
+      # Gradle 和测试不接触签名材料，临时密钥只在本步骤内存在。
+      - name: 正式签名
+        if: steps.version.outputs.exists != 'true'
+        env:
+          STORE_BASE64: ${{ secrets.ASMRMOON_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.ASMRMOON_KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          store=$(mktemp "$RUNNER_TEMP/asmrmoon.XXXXXX")
+          trap 'rm -f "$store"' EXIT
+          printf '%s' "${STORE_BASE64:?缺少正式密钥库}" | base64 --decode > "$store"
+          unset STORE_BASE64
+          : "${STORE_PASSWORD:?缺少密钥库密码}"
+          "$ANDROID_HOME/build-tools/37.0.0/apksigner" sign \
+            --ks "$store" --ks-type PKCS12 --ks-key-alias asmrmoon \
+            --ks-pass env:STORE_PASSWORD --key-pass env:STORE_PASSWORD \
+            --out "AsmrMoon-$TAG.apk" app/build/outputs/apk/release/app-release-unsigned.apk
+
+      - name: 检查正式证书与 APK 版本，生成校验文件
+        if: steps.version.outputs.exists != 'true'
+        run: |
+          set -euo pipefail
+          bash scripts/verify-release.sh "AsmrMoon-$TAG.apk" "$TAG"
+          sha256sum "AsmrMoon-$TAG.apk" > "AsmrMoon-$TAG.apk.sha256"
+          sha256sum --check "AsmrMoon-$TAG.apk.sha256"
+
+      - name: 仅创建草稿，等待手动发布
+        if: steps.version.outputs.exists != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          notes="docs/releases/$TAG.md"
+          if [[ ! -f "$notes" ]]; then
+            notes="$RUNNER_TEMP/release-notes.md"
+            printf 'AsmrMoon %s\n\n下载 AsmrMoon-%s.apk 安装，使用同名 .sha256 文件核对完整性。\n' "${TAG#v}" "$TAG" > "$notes"
+          fi
+          gh release create "$TAG" --draft --target "$GITHUB_SHA" --title "AsmrMoon ${TAG#v}" \
+            --notes-file "$notes" "AsmrMoon-$TAG.apk" "AsmrMoon-$TAG.apk.sha256"

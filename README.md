@@ -91,7 +91,11 @@ adb devices
 
 Release 启用 R8 代码优化、混淆和资源缩减，Debug 保留调试能力。新增由 Gson 反射读写的响应或缓存模型时，检查 [保留规则](app/proguard-rules.pro)，并用压缩后的 APK 验证接口解析和旧缓存读取。
 
-默认产物为 `app/build/outputs/apk/release/app-release-unsigned.apk`。安装前需签名，覆盖安装需使用与已安装版本相同的签名。每次发布请单独保存该版本的 `app/build/outputs/mapping/release/mapping.txt`，用于还原混淆后的崩溃堆栈。
+默认产物为 `app/build/outputs/apk/release/app-release-unsigned.apk`。显式提供正式签名配置后生成 `app-release.apk`。覆盖安装需使用与已安装版本相同的签名。每次发布请单独保存该次构建的 `app/build/outputs/mapping/release/mapping.txt`，用于还原混淆后的崩溃堆栈。
+
+### 6.3 GitHub Release
+
+[Android Release 草稿](.github/workflows/android-release.yml) 支持从 `main` 手动运行，也可推送 `v主版本.次版本.修订号` 标签触发。流程会运行单元测试和 Lint，构建并签署 APK，核验版本及证书，然后上传 APK 和 SHA-256 校验文件。**只创建草稿**，维护者检查后在 GitHub 手动发布。签名配置和操作步骤见[发布指南](docs/release.md)。
 
 ## 7. 代码入口
 
