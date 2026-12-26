@@ -41,11 +41,15 @@ class SmokeApp : MoonApp() {
     val shareRequests = AtomicInteger()
     val streams = AtomicInteger()
     val downloadsRead = AtomicInteger()
+    val pageAttempts = AtomicInteger()
+    @Volatile var replies = false
+    @Volatile var reorderBody = ""
     override val http by lazy {
         NetworkClient.publicClient().newBuilder().addInterceptor { chain ->
             val request = chain.request()
             val url = request.url
-            if (url.host != "asmrmoon.com" || !url.isHttps) throw IOException("测试只响应预置接口")
+            if (url.host !in setOf("asmrmoon.com", "moonchat.asmrmoon.com") || !url.isHttps)
+                throw IOException("测试只响应预置接口")
             if (url.encodedPath.startsWith("/api/public/share/")) shareRequests.incrementAndGet()
             if (url.encodedPath == "/sample.wav") {
                 downloadsRead.incrementAndGet()
@@ -71,6 +75,34 @@ class SmokeApp : MoonApp() {
                     .code(200).message("OK").body(bytes.toResponseBody()).build()
             }
             val data = when (url.encodedPath) {
+                // 仅在无网络权限的验收包内使用，模拟第二页失败和跨类型收藏的相邻关系。
+                "/api/auth/login/hash" -> """{"token":"fixture"}"""
+                "/api/auth/logout" -> "{}"
+                "/api/me" -> """{"username":"fixture","disabled":false}"""
+                "/api/moonchat/user_ticket" -> """{"ticket":"fixture","expires_at":4096000000}"""
+                "/api/v1/me" -> """{"settings":{"notify":{"reply":$replies}}}"""
+                "/api/v1/me/comments" -> """{"items":[]}"""
+                "/api/v1/me/settings" -> {
+                    val body = Buffer()
+                    request.body?.writeTo(body)
+                    replies = JSONObject(body.readUtf8()).getJSONObject("notify").getBoolean("reply")
+                    """{"notify":{"reply":$replies}}"""
+                }
+                "/api/v1/notifications/unread_count" -> """{"count":0}"""
+                "/api/v1/notifications" -> if (url.queryParameter("cursor") == null) {
+                    """{"items":[{"id":"a","read":true,"kind":"system"}],"next_cursor":"cursor2"}"""
+                } else {
+                    if (url.queryParameter("cursor") != "cursor2" || pageAttempts.incrementAndGet() == 1)
+                        throw IOException("第二页临时失败")
+                    """{"items":[{"id":"b","read":true,"kind":"mention"}]}"""
+                }
+                "/api/favorite/list" -> """{"content":[{"id":101,"path":"/a.mp4","type":2},{"id":102,"path":"/b.mp3","type":3},{"id":103,"path":"/c.mp4","type":2}],"has_more":false}"""
+                "/api/favorite/reorder" -> {
+                    val body = Buffer()
+                    request.body?.writeTo(body)
+                    reorderBody = body.readUtf8()
+                    "{}"
+                }
                 "/api/public/settings" -> "{}"
                 "/api/label/list" -> """{"content":[]}"""
                 "/api/public/share/info" ->

@@ -63,6 +63,7 @@ private fun LibraryContent(shell: Shell, type: String, favorites: List<MediaEntr
     val media = if (online) siteMedia else localMedia
     fun select(value: LibraryMedia) { if (online) siteMedia = value else localMedia = value }
     val unfiltered = media == LibraryMedia.ALL
+    val canOrder = media.canOrderSite(cloud, authors, vm.library.site.author)
     var ordering by remember(cloud, authors, vm.library.site.author, media) { mutableStateOf(false) }
     var people by remember(user) { mutableStateOf<List<FavoriteAuthor>?>(null) }
     var loadingPeople by remember { mutableStateOf(false) }
@@ -114,12 +115,13 @@ private fun LibraryContent(shell: Shell, type: String, favorites: List<MediaEntr
     val section = when {
         type == "history" -> LibrarySection.HISTORY
         !online -> LibrarySection.FAVORITES
+        canOrder -> LibrarySection.SITE_UNFILTERED
         else -> null
     }
     CompositionLocalProvider(LocalLibrarySection provides section) {
         PageList(shell, if (type == "history") "播放历史" else "我的收藏", true, {
             if (type == "history" && unfiltered && rows.isNotEmpty() && query.isBlank()) TextButton({ confirm = true }) { Text("清空") }
-            if (cloud && unfiltered && !authors && vm.library.site.author == null && (ordering || rows.size > 1))
+            if (canOrder && (ordering || rows.size > 1))
                 TextButton({ ordering = !ordering }, enabled = !site.loading) { Text(if (ordering) "完成" else "排序") }
         }, list = list, refreshing = cloud && (if (authors) loadingPeople else site.loading && !site.paging), refresh = when {
             !cloud || ordering -> null

@@ -42,26 +42,23 @@ internal fun InboxScreen(shell: Shell, user: String) {
     val scope = rememberCoroutineScope()
     val count by vm.inbox.count.collectAsStateWithLifecycle()
     var only by remember { mutableStateOf(false) }
-    var rows by remember(only) { mutableStateOf<List<Notice>>(emptyList()) }
-    var cursor by remember(only) { mutableStateOf<String?>(null) }
-    var next by remember(only) { mutableStateOf<String?>(null) }
-    var retry by remember { mutableIntStateOf(0) }
-    var loading by remember { mutableStateOf(true) }
+    val pages = remember(user, only) { InboxPages(only) }
+    val rows = pages.rows
+    val request = pages.request
+    var loading by remember(request) { mutableStateOf(true) }
     var saving by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
-    fun refresh() { cursor = null; retry++ }
-    LaunchedEffect(only, cursor, retry) {
-        loading = true
-        error = null
-        if (cursor == null) launch { vm.inbox.refresh(user) }
+    var error by remember(request) { mutableStateOf<String?>(null) }
+    var moreError by remember(request) { mutableStateOf<String?>(null) }
+    LaunchedEffect(request) {
+        if (request.cursor == null) launch { vm.inbox.refresh(user) }
         try {
-            val result = vm.chat.inbox(cursor, only)
-            rows = ((if (cursor == null) emptyList() else rows) + result.items).distinctBy { it.id.asString }
-            next = result.cursor
+            val result = vm.chat.inbox(request.cursor, only)
+            ensureActive()
+            pages.loaded(request, result)
         } catch (e: Exception) {
             ensureActive()
-            error = describe(e)
+            if (request.cursor == null) error = describe(e) else moreError = describe(e)
         } finally { loading = false }
     }
 
@@ -82,9 +79,7 @@ internal fun InboxScreen(shell: Shell, user: String) {
         scope.launch {
             try {
                 vm.inbox.read(user, target)
-                rows = rows.map { if (target == ReadTarget.All || it.id == item?.id) it.copy(read = true) else it }
-                    .filterNot { only && it.read }
-                if (target == ReadTarget.All && only) next = null
+                pages.marked(target)
                 error = null
                 item?.let(::open)
             } catch (e: Exception) {
@@ -109,11 +104,11 @@ internal fun InboxScreen(shell: Shell, user: String) {
             FilterChip(only, { only = true }, { Text(count?.let { "未读 · $it" } ?: "未读") }, enabled = !saving)
         }
         if (saving) LinearProgressIndicator(Modifier.fillMaxWidth())
-        RefreshArea(loading && cursor == null, { if (!saving && !loading) refresh() }) {
+        RefreshArea(loading && request.cursor == null, { if (!saving && !loading) pages.refresh() }) {
             key(only) {
                 LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     error?.let { item { RetryHint(it) } }
-                    if (!loading && rows.isEmpty() && error == null) item {
+                    if (!loading && rows.isEmpty() && !pages.hasMore && error == null) item {
                         Column(Modifier.fillMaxWidth().padding(top = 88.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                             Icon(Icons.Rounded.NotificationsNone, null, Modifier.size(40.dp), tint = colors.primary)
                             Spacer(Modifier.height(12.dp))
@@ -125,8 +120,9 @@ internal fun InboxScreen(shell: Shell, user: String) {
                             if (item.read) open(item) else mark(ReadTarget.One(item.id), item)
                         }
                     }
-                    if (next != null) item {
-                        TextButton({ cursor = next }, enabled = !saving && !loading, modifier = Modifier.fillMaxWidth()) {
+                    if (pages.hasMore) item {
+                        moreError?.let { Text(it, color = colors.error) }
+                        TextButton(pages::more, enabled = !saving && !loading, modifier = Modifier.fillMaxWidth()) {
                             Text(if (loading) "正在加载" else "加载更多")
                         }
                     }

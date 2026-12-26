@@ -8,6 +8,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import dev.asmrmoon.data.repository.preferences
 import dev.asmrmoon.data.repository.notificationKinds
 import dev.asmrmoon.data.repository.validUser
+import dev.asmrmoon.data.repository.withNotificationPreferences
 import dev.asmrmoon.domain.resourceUrl
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.background
@@ -242,7 +243,13 @@ internal fun Community(chat: CommentRepository, inbox: InboxState, openInbox: ()
                         Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
                             Text(notificationKinds.getValue(key), Modifier.weight(1f))
                             Switch(prefs[key] == true, { value ->
-                                save { prefs = prefs + chat.preference(feed == Feed.EMAIL, key, value) }
+                                save {
+                                    val email = feed == Feed.EMAIL
+                                    val saved = chat.preference(email, key, value)
+                                    prefs = prefs + saved
+                                    // 切回资料页会复用当前个人资料，站内开关需同步写入这份快照。
+                                    if (!email) profile = profile?.map { it.withNotificationPreferences(saved) }
+                                }
                             }, enabled = !writing && !busy)
                         }
                     }

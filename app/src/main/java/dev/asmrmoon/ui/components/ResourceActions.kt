@@ -29,7 +29,7 @@ import dev.asmrmoon.ui.theme.colors
 internal enum class MenuPlacement { BUTTON, CORNER, LONG_PRESS }
 
 /** 仅在对应资料库页面显示专属操作，避免从本地收藏误删站点收藏。 */
-internal enum class LibrarySection { HISTORY, FAVORITES }
+internal enum class LibrarySection { HISTORY, FAVORITES, SITE_UNFILTERED }
 internal val LocalLibrarySection = staticCompositionLocalOf<LibrarySection?> { null }
 
 /** 每个条目持有独立锚点。同一作品出现在多个列表时，仅展开被操作的菜单。 */
@@ -108,7 +108,8 @@ internal fun ResourceMenu(shell: Shell, item: MediaEntry, rows: List<MediaEntry>
             }
             ActionItem(Icons.Rounded.Info, "详情") {
                 close()
-                if (player) ui.selectPlayerTab(0) else shell.details(item, rows, cloud, localOnly)
+                if (player) ui.selectPlayerTab(0) else shell.details(item, rows, cloud, localOnly,
+                    allowFavoriteOrder = section == LibrarySection.SITE_UNFILTERED)
             }
             val liked = favoriteChecked(shell, item, cloud)
             if (section == LibrarySection.FAVORITES) ActionItem(Icons.Rounded.Favorite, "取消本地收藏") {

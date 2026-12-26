@@ -60,6 +60,7 @@ class NavigationSmoke : Instrumentation() {
                     step = "验证身份恢复异常与跨会话迟到响应"
                     verifyAccountRecovery()
                 }
+                "5" -> community(app)
                 else -> error("未知验收阶段")
             }
             sendStatus(0, report)
@@ -179,6 +180,75 @@ class NavigationSmoke : Instrumentation() {
             tap("播放")
             awaitPlayer("单击重新准备并播放") { player.isPlaying }
         }
+    }
+
+    /** 仅在隔离包操作模拟账号，校验分页请求次数、切换标签后的开关和排序参数。 */
+    @Suppress("DEPRECATION")
+    private fun community(app: SmokeApp) {
+        step = "登录隔离账号"
+        kotlinx.coroutines.runBlocking { app.account.login("fixture", "fixture", "") }
+        try {
+            launchFixture()
+            tap("我的")
+            tap("我的社区")
+            tap("消息通知")
+            tap("加载更多")
+            awaitPlayer("第二页首次失败") { app.pageAttempts.get() == 1 }
+            expect("系统通知")
+            tap("加载更多")
+            expect("提到了你")
+            expect("系统通知")
+            check(app.pageAttempts.get() == 2)
+            back("社区设置")
+            fun settings() {
+                tap("社区设置")
+                tap("资料与站内通知")
+                expect("回复")
+            }
+            settings()
+            val toggle = notificationSwitch()
+            check(!toggle.isChecked && toggle.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+            awaitPlayer("开启站内回复提醒") { app.replies }
+            idle()
+            tap("我的评论")
+            expect("搜索我的评论")
+            settings()
+            check(notificationSwitch().isChecked)
+            back("我的收藏")
+            tap("我的收藏")
+            tap("站点收藏")
+            expect("作品")
+            tap("视频")
+            expect("c")
+            tap("更多操作")
+            tap("详情")
+            expect("管理站点收藏")
+            step = "筛选后不允许移动隐藏的收藏"
+            val root = checkNotNull(automation.rootInActiveWindow)
+            check(find(root, "下移收藏") { true } == null && app.reorderBody.isEmpty())
+            back("视频")
+            tap("全部")
+            expect("b")
+            tap("更多操作")
+            tap("详情")
+            tap("下移收藏")
+            awaitPlayer("检查全量排序参数") { app.reorderBody.isNotEmpty() }
+            val order = org.json.JSONObject(app.reorderBody)
+            check(order.getString("path") == "/a.mp4" && order.getString("prev_path") == "/b.mp3" &&
+                order.getString("next_path") == "/c.mp4")
+        } finally { kotlinx.coroutines.runBlocking { app.account.logout() } }
+    }
+
+    /** 测试资料只返回一个开关，读取它的实际状态，避免仅检查模拟服务端。 */
+    private fun notificationSwitch(): AccessibilityNodeInfo {
+        fun search(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+            if (node.isCheckable && node.isEnabled && node.isVisibleToUser) return node
+            for (i in 0 until node.childCount) search(node.getChild(i) ?: continue)?.let { return it }
+            return null
+        }
+        idle()
+        if (android.os.Build.VERSION.SDK_INT >= 34) automation.clearCache()
+        return checkNotNull(search(checkNotNull(automation.rootInActiveWindow)))
     }
 
     /** 验证退出清理转按天清理，即使统计为空也必须先确认。 */

@@ -14,7 +14,12 @@ data class SiteList(
     val entries: List<MediaEntry> = emptyList(), val cursor: Long? = 0,
     val loading: Boolean = false, val error: String? = null,
     val paging: Boolean = false,
-)
+) {
+    /** 详情打开后可能翻页或刷新。只接受与当前站点路径顺序一致的快照，允许封面等元数据更新。 */
+    internal fun canReorder(visible: List<MediaEntry>, author: String?) =
+        !loading && author == null && (entries === visible ||
+            entries.size == visible.size && entries.indices.all { entries[it].path == visible[it].path })
+}
 
 data class SiteAction(val item: MediaEntry, val saved: Boolean? = null,
     val busy: Boolean = false, val error: String? = null, val localSaved: Boolean? = null,
@@ -86,10 +91,12 @@ class SiteState(private val scope: CoroutineScope, private val library: SiteFavo
         author = name
         load(true)
     }
-    fun move(item: MediaEntry, step: Int) {
+    /** 拖动、无障碍操作和详情移动在提交前统一核验用户看到的顺序。 */
+    fun move(item: MediaEntry, step: Int, visible: List<MediaEntry>) {
         val before = list.value
+        if (!before.canReorder(visible, author)) return
         val i = before.entries.indexOfFirst { it.path == item.path }
-        if (before.loading || i < 0 || step == 0 || i + step !in before.entries.indices || author != null) return
+        if (i < 0 || step == 0 || i + step !in before.entries.indices) return
         if (before.cursor != null && i + step == before.entries.lastIndex) {
             notice.value = "先加载下一页再移到这里"
             return

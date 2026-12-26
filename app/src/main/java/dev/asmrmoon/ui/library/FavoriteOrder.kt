@@ -68,8 +68,8 @@ internal fun LazyListScope.orderRows(rows: List<MediaEntry>, list: LazyListState
         }).heightIn(min = 68.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(48.dp).semantics {
                 customActions = listOfNotNull(
-                    if (index > 0) CustomAccessibilityAction("上移") { state.move(row, -1); true } else null,
-                    if (index < rows.lastIndex) CustomAccessibilityAction("下移") { state.move(row, 1); true } else null)
+                    if (index > 0) CustomAccessibilityAction("上移") { state.move(row, -1, rows); true } else null,
+                    if (index < rows.lastIndex) CustomAccessibilityAction("下移") { state.move(row, 1, rows); true } else null)
             }.pointerInput(rows, drag) {
                 detectDragGestures(onDragStart = {
                     val current = list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == row.path } ?: return@detectDragGestures
@@ -78,7 +78,7 @@ internal fun LazyListScope.orderRows(rows: List<MediaEntry>, list: LazyListState
                     drag.destination = row.path
                 }, onDragCancel = drag::reset, onDragEnd = {
                     val to = rows.indexOfFirst { it.path == drag.destination }
-                    if (to >= 0) state.move(row, to - index)
+                    if (to >= 0) state.move(row, to - index, rows)
                     drag.reset()
                 }) { change, distance ->
                     change.consume()
@@ -91,7 +91,7 @@ internal fun LazyListScope.orderRows(rows: List<MediaEntry>, list: LazyListState
             NameText(row.name, Modifier.weight(1f))
             if (target && !active) Text("移到这里", color = color.primary)
             Glyph(Icons.Rounded.VerticalAlignTop, "置顶", enabled = index != 0 && drag.moving == null) {
-                state.move(row, -index)
+                state.move(row, -index, rows)
             }
         }
         DisposableEffect(drag, row.path) { onDispose { if (drag.moving == row.path) drag.reset() } }

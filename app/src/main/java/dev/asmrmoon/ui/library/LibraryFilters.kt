@@ -24,6 +24,10 @@ import dev.asmrmoon.ui.navigation.Shell
 internal enum class LibraryMedia(val label: String, private val filter: Int) {
     ALL("全部", 0), VIDEO("视频", 2), AUDIO("音频", 1);
 
+    /** 站点按全局顺序移动。即使筛选恰好命中了所有已加载作品，也不开放排序。 */
+    fun canOrderSite(cloud: Boolean, authors: Boolean, author: String?) =
+        cloud && !authors && author == null && this == ALL
+
     /** 搜索与类型取交集，保留原有顺序，展示和创建队列使用同一份结果。 */
     fun applyTo(source: List<MediaEntry>, query: String): List<MediaEntry> {
         val rows = if (this == ALL) source else filterEntries(source, filter)
