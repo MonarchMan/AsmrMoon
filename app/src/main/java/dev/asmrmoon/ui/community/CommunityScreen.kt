@@ -14,6 +14,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import dev.asmrmoon.data.repository.chatImage
 import coil.compose.AsyncImage
@@ -23,6 +24,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.google.gson.JsonObject
 import dev.asmrmoon.data.repository.CommentRepository
 import dev.asmrmoon.data.repository.Discussion
@@ -39,6 +41,7 @@ import dev.asmrmoon.ui.components.RetryHint
 import dev.asmrmoon.ui.components.TierIcon
 import dev.asmrmoon.ui.components.compactSearch
 import dev.asmrmoon.ui.components.describe
+import dev.asmrmoon.ui.theme.colors
 import kotlinx.coroutines.*
 
 /** 评论摘要和正文共享纯文本转换，图片地址另经站点域名校验。 */
@@ -274,6 +277,26 @@ internal fun CommentBody(html: String?) {
     if (tail.isNotEmpty()) Text(tail)
 }
 
+/** 头像沿用评论的校验和缺图回退。等级缺失时省去整行，让用户名与头像居中对齐。 */
+@Composable
+private fun UserCardHeader(user: JsonObject) {
+    val name = user.text("name", "username", "display_name")?.trim() ?: "匿名"
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        CommentAvatar(user.text("pic"), name, 56.dp, 22.sp)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            user.userTier()?.takeIf { it > 0 }?.let { level ->
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TierIcon(level, 16.dp)
+                    Text("Lv.$level", color = colors.primary, style = MaterialTheme.typography.labelMedium)
+                }
+            }
+            NameText(name, color = colors.onSurface, fontSize = 18.sp, lineHeight = 24.sp,
+                fontWeight = FontWeight.SemiBold)
+        }
+    }
+}
+
 /** 仅对有效普通用户开放屏蔽，先确认再提交。 */
 @Composable
 internal fun UserCard(session: Discussion, uuid: String, close: () -> Unit, changed: () -> Unit) {
@@ -289,22 +312,16 @@ internal fun UserCard(session: Discussion, uuid: String, close: () -> Unit, chan
     val user = data?.obj("user")
     val blocked = data?.text("blocked") == "true"
     val label = if (blocked) "解除屏蔽" else "屏蔽用户"
-    FormDialog(onDismissRequest = { if (!saving) close() }, title = { NameText(user?.text("name") ?: "用户资料") },
-        text = {
+    FormDialog(onDismissRequest = { if (!saving) close() },
+        title = { if (user == null) Text("用户资料") else UserCardHeader(user) },
+        text = if (user != null && !confirm && error == null) null else ({
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (data == null && error == null) LinearProgressIndicator()
-                chatImage(user?.text("pic"))?.let { AsyncImage(it, "用户头像", Modifier.size(64.dp)) }
-                user?.userTier()?.takeIf { it > 0 }?.let { level ->
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        TierIcon(level, 20.dp)
-                        Text("Lv.$level")
-                    }
-                }
                 if (user == null) data?.let { Text(it.summary()) }
                 if (confirm) Text(if (blocked) "恢复显示这位用户的评论？" else "屏蔽后将隐藏这位用户的评论。")
-                error?.let { Text(it) }
+                error?.let { Text(it, color = colors.error) }
             }
-        }, dismissButton = { TextButton(close, enabled = !saving) { Text("关闭") } },
+        }), dismissButton = { TextButton(close, enabled = !saving) { Text("关闭") } },
         confirmButton = {
             if (user?.text("kind") == "user" && user.text("uuid") == uuid && data?.text("is_self", "self") != "true")
                 TextButton({

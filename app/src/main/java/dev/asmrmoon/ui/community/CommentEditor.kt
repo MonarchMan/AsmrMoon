@@ -254,7 +254,7 @@ private fun CommentTools(session: Discussion, draft: CommentDraft, busy: Boolean
     }
 }
 
-/** 举报原因按本次目标独立保存。赞踩重复点击表示取消，所有操作都须明确确认。 */
+/** 举报、删除与踩单独确认。点赞在评论行直接执行，不进入编辑器。 */
 @Composable
 private fun ConfirmCommentAction(action: String, target: Comment, close: () -> Unit,
     submit: suspend (String, Comment?, String) -> Unit, done: () -> Unit) {
@@ -262,7 +262,7 @@ private fun ConfirmCommentAction(action: String, target: Comment, close: () -> U
     var reason by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
-    val undo = action == "赞" && target.my_vote == 1 || action == "踩" && target.my_vote == -1
+    val undo = action == "踩" && target.my_vote == -1
     FormDialog(onDismissRequest = { if (!busy) close() }, title = { Text(if (undo) "取消$action" else action) },
         text = {
             Column {

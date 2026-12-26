@@ -2,14 +2,17 @@ package dev.asmrmoon.ui.community
 
 import android.net.Uri
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -17,20 +20,22 @@ import androidx.compose.ui.unit.dp
 import dev.asmrmoon.data.repository.CommentRepository
 import dev.asmrmoon.data.repository.Discussion
 import dev.asmrmoon.domain.ThreadRow
-import dev.asmrmoon.domain.threadRows
+import dev.asmrmoon.domain.threadCount
 import dev.asmrmoon.model.Comment
 import dev.asmrmoon.model.CommentOrder
 import dev.asmrmoon.ui.components.FullPage
 import dev.asmrmoon.ui.components.RefreshArea
 import dev.asmrmoon.ui.components.RetryHint
 import dev.asmrmoon.ui.components.SegmentedPicker
+import dev.asmrmoon.ui.theme.LocalNight
+import dev.asmrmoon.ui.theme.colors
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 /** 资源的整场讨论只占一个导航层。主楼和所有展开的回复共用同一个滚动容器。 */
 @Composable
 fun Comments(chat: CommentRepository, path: String, signedIn: Boolean, focusId: Long?,
-    prepare: suspend (Uri) -> ByteArray, onContextClosed: () -> Unit, close: () -> Unit) {
+    prepare: suspend (Uri) -> ByteArray, message: (String) -> Unit, onContextClosed: () -> Unit, close: () -> Unit) {
     val scope = rememberCoroutineScope()
     val state = remember(chat, path) { CommentState(chat, path, scope) }
     val current = state.session
@@ -43,11 +48,7 @@ fun Comments(chat: CommentRepository, path: String, signedIn: Boolean, focusId: 
     val writable = signedIn && current != null && current.rights.writable(current.enabled)
     // 等主楼落位再开放新的写入，避免发表回显覆盖仍在途的首屏。已弹出的编辑器不随翻页消失。
     val canStartWrite = writable && state.ready && !state.loading
-    val rows by remember(state) {
-        derivedStateOf {
-            threadRows(state.roots) { id -> state.branches[id]?.takeIf { it.expanded }?.page?.rows }
-        }
-    }
+    val rows by remember(state) { derivedStateOf { state.rows() } }
 
     // 1、写入、资料卡和定位独立于列表项的复用与回收。
     LocateComment(locator, state, writable, focusId, onContextClosed) { rows }
@@ -119,38 +120,60 @@ fun Comments(chat: CommentRepository, path: String, signedIn: Boolean, focusId: 
                     if (current != null && !writable) item("notice") {
                         ReadOnlyHint(current, signedIn)
                     }
-                    items(rows, key = { it.key }, contentType = {
-                        when (it) {
-                            is ThreadRow.Post -> if (it.reply) "reply" else "post"
+                    val entries = rows
+                    itemsIndexed(entries, key = { _, row -> row.key }, contentType = { _, row ->
+                        when (row) {
+                            is ThreadRow.Post -> if (row.reply) "reply" else "post"
                             is ThreadRow.Footer -> "footer"
                         }
-                    }) { row ->
-                        // 主楼只移动位置，楼内回复随列表回流淡入淡出。排序切换不交叠两批主楼。
+                    }) { index, row ->
+                        // 由列表按正文实际高度统一排位。相邻行独立平移会在长文收起时穿过其他楼层。
                         val main = row is ThreadRow.Post && !row.reply
-                        val motion = Modifier.animateItem(
-                            fadeInSpec = if (main) null else tween(170),
-                            placementSpec = tween(230),
-                            fadeOutSpec = if (main) null else tween(125),
-                        )
+                        val motion = if (main) Modifier else Modifier.animateItem(
+                            fadeInSpec = tween(170), placementSpec = null, fadeOutSpec = null)
                         when (row) {
                             is ThreadRow.Post -> {
                                 val item = row.item
                                 val branch = state.branches[item.id]
-                                val count = maxOf(item.reply_count, item.children.orEmpty().size, branch?.page?.rows?.size ?: 0,
-                                    if (item.more_children > 0) 1 else 0)
-                                Column(motion.focusedComment(locator.highlight?.id == item.id)) {
+                                val count = if (row.reply) 0 else maxOf(item.threadCount(), branch?.page?.rows?.size ?: 0)
+                                // 依据整楼相邻行判断边界，滚动时不把屏幕首尾误当成圆角。
+                                val previous = (entries.getOrNull(index - 1) as? ThreadRow.Post)?.takeIf { it.reply }
+                                val next = entries.getOrNull(index + 1)
+                                val surface = if (!row.reply) motion else {
+                                    val footer = next as? ThreadRow.Footer
+                                    motion.threadSurface(first = previous == null,
+                                        last = footer != null && !footer.isVisible(state.branches[footer.parent]))
+                                }
+                                Column(surface.focusedComment(locator.highlight?.id == item.id)) {
                                     if (!row.reply && item.id != state.roots.firstOrNull()?.id) HorizontalDivider(
                                         color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = .45f))
                                     CommentRow(item, row.reply, branch?.expanded == true, count, signedIn, canStartWrite,
                                         path, onToggle = { toggle(item) }, onCard = { card = it },
-                                        onContext = locator::find, onAction = { target = item; action = it },
+                                        onContext = locator::find, onAction = { choice ->
+                                            if (choice == "赞") state.like(item, message)
+                                            else { target = item; action = choice }
+                                        },
                                         fullText = state.fullText[item.id] == true,
-                                        onTextToggle = { state.fullText[item.id] = state.fullText[item.id] != true },
-                                        deleted = item.id in state.deleted)
+                                        onTextToggle = {
+                                            val open = state.fullText[item.id] == true
+                                            // 收起时若长文开头已离屏，先锚定这一条，避免滚入后面的评论。
+                                            if (open) {
+                                                val visible = state.scroll.layoutInfo.visibleItemsInfo
+                                                    .firstOrNull { it.key == row.key }
+                                                if (visible != null && visible.offset < 0) {
+                                                    state.scroll.requestScrollToItem(visible.index)
+                                                }
+                                            }
+                                            state.fullText[item.id] = !open
+                                        },
+                                        deleted = item.id in state.deleted, parent = row.parent,
+                                        previousLikes = previous?.item?.up,
+                                        followedByReply = row.reply && next is ThreadRow.Post && next.reply,
+                                        liking = item.id in state.liking)
                                 }
                             }
                             is ThreadRow.Footer -> state.branches[row.parent]?.let { branch ->
-                                BranchFooter(motion, branch, row.visible,
+                                if (row.isVisible(branch)) BranchFooter(motion, branch, row.visible, row.hasMore,
                                     more = { state.moreReplies(row.parent) }, collapse = { collapse(row.parent) })
                             }
                         }
@@ -162,13 +185,32 @@ fun Comments(chat: CommentRepository, path: String, signedIn: Boolean, focusId: 
     }
 }
 
-/** 单个楼层的失败只允许重试自己的游标，不能改变其他楼层的状态。 */
+/** 短楼全部读完后保留楼尾的定位键，但由最后一条回复绘制底部圆角。 */
+internal fun ThreadRow.Footer.isVisible(branch: Branch?): Boolean = branch != null &&
+    (visible !in 1..4 || hasMore || branch.loading || branch.error != null)
+
+/** 每楼只有外侧四角裁剪。高亮与按压反馈留在底板内，中间行不额外创建裁剪图层。 */
 @Composable
-private fun BranchFooter(modifier: Modifier, branch: Branch, visible: Int, more: () -> Unit, collapse: () -> Unit) {
-    if (!branch.page.hasMore && visible in 1..4) return
-    Column(modifier.fillMaxWidth().threadSurface(true).padding(horizontal = 6.dp)) {
+private fun Modifier.threadSurface(first: Boolean, last: Boolean): Modifier {
+    val tint = colors.primary.copy(alpha = if (LocalNight.current) .085f else .075f)
+    val inset = padding(start = 32.dp)
+    val top = if (first) 16.dp else 0.dp
+    val bottom = if (last) 16.dp else 0.dp
+    val surface = if (first || last) inset.clip(RoundedCornerShape(top, top, bottom, bottom)) else inset
+    return surface.background(tint).padding(horizontal = 8.dp)
+}
+
+/** 直接与深层回复共用主楼末尾的唯一加载入口。 */
+@Composable
+private fun BranchFooter(modifier: Modifier, branch: Branch, visible: Int, hasMore: Boolean,
+    more: () -> Unit, collapse: () -> Unit) {
+    Column(modifier.fillMaxWidth().threadSurface(first = visible == 0, last = true).padding(horizontal = 6.dp)) {
         if (branch.error != null) Text(branch.error, Modifier.padding(top = 8.dp),
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+        // 普通楼尾把文字向上一条回复靠拢，按钮的触控范围不变。
+        val padding = if (visible > 0 && branch.error == null && !branch.loading)
+            PaddingValues(start = 12.dp, top = 4.dp, end = 12.dp, bottom = 12.dp)
+        else ButtonDefaults.TextButtonContentPadding
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.weight(1f)) {
                 when {
@@ -176,11 +218,11 @@ private fun BranchFooter(modifier: Modifier, branch: Branch, visible: Int, more:
                         Modifier.padding(start = 12.dp).size(18.dp).semantics { contentDescription = "正在加载回复" },
                         strokeWidth = 2.dp)
                     branch.error != null -> TextButton(more) { Text("重试") }
-                    branch.page.hasMore -> TextButton(more) { Text("查看更多回复") }
+                    hasMore -> TextButton(more, contentPadding = padding) { Text("展开更多") }
                     visible == 0 -> Text("暂无回复", style = MaterialTheme.typography.bodyMedium)
                 }
             }
-            if (visible >= 5) TextButton(collapse) { Text("收起回复") }
+            if (visible >= 5) TextButton(collapse, contentPadding = padding) { Text("收起回复") }
         }
     }
 }

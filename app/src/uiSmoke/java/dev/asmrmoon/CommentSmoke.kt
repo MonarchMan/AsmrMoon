@@ -1,11 +1,23 @@
 package dev.asmrmoon
 
+import androidx.activity.compose.setContent
+import androidx.activity.viewModels
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import dev.asmrmoon.data.repository.CommentRepository
 import dev.asmrmoon.domain.ReplyPage
+import dev.asmrmoon.domain.ThreadRow
+import dev.asmrmoon.domain.threadCount
+import dev.asmrmoon.domain.threadRows
+import dev.asmrmoon.model.Appearance
 import dev.asmrmoon.model.CommentOrder
+import dev.asmrmoon.ui.navigation.MoonScreen
+import dev.asmrmoon.ui.navigation.MoonViewModel
 import java.io.IOException
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import okhttp3.Request
 import okio.Buffer
@@ -16,19 +28,32 @@ import org.json.JSONObject
 const val COMMENT_DRAFT = "窗边的雨声很动听"
 
 /** 各场景独立启用预置数据。只有撰写和定位场景使用隔离账号，定位场景仍是只读评论区。 */
-enum class CommentScenario { INLINE, MOTION, COMPOSE, FOCUS }
+enum class CommentScenario { INLINE, MOTION, COMPOSE, FOCUS, LARGE }
+
+/** 只放大独立验收包中当前宿主的文字，复用生产入口和原有 ViewModel，避免改动手机系统设置。 */
+fun MoonActivity.largeCommentText() {
+    check(application is SmokeApp)
+    val model by viewModels<MoonViewModel>()
+    setContent {
+        val density = Density(LocalDensity.current.density, fontScale = 1.6f)
+        CompositionLocalProvider(LocalDensity provides density) { MoonScreen(model) }
+    }
+}
 
 /** 仅在独立评论用例启用。手写站点字段，避免用同一套模型序列化和反序列化掩盖字段拼写错误。 */
 internal class CommentFixture(private val scenario: CommentScenario = CommentScenario.INLINE) {
     val path = "/回归目录"
     val requests = CopyOnWriteArrayList<String>()
-    private val writable = scenario == CommentScenario.COMPOSE
+    private val writable = scenario == CommentScenario.COMPOSE || scenario == CommentScenario.LARGE
     private val focus = scenario == CommentScenario.FOCUS
     @Volatile private var noticeRead = false
+    @Volatile private var rootVote = 0
 
     /** 多楼并存，第一楼的预览与完整首页重叠，第四条直接回复同时包含长文和站点配图。 */
     private data class Row(val id: Int, val parent: Int?, val text: String)
 
+    // 翻页场景有 16 条直接回复、2 条深层回复，最后 3 条应从第二页缓存展开。
+    private val directCount = if (scenario == CommentScenario.MOTION) 16 else 12
     private val rows = CopyOnWriteArrayList(listOf(
         Row(100, null, "雨声很轻"),
         Row(101, 100, "适合夜晚"),
@@ -38,7 +63,7 @@ internal class CommentFixture(private val scenario: CommentScenario = CommentSce
         Row(400, null, "另一楼"),
         Row(401, 400, "另一楼的回复"),
         Row(500, null, "暂无跟帖的留言"),
-    ) + (3..12).map { number ->
+    ) + (3..directCount).map { number ->
         val extra = if (number == 4) "雨落在窗边。".repeat(45) +
             """<img src="https://asmrmoon.com/sample.png">""" else ""
         Row(100 + number, 100, "第${number}条回复$extra")
@@ -64,8 +89,15 @@ internal class CommentFixture(private val scenario: CommentScenario = CommentSce
             put("root_id", chain.firstOrNull()?.id ?: id)
             put("depth", chain.size)
             put("author", JSONObject().put("uuid", "guest$id").put("name", "听众$id").put("tier", 1))
-            put("html", "<p>$text</p>")
+            // 大字号主楼以显式换行和表情构造截断边界，最后一行只在展开后出现。
+            val body = if (scenario == CommentScenario.LARGE && id == 500)
+                "雨声<br>晚风<br>屋檐<br>远山<br>🌙 月光<br>全文末行" else text
+            put("html", "<p>$body</p>")
             put("created_at", "2026-01-01T12:00:00Z")
+            if (id == 100) {
+                put("my_vote", rootVote)
+                put("up", rootVote)
+            }
             put("reply_count", direct.size)
             put("descendant_count", rows.count { this@json in it.ancestors() })
             put("more_children", direct.size - shown.size)
@@ -88,12 +120,24 @@ internal class CommentFixture(private val scenario: CommentScenario = CommentSce
         return JSONObject().put("comment", published.json()).toString()
     }
 
+    /** 仅模拟主楼的点赞和撤销。每次单击只能发出一次请求，并沿用协议中的数值字段。 */
+    private fun vote(request: Request): String {
+        val buffer = Buffer()
+        request.body?.writeTo(buffer)
+        val value = JSONObject(buffer.readUtf8()).opt("value")
+        if (value !is Int || value !in 0..1) throw IOException("点赞参数错误")
+        requests.add("vote:100:$value")
+        rootVote = value
+        return """{"my_vote":$value,"up":$value}"""
+    }
+
     /** 未读消息关联深层回复，已读消息关联已删除目标。仅允许单条已读，禁止误发全部已读。 */
     private fun accountResponse(request: Request): String? {
         val page = JSONObject().put("key", path)
         return when (request.url.encodedPath) {
             "/api/v1/notifications/unread_count" -> JSONObject().put("count", if (noticeRead) 0 else 1).toString()
             "/api/v1/notifications" -> {
+                requests.add("inbox")
                 val notices = JSONArray()
                 if (request.url.queryParameter("unread") != "1" || !noticeRead) {
                     notices.put(JSONObject().put("id", "notice-301").put("kind", "reply").put("read", noticeRead)
@@ -133,11 +177,19 @@ internal class CommentFixture(private val scenario: CommentScenario = CommentSce
             "/api/moonchat/ticket" -> return """{"ticket":"fixture","expires_at":4096000000}"""
         }
         if (focus) accountResponse(request)?.let { return it }
-        if (endpoint != "/api/v1/page" && !endpoint.startsWith("/api/v1/comments")) return null
+        val authorCard = writable && endpoint in setOf("/api/v1/users/guest100/card", "/api/v1/users/guest400/card")
+        if (!authorCard && endpoint != "/api/v1/page" && !endpoint.startsWith("/api/v1/comments")) return null
         if (url.host != "moonchat.asmrmoon.com" || request.header("Authorization") != "Bearer fixture")
             throw IOException("评论验收请求不符合预期")
         if (writable && endpoint == "/api/v1/comments" && request.method == "POST") return publish(request)
+        if (writable && endpoint == "/api/v1/comments/100/vote" && request.method == "PUT") return vote(request)
         if (request.method != "GET") throw IOException("不支持的评论操作")
+        // 缺图用户走首字回退，验收资料窗只读操作，不提供任何屏蔽写接口。
+        if (authorCard) return if (endpoint.endsWith("/guest100/card")) {
+            """{"user":{"uuid":"guest100","kind":"user","name":"听众100","tier":1}}"""
+        } else {
+            """{"user":{"uuid":"guest400","kind":"user","name":"听众400"},"is_self":true}"""
+        }
         if (endpoint == "/api/v1/page") {
             requests.add("page")
             return """{"can_comment":true,"comment_count":${rows.size},"settings":{"allow_images":true}}"""
@@ -188,13 +240,16 @@ internal class CommentFixture(private val scenario: CommentScenario = CommentSce
 fun SmokeApp.withCommentFixture(scenario: CommentScenario, block: (List<String>) -> Unit) {
     check(packageName == "dev.asmrmoon.uitest" && commentFixture == null)
     val sample = CommentFixture(scenario)
-    val signedIn = scenario == CommentScenario.COMPOSE || scenario == CommentScenario.FOCUS
+    val signedIn = scenario in setOf(CommentScenario.COMPOSE, CommentScenario.FOCUS, CommentScenario.LARGE)
+    val appearance = if (scenario == CommentScenario.LARGE) runBlocking { preferences.appearance.first() } else null
     commentFixture = sample
     try {
+        if (appearance != null) runBlocking { preferences.changeAppearance(Appearance.NIGHT) }
         if (signedIn) runBlocking { account.login("fixture", "fixture", "") }
         block(sample.requests)
     } finally {
         commentFixture = null
+        if (appearance != null) runBlocking { preferences.changeAppearance(appearance) }
         if (signedIn) runBlocking { account.logout() }
     }
 }
@@ -213,7 +268,7 @@ fun SmokeApp.verifyCommentData(report: (String) -> Unit) = runBlocking(Dispatche
         val roots = discussion.list(null, null, newest).items.orEmpty()
         check(roots.map { it.id } == listOf(100L, 400L, 500L))
         val root = roots.first()
-        check(root.reply_count == 12 && root.descendant_count == 14 && root.more_children == 10)
+        check(root.reply_count == 12 && root.descendant_count == 14 && root.threadCount() == 14 && root.more_children == 10)
         val preview = ReplyPage.preview(root)
         check(preview.rows.map { it.id } == listOf(101L, 102L) && preview.next == null && preview.hasMore)
         check(!ReplyPage.preview(roots[1]).hasMore && ReplyPage.preview(roots[2]).rows.isEmpty())
@@ -226,23 +281,39 @@ fun SmokeApp.verifyCommentData(report: (String) -> Unit) = runBlocking(Dispatche
         check(all.rows.map { it.id } == (101L..112L).toList() && !all.hasMore && all.next == null)
 
         report("3、验证深层回复的实际父项、被回复人和完整祖先链")
-        val nested = checkNotNull(discussion.list(101L, null, newest).items?.single())
+        val second = discussion.list(101L, null, newest)
+        val nested = checkNotNull(second.items?.single())
         check(nested.id == 201L && nested.root_id == 100L && nested.parent_id == 101L && nested.depth == 2)
         check(nested.reply_to?.id == 101L && nested.reply_to.name == "听众101")
         val context = discussion.context(301L)
         check(context.focus?.id == 301L && context.ancestors?.map { it.id } == listOf(100L, 101L, 201L))
 
-        report("4、顶层按排序分开缓存，回复按父项和游标复用，强刷仅重取目标页")
+        report("4、平铺已有预览与深层回复，直接回复省略主楼称呼，仅楼尾保留继续加载入口")
+        val pages = mapOf(
+            root.id to preview,
+            101L to ReplyPage.preview(preview.rows.first()).merge(101L, second),
+            201L to ReplyPage.preview(nested).merge(201L, discussion.list(201L, null, newest)),
+        )
+        val visible = threadRows(roots, expanded = { it == root.id }, page = pages::get)
+        val replies = visible.filterIsInstance<ThreadRow.Post>().filter { it.reply }
+        check(replies.map { it.item.id } == listOf(101L, 201L, 301L, 102L))
+        check(replies.map { it.parent?.id } == listOf(null, 101L, 201L, null))
+        val footer = visible.filterIsInstance<ThreadRow.Footer>().single()
+        check(footer.visible == 4 && footer.parent == root.id && footer.pending.single().id == root.id)
+
+        report("5、顶层按排序分开缓存，回复按父项和游标复用，强刷仅重取目标页")
         val again = repository.discussion(sample.path)
         val top = CommentOrder.TOP
         check(again.list(null, null, top).items?.first()?.id == 500L)
         check(again.list(null, null, newest).items?.first()?.id == 100L)
         check(again.list(root.id, null, top).items?.size == 10)
         check(again.list(root.id, first.next, top).items?.size == 2)
-        check(sample.requests == listOf("page", "roots:newest", "replies:100:0", "replies:100:10", "replies:101:0", "roots:top"))
+        val reads = listOf("page", "roots:newest", "replies:100:0", "replies:100:10",
+            "replies:101:0", "replies:201:0", "roots:top")
+        check(sample.requests == reads)
         again.list(root.id, null, top, force = true)
         again.list(root.id, first.next, newest)
-        check(sample.requests.drop(6) == listOf("replies:100:0"))
+        check(sample.requests == reads + "replies:100:0")
     } finally {
         commentFixture = null
     }

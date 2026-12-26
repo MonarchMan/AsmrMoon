@@ -591,7 +591,7 @@ private fun OverlayContent(page: Overlay, shell: Shell, username: String?, activ
         }
         is Overlay.Discussion -> key(page.path, username) {
             val focusId = if (active) ui.focusFor(page.path) else null
-            Comments(vm.chat, page.path, username != null, focusId, vm::commentImage,
+            Comments(vm.chat, page.path, username != null, focusId, vm::commentImage, ui.message,
                 onContextClosed = { ui.consumeFocus(page.path, focusId) }) {
                 if (active && ui.discussion == page.path) ui.discussion = null
             }

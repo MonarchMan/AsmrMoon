@@ -11,9 +11,15 @@ internal data class ReplyPage(
     private val visited: Set<String> = emptySet(),
 ) {
     companion object {
-        /** 1、只按直接回复数判断预览是否完整，孙级回复由其父评论独立展开。 */
+        private val empty = ReplyPage(emptyList(), null, false)
+        private val unread = ReplyPage(emptyList(), null, true)
+
+        /** 1、后代总数只在完全没有预览时作为有回复的依据。已有直接回复时，不把孙级数量算作本层缺口。 */
         fun preview(parent: Comment): ReplyPage {
-            val rows = directReplies(parent.id, parent.children).values.toList()
+            val rows = if (parent.children.isNullOrEmpty()) emptyList() else directReplies(parent.id, parent.children).values.toList()
+            if (rows.isEmpty()) {
+                return if (parent.reply_count > 0 || parent.more_children > 0 || parent.descendant_count > 0) unread else empty
+            }
             return ReplyPage(rows, null, parent.more_children > 0 || parent.reply_count > rows.size)
         }
 

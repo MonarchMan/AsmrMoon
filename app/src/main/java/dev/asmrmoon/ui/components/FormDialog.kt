@@ -13,7 +13,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 
 /**
- * 输入弹窗统一管理纵向滚动，正文只排列表单。沿用调用方的安全策略和关闭条件。
+ * 输入弹窗统一管理纵向滚动，沿用调用方的安全策略和关闭条件。没有正文时传 null，避免额外留白。
  * 矮窗口内固定标题、按钮会挤掉整个输入框，因此让三者共用滚动范围。
  */
 @Composable
@@ -23,14 +23,16 @@ internal fun FormDialog(
     dismissButton: (@Composable () -> Unit)? = null,
     icon: (@Composable () -> Unit)? = null,
     title: @Composable () -> Unit,
-    text: @Composable () -> Unit,
+    text: (@Composable () -> Unit)?,
     properties: DialogProperties? = null,
     singleField: Boolean = false,
 ) {
     val compact = isShortLandscape()
     if (!compact) {
         AlertDialog(onDismissRequest, confirmButton, dismissButton = dismissButton, icon = icon,
-            title = title, text = { Column(Modifier.verticalScroll(rememberScrollState())) { text() } },
+            title = title, text = if (text == null) null else ({
+                Column(Modifier.verticalScroll(rememberScrollState())) { text() }
+            }),
             properties = properties ?: DialogProperties())
         return
     }
@@ -55,7 +57,7 @@ internal fun FormDialog(
                         }
                     }
                     val body: @Composable () -> Unit = {
-                        CompositionLocalProvider(LocalContentColor provides AlertDialogDefaults.textContentColor) {
+                        if (text != null) CompositionLocalProvider(LocalContentColor provides AlertDialogDefaults.textContentColor) {
                             ProvideTextStyle(MaterialTheme.typography.bodyMedium, text)
                         }
                     }

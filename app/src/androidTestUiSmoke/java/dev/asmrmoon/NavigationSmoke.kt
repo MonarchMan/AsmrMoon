@@ -31,6 +31,12 @@ class NavigationSmoke : Instrumentation() {
         start()
     }
 
+    /** 仅指定场景使用隔离的大字号，普通导航、消息和编辑用例仍采用设备字号。 */
+    override fun callActivityOnCreate(activity: Activity, icicle: Bundle?) {
+        super.callActivityOnCreate(activity, icicle)
+        if (stage == "comments-large" && activity is MoonActivity) activity.largeCommentText()
+    }
+
     /** 向 am instrument 和 Gradle 发送同一份单项测试结果，失败时只报告步骤，不输出界面内容。 */
     override fun onStart() {
         val report = Bundle().apply {
@@ -54,6 +60,7 @@ class NavigationSmoke : Instrumentation() {
                 "comments-motion" -> app.withCommentFixture(CommentScenario.MOTION, ::commentsMotion)
                 "comments-compose" -> app.withCommentFixture(CommentScenario.COMPOSE, ::commentsCompose)
                 "comments-focus" -> app.withCommentFixture(CommentScenario.FOCUS, ::commentsFocus)
+                "comments-large" -> app.withCommentFixture(CommentScenario.LARGE, ::commentsLarge)
                 "local-migration" -> app.verifyLibraryMigration(context.assets) { step = it }
                 "local-playback", "local-restore", "local-library", "local-library-restore" -> {
                     // 只在显式选择时访问通过系统选择器授权给验收包的两份静音样本。
@@ -251,83 +258,204 @@ class NavigationSmoke : Instrumentation() {
         expect("雨声很轻")
     }
 
-    /** 检查楼层展开、折叠、排序与系统返回，兼查纯预览展开和缓存回读没有多余请求。 */
-    private fun commentsInline(requests: List<String>) {
+    /** 两套字号下分别核对操作触控范围与资料窗排版，模拟的屏蔽操作只查看确认信息。 */
+    private fun commentLayout() {
+        step = "首楼紧凑排列时，底部按钮仍有独立触控范围"
+        fun bounds(label: String, control: Boolean = false) = android.graphics.Rect().also { rect ->
+            awaitNode(label) { !control || it.isClickable && it.isEnabled }.getBoundsInScreen(rect)
+        }
+        val reply = bounds("回复", true)
+        val like = bounds("点赞", true)
+        val menu = bounds("更多", true)
+        val density = targetContext.resources.displayMetrics.density
+        val minimum = (48 * density).toInt() - 1
+        val toggle = bounds("展开 14 条回复", true)
+        for (button in listOf(toggle, reply, like, menu)) {
+            check(button.width() >= minimum && button.height() >= minimum) { "触控范围过小 $button" }
+        }
+        check(reply.right <= like.left && like.right <= menu.left)
+        check(reply.centerY() in like.top..like.bottom && menu.centerY() in like.top..like.bottom)
+        check(like.centerY() - bounds("雨声很轻").bottom in 1..(20 * density).toInt())
+        check(bounds("听众100", true).bottom <= reply.top + 1)
+        // 常规宽度在日期旁展开；窄屏和大字允许换行，但相邻热区不能重叠。
+        check(toggle.right <= reply.left + 1 || reply.bottom <= toggle.top + 1 || toggle.bottom <= reply.top + 1)
+        if (stage == "comments-compose" && targetContext.resources.configuration.screenWidthDp >= 410) {
+            check(kotlin.math.abs(toggle.centerY() - reply.centerY()) <= 1)
+        }
+        tap("听众100")
+        expect("屏蔽用户")
+        step = "资料窗等级在用户名上方，关闭后保留原楼层"
+        val tier = bounds("Lv.1")
+        val name = bounds("听众100")
+        check(tier.bottom <= name.top && tier.centerX() in name.left..name.right)
+        tap("屏蔽用户")
+        expect("屏蔽后将隐藏这位用户的评论。")
+        tap("关闭")
+        expect("雨声很轻")
+        tap("听众400")
+        expect("关闭")
+        step = "本人资料无等级时不显示占位等级和屏蔽操作"
+        val card = checkNotNull(automation.rootInActiveWindow)
+        check(find(card, "听众400") { true } != null)
+        for (label in listOf("Lv.1", "Lv.0", "屏蔽用户")) check(find(card, label) { true } == null)
+        tap("关闭")
+        expect("雨声很轻")
+    }
+
+    /** 月夜与 1.6 倍字号下，时间和各操作不能相互遮挡，深层回复仍沿用唯一楼尾。 */
+    private fun commentsLarge(requests: List<String>) {
         openComments()
-        // 1、先打开只有一条回复的另一楼，主楼打开后再验证两个楼层能同时保留。
+        commentMenu(writable = true)
+        commentLayout()
+        // 大字号下按五行截断主楼，手动换行不能让全文入口单独占第六行。
+        revealComment("展开全文")
+        val line = android.graphics.Rect()
+        val label = android.graphics.Rect()
+        awaitNode("🌙 月光…") { true }.getBoundsInScreen(line)
+        awaitNode("展开全文") { true }.getBoundsInScreen(label)
+        step = "展开全文位于末行，收起后保持原位置"
+        check(label.centerY() in line.top..line.bottom && label.left >= line.right)
+        tap("展开全文")
+        revealComment("收起全文")
+        tap("收起全文")
+        expect("展开全文")
+        revealComment("展开 14 条回复", forward = false)
+        tap("展开 14 条回复")
+        awaitPlayer("大字下同样补齐首批五条回复") { "replies:100:0" in requests }
+        revealComment("二级回复")
+        revealComment("三级回复")
+        revealComment("展开更多")
+        check(requests == initialThreadRequests)
+        back("搜索当前目录")
+    }
+
+    /** 更多菜单仅检查分享入口，不调用系统分享或发送任何内容。只读评论的点赞键必须禁用。 */
+    private fun commentMenu(writable: Boolean) {
+        step = "检查当前评论的点赞权限"
+        awaitNode("点赞") { it.isEnabled == writable }
+        tap("更多")
+        expect("分享评论")
+        step = "菜单移除上下文与点赞，写操作仅向可发言用户提供"
+        val menu = checkNotNull(automation.rootInActiveWindow)
+        for (label in listOf("查看上下文", "赞", "删除")) check(find(menu, label) { true } == null)
+        for (label in listOf("踩", "举报")) check((find(menu, label) { true } != null) == writable)
+        back("雨声很轻")
+    }
+
+    /** 预览两条、深层两条仍不足五条。补取主楼首页时前两条重复，不应重复展示或提前拉取下一页。 */
+    private val initialThreadRequests = listOf("page", "roots:newest", "replies:101:0", "replies:201:0", "replies:100:0")
+
+    /** 先打开单回复楼，再点第一楼。第二楼的展开状态随后用于验证分组独立。 */
+    private fun openBothThreads(requests: List<String>) {
         revealComment("展开 1 条回复")
         tap("展开 1 条回复")
         revealComment("另一楼的回复")
-        revealComment("展开 12 条回复", forward = false)
-        tap("展开 12 条回复")
-        revealComment("适合夜晚")
-        revealComment("也喜欢这一段")
-        step = "已提供子回复预览时不应提前请求整页"
-        check(requests == listOf("page", "roots:newest"))
+        revealComment("展开 14 条回复", forward = false)
+        tap("展开 14 条回复")
+        awaitPlayer("主楼展开时先沿预览补读，再取缺少的直接回复") { "replies:100:0" in requests }
+        idle()
+    }
 
-        // 2、超过预览深度时只请求被展开项。返回楼首后折叠，再展开应保留深层内容。
-        revealComment("适合夜晚", forward = false)
-        revealComment("展开 1 条回复")
-        tap("展开 1 条回复")
+    /** 检查两楼独立展开、收起、排序和系统返回。子回复不再嵌套展开控件。 */
+    private fun commentsInline(requests: List<String>) {
+        openComments()
+        commentMenu(writable = false)
+        openBothThreads(requests)
+        // 1、直接回复只展示自己的名字，深层回复可显示被回复者；判定范围局限于同一行。
+        revealComment("听众101")
+        val author = android.graphics.Rect()
+        val other = android.graphics.Rect()
+        awaitNode("听众101") { true }.getBoundsInScreen(author)
+        val root = checkNotNull(automation.rootInActiveWindow)
+        step = "直接回复不得重复主楼作者名或提供额外展开入口"
+        check(find(root, "听众100") {
+            it.getBoundsInScreen(other)
+            it.text?.toString() == "听众100" && author.centerY() in other.top..other.bottom
+        } == null)
+        check(find(root, "展开 1 条回复") { true } == null)
+        revealComment("适合夜晚")
         revealComment("二级回复")
-        revealComment("展开 1 条回复")
-        tap("展开 1 条回复")
         revealComment("三级回复")
+        revealComment("也喜欢这一段")
+        revealComment("第3条回复")
+        step = "两条预览与两条深层回复只需再补一条"
+        check(requests == initialThreadRequests)
+
+        // 2、返回楼首后折叠，再展开应保留深层内容。
         revealComment("另一楼的回复")
         revealComment("雨声很轻", forward = false)
         tap("收起回复")
-        expect("展开 12 条回复")
+        expect("展开 14 条回复")
         step = "收起主楼后应隐藏其全部子项"
         check(find(checkNotNull(automation.rootInActiveWindow), "适合夜晚") { true } == null)
-        tap("展开 12 条回复")
+        tap("展开 14 条回复")
         revealComment("三级回复")
         step = "重新展开应复用深层数据"
-        check(requests == listOf("page", "roots:newest", "replies:101:0", "replies:201:0"))
+        check(requests == initialThreadRequests)
 
         // 3、排序切换回到首楼并收起，切回最新时复用缓存。深层展开也只需一次系统返回。
         tap("热门")
         expect("暂无跟帖的留言")
         revealComment("展开 1 条回复")
         tap("最新")
-        expect("展开 12 条回复")
-        tap("展开 12 条回复")
-        revealComment("展开 1 条回复")
-        tap("展开 1 条回复")
+        expect("展开 14 条回复")
+        tap("展开 14 条回复")
         revealComment("二级回复")
         step = "切换排序后不重复加载已缓存的评论与回复"
-        check(requests.drop(4) == listOf("roots:top"))
+        check(requests == initialThreadRequests + "roots:top")
         back("搜索当前目录")
     }
 
-    /** 验证长楼翻页和尾部收起。离线失败仅注入第二页，已有正文必须保留在原位置附近。 */
+    /** 两条深层回复同样占展示名额。核对楼尾与最后一条相邻，避免把滚出视口误判为已隐藏。 */
+    private fun checkReplyBatch(total: Int, more: Boolean) {
+        val direct = total - 2
+        val last = "第${direct}条回复"
+        revealComment(last, maxSwipes = 14)
+        revealComment(if (more) "展开更多" else "收起回复")
+        step = "展开到第 ${total} 条后，楼尾应紧随最后一条，不能提前显示下一条"
+        val root = checkNotNull(automation.rootInActiveWindow)
+        check(find(root, last) { true } != null)
+        check(find(root, "听众${101 + direct}") { true } == null)
+        check((find(root, "展开更多") { true } != null) == more)
+        check(find(root, "收起回复") { true } != null)
+    }
+
+    /** 先展开五条，再追加十条，最后显示三条缓存。第二页首次失败，重试不能再追加一批。 */
     private fun commentsMotion(requests: List<String>) {
         openComments()
-        // 1、待展开动效结束，从预览补齐首批。
-        tap("展开 12 条回复")
-        revealComment("查看更多回复")
-        tap("查看更多回复")
-        revealComment("第3条回复")
-        // 第四条带有长文和配图，矮屏可能需要滚动多次才能找到首批末尾。
-        revealComment("第10条回复", maxSwipes = 14)
-        revealComment("查看更多回复")
-        tap("查看更多回复")
-        revealComment("重试")
-        step = "第二页失败仅展示楼内重试，保留第一批末条回复"
-        check(requests == listOf("page", "roots:newest", "replies:100:0", "replies:100:10"))
-        revealComment("第10条回复", forward = false)
-        revealComment("重试")
-        tap("重试")
-        revealComment("第12条回复")
-        step = "楼内重试只请求失败的游标"
-        check(requests.drop(4) == listOf("replies:100:10"))
+        // 1、首批显示五条。第四条直接回复含长文和图片，是平铺后的第六条。
+        revealComment("展开 18 条回复")
+        tap("展开 18 条回复")
+        awaitPlayer("等待主楼补齐首批五条") { "replies:100:0" in requests }
+        checkReplyBatch(5, more = true)
+        check(requests == initialThreadRequests)
 
-        // 2、当前视口在第十二条附近，收起操作来自楼尾，结果必须使主楼重新可见。
-        revealComment("收起回复")
+        // 2、点击时先释放已取回的七条，第二页失败也应保留这十二条。
+        tap("展开更多")
+        revealComment("第10条回复", maxSwipes = 14)
+        revealComment("重试")
+        step = "第二页失败仅展示楼内重试，保留已读回复"
+        val failed = initialThreadRequests + "replies:100:10"
+        check(requests == failed)
+        check(find(checkNotNull(automation.rootInActiveWindow), "第10条回复") { true } != null)
+        tap("重试")
+        checkReplyBatch(15, more = true)
+        step = "楼内重试只请求失败的游标"
+        val complete = failed + "replies:100:10"
+        check(requests == complete)
+        tap("展开更多")
+        checkReplyBatch(18, more = false)
+        check(requests == complete)
+
+        // 3、楼尾收起后自动回到主楼。重新展开保留批次和缓存，不能退回到首批五条。
         tap("收起回复")
         expect("雨声很轻")
-        expect("展开 12 条回复")
+        expect("展开 18 条回复")
         step = "收起长楼后恢复主楼且不刷新整个评论区"
-        check(requests.size == 5 && find(checkNotNull(automation.rootInActiveWindow), "适合夜晚") { true } == null)
+        check(find(checkNotNull(automation.rootInActiveWindow), "适合夜晚") { true } == null)
+        tap("展开 18 条回复")
+        checkReplyBatch(18, more = false)
+        check(requests == complete)
         back("搜索当前目录")
     }
 
@@ -335,7 +463,34 @@ class NavigationSmoke : Instrumentation() {
     private fun commentsCompose(requests: List<String>) {
         openComments()
         expect("写评论")
-        // 1、先在主楼开始回复，取消目标与收起输入面板都不能丢失正文或发送草稿。
+        commentLayout()
+        // 1、拇指原位切换，无须确认。两个请求必须都命中主楼，且各发出一次。
+        commentMenu(writable = true)
+        tap("点赞")
+        step = "主楼单击点赞后应显示取消状态及一个赞"
+        awaitNode("取消点赞") {
+            it.isEnabled && it.isClickable &&
+                (android.os.Build.VERSION.SDK_INT < 30 || it.stateDescription?.toString() == "1 个赞")
+        }
+        tap("取消点赞")
+        val votes = listOf("vote:100:1", "vote:100:0")
+        awaitPlayer("两次单击分别发出点赞与撤销请求") { requests.takeLast(2) == votes }
+        step = "取消点赞后不重复提交或刷新评论"
+        check(requests == listOf("page", "roots:newest") + votes)
+        // 语义树可能仍停留在上一个动画帧，须重读原位置的主楼按钮，不能误用下一楼的点赞键。
+        val rootBounds = android.graphics.Rect()
+        awaitNode("雨声很轻") { true }.getBoundsInScreen(rootBounds)
+        val nextBounds = android.graphics.Rect()
+        awaitNode("听众400") { true }.getBoundsInScreen(nextBounds)
+        step = "撤销后主楼图标恢复未点赞且不显示计数"
+        awaitNode("点赞") { node ->
+            val rect = android.graphics.Rect()
+            node.getBoundsInScreen(rect)
+            node.isEnabled && node.isClickable && rect.centerY() in rootBounds.bottom..nextBounds.top &&
+                (android.os.Build.VERSION.SDK_INT < 30 || node.stateDescription.isNullOrBlank())
+        }
+
+        // 2、先在主楼开始回复，取消目标与收起输入面板都不能丢失正文或发送草稿。
         tap("回复")
         expect("回复 听众100")
         step = "在回复框写入离线草稿"
@@ -354,54 +509,77 @@ class NavigationSmoke : Instrumentation() {
         tap("收起")
         expect("雨声很轻")
 
-        // 2、两楼同时打开。先加载已有二级回复，再对实际子评论作答。
-        revealComment("展开 1 条回复")
-        tap("展开 1 条回复")
-        revealComment("另一楼的回复")
-        revealComment("展开 12 条回复", forward = false)
-        tap("展开 12 条回复")
-        revealComment("展开 1 条回复")
-        tap("展开 1 条回复")
+        // 3、两楼同时打开。已有深层回复可见后，对实际子评论作答。
+        openBothThreads(requests)
         revealComment("二级回复")
         revealComment("适合夜晚", forward = false)
         step = "从子评论正文下方选择回复，避开作者栏的同名文字"
         val body = android.graphics.Rect()
         val button = android.graphics.Rect()
         awaitNode("适合夜晚") { true }.getBoundsInScreen(body)
+        val actionBand = (72 * targetContext.resources.displayMetrics.density).toInt()
         val reply = awaitNode("回复") {
             it.getBoundsInScreen(button)
-            it.isEnabled && it.isClickable && button.centerY() > body.bottom
+            it.isEnabled && it.isClickable && button.centerY() - body.bottom in 1..actionBand
         }
         check(reply.performAction(AccessibilityNodeInfo.ACTION_CLICK))
         expect("回复 听众101")
         awaitNode(COMMENT_DRAFT) { it.isEditable }
-        check(requests == listOf("page", "roots:newest", "replies:101:0"))
+        val beforePost = initialThreadRequests.take(2) + votes + initialThreadRequests.drop(2)
+        check(requests == beforePost)
 
-        // 3、第一次请求模拟超时，重试仍须使用同一个目标和草稿。成功后直接显示新旧回复。
+        // 4、第一次请求模拟超时，重试仍须使用同一个目标和草稿。成功后直接显示新旧回复。
         tap("发送")
         expect("站点响应超时，请重试")
         expect("回复 听众101")
         awaitNode(COMMENT_DRAFT) { it.isEditable }
-        check(requests.drop(3) == listOf("post:101"))
+        check(requests == beforePost + "post:101")
         tap("发送")
         expect("写评论")
         revealComment(COMMENT_DRAFT)
         revealComment("二级回复")
         revealComment("另一楼的回复")
         step = "只重发目标回复，其他楼和当前楼都不应重新请求"
-        check(requests.drop(3) == listOf("post:101", "post:101"))
+        check(requests == beforePost + listOf("post:101", "post:101"))
 
-        // 4、第四条包含长文和配图。只在全文状态下展示图片，收起正文不影响楼层。
-        revealComment("查看更多回复", forward = false)
-        tap("查看更多回复")
+        // 5、第四条包含长文和配图。只在全文状态下展示图片，收起正文不影响楼层。
+        revealComment("展开更多", forward = false)
+        tap("展开更多")
         revealComment("展开全文")
         tap("展开全文")
         revealComment("评论图片")
         revealComment("收起全文")
         tap("收起全文")
-        revealComment("展开全文", forward = false)
-        step = "收起长文后不再展示正文末尾的图片"
+        expect("听众104")
+        expect("展开全文")
+        step = "收起长文后回到本条，末行紧邻底部操作且隐藏末尾图片"
         check(find(checkNotNull(automation.rootInActiveWindow), "评论图片") { true } == null)
+        val label = android.graphics.Rect()
+        val bodyTarget = android.graphics.Rect()
+        awaitNode("展开全文") { true }.getBoundsInScreen(label)
+        awaitNode("展开全文") { it.isClickable }.getBoundsInScreen(bodyTarget)
+        val density = targetContext.resources.displayMetrics.density
+        // 热区在按钮下方补足 48 dp。分开检查实际热区与图标位置，防止误触或多出一行留白。
+        val like = android.graphics.Rect()
+        awaitNode("点赞") { node ->
+            node.getBoundsInScreen(like)
+            node.isClickable && like.centerY() > label.top
+        }
+        step = "全文与点赞互不遮挡，点赞仍有完整点击范围"
+        check(like.top - bodyTarget.bottom in -1..(12 * density).toInt())
+        check(like.height() >= (48 * density).toInt() - 1)
+        // 点赞的读屏说明覆盖整个按钮。用同排三点图标自身的边界核对可见间距。
+        val dots = android.graphics.Rect()
+        awaitNode("更多") { node ->
+            node.getBoundsInScreen(dots)
+            !node.isClickable && dots.centerY() in like.top..like.bottom
+        }
+        step = "末行 $label 和更多图标 $dots"
+        check(dots.centerY() - label.bottom in 1..(20 * density).toInt())
+        // 真正点在最后一行靠下的位置，不使用无障碍直接调用，避免漏掉更多按钮抢点击的问题。
+        val point = automation.executeShellCommand("input tap ${label.centerX()} ${label.top + (16 * density).toInt()}")
+        android.os.ParcelFileDescriptor.AutoCloseInputStream(point).use { it.readBytes() }
+        revealComment("收起全文")
         back("搜索当前目录")
     }
 
@@ -452,6 +630,7 @@ class NavigationSmoke : Instrumentation() {
         expect("雨声很轻")
         step = "临时旧楼已撤销，消息只写回一次，定位不额外遍历分页"
         check(find(checkNotNull(automation.rootInActiveWindow), "旧楼里的回应") { true } == null)
+        check(requests.count { it == "inbox" } == 1)
         check(requests.filter { it.startsWith("read:") } == listOf("read:301"))
         check(requests.filter { it.startsWith("context:") } ==
             listOf("context:301", "context:201", "context:999", "context:801"))
@@ -463,6 +642,7 @@ class NavigationSmoke : Instrumentation() {
     private fun revealComment(label: String, forward: Boolean = true, maxSwipes: Int = 6) {
         step = "在当前楼层查找「$label」"
         val bounds = android.graphics.Rect()
+        val sort = android.graphics.Rect()
         repeat(maxSwipes + 1) { attempt ->
             if (android.os.Build.VERSION.SDK_INT >= 34) automation.clearCache()
             val root = checkNotNull(automation.rootInActiveWindow)
@@ -471,8 +651,11 @@ class NavigationSmoke : Instrumentation() {
             if (attempt == maxSwipes) throw TimeoutException()
             root.getBoundsInScreen(bounds)
             val x = bounds.centerX()
-            val top = bounds.centerY()
             val bottom = bounds.bottom - bounds.height() / 6
+            // 矮横屏只在排序栏下方滑动，单次不越过半个可见列表，防止错过一行高的按钮。
+            val header = find(root, "最新") { true }?.let { it.getBoundsInScreen(sort); sort.bottom } ?: bounds.top
+            val top = maxOf(bounds.centerY(), bottom - (bottom - header) / 2)
+            check(top < bottom)
             val start = if (forward) bottom else top
             val end = if (forward) top else bottom
             val command = automation.executeShellCommand("input swipe $x $start $x $end 380")
