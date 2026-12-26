@@ -61,6 +61,15 @@ class NavigationSmoke : Instrumentation() {
                     verifyAccountRecovery()
                 }
                 "5" -> community(app)
+                "5-guest" -> {
+                    // 在单独的仪器进程中检查上一次退出是否落盘，不能沿用内存中的用户名。
+                    step = "冷启动验证模拟账号已退出"
+                    kotlinx.coroutines.runBlocking { app.account.restore() }
+                    check(app.account.username.value == null)
+                    launchFixture()
+                    tap("我的")
+                    expect("登录 ASMR Moon")
+                }
                 "6" -> {
                     step = "验证周期订阅与等待 Wi-Fi 的独立取消"
                     verifyJobScheduling()

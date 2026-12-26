@@ -64,7 +64,8 @@ class SecureSessionStore(context: Context) : SessionStore {
     /** 登录时原子写入会话与设备摘要，令牌轮换不改变设备，退出同时清除。 */
     private fun persist(token: String?, digest: String?) {
         if (token == null) {
-            prefs.edit { remove("session"); remove("device_digest") }
+            // 账号仓库在 IO 线程调用。退出和失效清理需等写盘结束，避免进程随即终止又恢复旧身份。
+            prefs.edit(commit = true) { remove("session"); remove("device_digest") }
             return
         }
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
