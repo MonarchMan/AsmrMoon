@@ -20,6 +20,7 @@ internal data class Branch(
     val expanded: Boolean = false,
     val loading: Boolean = false,
     val error: String? = null,
+    val request: Any? = null,
 )
 
 /** 页面和账号共同限定一份阅读状态。所有可见数据只在界面协程中更新，离开页面即取消请求。 */
@@ -35,6 +36,13 @@ internal class CommentState(
     var roots by mutableStateOf<List<Comment>>(emptyList())
         private set
     val branches = mutableStateMapOf<Long, Branch>()
+    val fullText = mutableStateMapOf<Long, Boolean>()
+    val deleted = mutableStateMapOf<Long, Boolean>()
+    private var totalDelta by mutableIntStateOf(0)
+    val total get() = session?.rights?.comment_count?.let { (it + totalDelta).coerceAtLeast(0) }
+    var syncFailed by mutableStateOf(false)
+        private set
+    private var syncParent: Long? = null
     var next by mutableStateOf<String?>(null)
         private set
     var failedPage by mutableStateOf(false)
@@ -44,6 +52,7 @@ internal class CommentState(
     var error by mutableStateOf<String?>(null)
         private set
     private var generation = 0
+    private var revision = 0
     private val seen = mutableSetOf<String>()
     private val renewal = Mutex()
 
@@ -58,6 +67,7 @@ internal class CommentState(
             val result = chat.discussion(path, force = refresh || current != null)
             if (version != generation) throw CancellationException()
             session = result
+            totalDelta = 0
             result
         }
 
@@ -75,6 +85,8 @@ internal class CommentState(
     /** 只在屏蔽等确实改变可见范围时丢弃旧数据。 */
     fun reset() {
         generation++
+        fullText.clear()
+        deleted.clear()
         roots = emptyList()
         next = null
         branches.clear()
@@ -89,6 +101,7 @@ internal class CommentState(
         val cursor = if (more) next else null
         if (sort != order || refresh) {
             generation++
+            syncFailed = false
             branches.entries.toList().forEach { (id, branch) ->
                 if (branch.loading) branches[id] = branch.copy(loading = false)
             }
@@ -104,13 +117,15 @@ internal class CommentState(
         error = null
         failedPage = more
         val version = generation
+        val beforeWrite = revision
         scope.launch {
             try {
                 val result = read(version, refresh) { it.list(null, cursor, sort) }
-                if (version != generation) return@launch
+                if (version != generation || revision != beforeWrite) return@launch
                 if (cursor == null) {
                     seen.clear()
                     branches.clear()
+                    deleted.clear()
                 } else seen.add(cursor)
                 val old = if (cursor == null) emptyList() else roots
                 val incoming = result.items.orEmpty().filterNotNull().filter { it.id > 0 }
@@ -118,11 +133,123 @@ internal class CommentState(
                 next = result.next_cursor?.takeIf { it.isNotBlank() && it !in seen }
             } catch (e: Exception) {
                 ensureActive()
-                if (version == generation) error = describe(e)
+                if (version == generation && revision == beforeWrite) error = describe(e)
             } finally {
                 if (version == generation) loading = false
             }
         }
+    }
+
+    /** 发送只执行一次。成功即关闭编辑器，补读失败另给重试入口，不能诱导用户再次发言。 */
+    suspend fun submit(action: String, target: Comment?, text: String) {
+        val version = generation
+        val active = active(version)
+        val posted = active.change(action, target, text)
+        if (version != generation || action == "举报") return
+        // 1、正加载的旧页可能包含修改前的投票数或已删除的评论。保留已有页，允许重试被打断的游标。
+        revision++
+        if (target != null) {
+            // 不影响同时展开的其他楼。替换相关页的实例，使其先前发出的翻页结果不能再写回。
+            val parent = branches.entries.firstOrNull { it.value.page.rows.any { row -> row.id == target.id } }?.key
+            for (id in listOfNotNull(parent, target.id)) {
+                val branch = branches[id] ?: continue
+                if (branch.loading) branches[id] = branch.copy(loading = false)
+            }
+        }
+        when (action) {
+            "发表", "回复" -> {
+                totalDelta++
+                if (target != null) {
+                    val branch = branches[target.id] ?: Branch(ReplyPage.preview(target))
+                    val page = branch.page
+                    branches[target.id] = branch.copy(expanded = true, error = null,
+                        page = if (posted == null) page else page.copy(rows = (listOf(posted) + page.rows).distinctBy { it.id }))
+                    replace(target.id) { it.copy(reply_count = it.reply_count + 1) }
+                } else if (posted != null) {
+                    roots = (listOf(posted) + roots).distinctBy { it.id }
+                    scroll.requestScrollToItem(0)
+                }
+                if (posted == null) syncPosted(target?.id)
+            }
+            "赞", "踩" -> target?.let { voted ->
+                val choice = if (action == "赞") 1 else -1
+                val vote = if (voted.my_vote == choice) 0 else choice
+                replace(voted.id) { row ->
+                    row.copy(my_vote = vote, up = adjusted(row.up, row.my_vote, vote, 1),
+                        down = adjusted(row.down, row.my_vote, vote, -1))
+                }
+            }
+            "删除" -> target?.let { remove(it) }
+        }
+    }
+
+    /** 站点允许撤销与切换投票，单个计数始终非负。 */
+    private fun adjusted(count: Int, from: Int, to: Int, kind: Int): Int =
+        (count - (if (from == kind) 1 else 0) + (if (to == kind) 1 else 0)).coerceAtLeast(0)
+
+    /** 只替换当前可见来源中的一项。已打开的父楼以自己的分页为准，不再回读原始预览。 */
+    private fun replace(id: Long, update: (Comment) -> Comment?) {
+        fun List<Comment>.updated() = mapNotNull { if (it.id == id) update(it) else it }
+        if (roots.any { it.id == id }) roots = roots.updated()
+        else branches.entries.firstOrNull { (_, branch) -> branch.page.rows.any { it.id == id } }?.let { (parent, branch) ->
+            branches[parent] = branch.copy(page = branch.page.copy(rows = branch.page.rows.updated()))
+        }
+    }
+
+    /** 删除有后续讨论的父项时保留占位，避免其他人的回复一并消失。 */
+    private fun remove(item: Comment) {
+        totalDelta--
+        fullText.remove(item.id)
+        val own = branches[item.id]?.page ?: ReplyPage.preview(item)
+        if (own.hasMore || own.rows.isNotEmpty()) {
+            deleted[item.id] = true
+            replace(item.id) { it.copy(author = null, html = null, can = null) }
+            return
+        }
+        val parent = branches.entries.firstOrNull { it.value.page.rows.any { row -> row.id == item.id } }?.key
+        branches.remove(item.id)
+        replace(item.id) { null }
+        if (parent != null) {
+            replace(parent) {
+                it.copy(reply_count = (it.reply_count - 1).coerceAtLeast(0),
+                    children = it.children?.filterNotNull()?.filterNot { child -> child.id == item.id },
+                    more_children = if (branches[parent]?.page?.hasMore == true) it.more_children else 0)
+            }
+            if (branches[parent]?.page?.let { it.rows.isEmpty() && !it.hasMore } == true) branches.remove(parent)
+        }
+    }
+
+    /** 服务端有时只确认收件。补读首批并合并到既有分页，不能把待审核内容伪装成可见的评论。 */
+    private fun syncPosted(parent: Long?) {
+        val version = generation
+        val beforeWrite = revision
+        syncFailed = false
+        syncParent = parent
+        scope.launch {
+            try {
+                val page = read(version) { it.list(parent, null, order, force = true) }
+                if (generation != version || revision != beforeWrite) return@launch
+                if (parent == null) {
+                    val incoming = page.items.orEmpty().filterNotNull().filter { it.id > 0 }
+                    roots = (incoming + roots).distinctBy { it.id }
+                    if (seen.isEmpty()) next = page.next_cursor?.takeIf(String::isNotBlank)
+                } else {
+                    val branch = branches[parent] ?: return@launch
+                    val fresh = ReplyPage(emptyList(), null, true).merge(parent, page)
+                    val all = (fresh.rows + branch.page.rows).distinctBy { it.id }
+                    val base = if (branch.page.rows.size > fresh.rows.size) branch.page else fresh
+                    branches[parent] = branch.copy(page = base.copy(rows = all), error = null)
+                }
+            } catch (e: Exception) {
+                ensureActive()
+                if (version == generation && revision == beforeWrite) syncFailed = true
+            }
+        }
+    }
+
+    /** 仅补读，不再提交正文和附件。 */
+    fun retrySync() {
+        if (syncFailed) syncPosted(syncParent)
     }
 
     /** 2、站点有预览时立即展示，没有预览时才自动请求直接回复首页。 */
@@ -136,18 +263,19 @@ internal class CommentState(
     fun moreReplies(id: Long) {
         val branch = branches[id] ?: return
         if (branch.loading || !branch.page.hasMore) return
-        branches[id] = branch.copy(loading = true, error = null)
+        val request = Any()
+        branches[id] = branch.copy(loading = true, error = null, request = request)
         val version = generation
         scope.launch {
             try {
                 val response = read(version) { it.list(id, branch.page.next, order) }
                 if (version != generation) return@launch
-                val current = branches[id] ?: return@launch
+                val current = branches[id]?.takeIf { it.loading && it.request === request } ?: return@launch
                 branches[id] = current.copy(page = branch.page.merge(id, response), loading = false)
             } catch (e: Exception) {
                 ensureActive()
                 if (version == generation) {
-                    val current = branches[id] ?: return@launch
+                    val current = branches[id]?.takeIf { it.loading && it.request === request } ?: return@launch
                     branches[id] = current.copy(loading = false, error = describe(e))
                 }
             }

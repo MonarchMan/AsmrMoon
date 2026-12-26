@@ -38,6 +38,7 @@ fun Comments(chat: CommentRepository, path: String, signedIn: Boolean, focusId: 
     var card by remember { mutableStateOf<String?>(null) }
     var action by remember { mutableStateOf("") }
     var target by remember { mutableStateOf<Comment?>(null) }
+    val draft = remember(state) { CommentDraft() }
     LaunchedEffect(state) { state.load() }
     val writable = signedIn && current != null && current.rights.writable(current.enabled)
     val rows by remember(state) {
@@ -52,7 +53,11 @@ fun Comments(chat: CommentRepository, path: String, signedIn: Boolean, focusId: 
             CommentContext(chat, path, current, id, { state.session = it }) { anchor = null; onContextClosed() }
         } }
         if (action.isNotEmpty() && writable) {
-            Editor(current, action, target, prepare, { action = "" }, { action = ""; state.reset() })
+            Editor(current, action, target, draft, prepare,
+                cancelReply = { target = null; action = "发表" },
+                close = { action = ""; target = null },
+                submit = state::submit,
+                done = { action = ""; target = null })
         }
         card?.let { uuid ->
             UserCard(current, uuid, { card = null }) { card = null; state.reset() }
@@ -93,12 +98,15 @@ fun Comments(chat: CommentRepository, path: String, signedIn: Boolean, focusId: 
     }
 
     // 2、排序仅作用于主楼。只读说明随列表滚动，为横屏和大字保留正文空间。
-    FullPage(close, "评论 · ${current?.rights?.comment_count ?: "…"}", actions = {
+    FullPage(close, "评论 · ${state.total ?: "…"}", actions = {
         if (writable) TextButton({ target = null; action = "发表" }) { Text("写评论") }
     }) {
         Column {
             SegmentedPicker(CommentOrder.entries.map { it.title }, state.order.ordinal) { index ->
                 if (index != state.order.ordinal) state.load(sort = CommentOrder.entries[index])
+            }
+            if (state.syncFailed) {
+                TextButton(state::retrySync) { Text("已发送，点此重新加载评论") }
             }
             RefreshArea(state.loading && !state.failedPage, {
                 if (!state.loading) state.load(refresh = true, more = state.error != null && state.failedPage)
@@ -131,7 +139,10 @@ fun Comments(chat: CommentRepository, path: String, signedIn: Boolean, focusId: 
                                         color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = .45f))
                                     CommentRow(item, row.reply, branch?.expanded == true, count, signedIn, writable,
                                         path, onToggle = { toggle(item) }, onCard = { card = it },
-                                        onContext = { anchor = it }, onAction = { target = item; action = it })
+                                        onContext = { anchor = it }, onAction = { target = item; action = it },
+                                        fullText = state.fullText[item.id] == true,
+                                        onTextToggle = { state.fullText[item.id] = state.fullText[item.id] != true },
+                                        deleted = item.id in state.deleted)
                                 }
                             }
                             is ThreadRow.Footer -> state.branches[row.parent]?.let { branch ->

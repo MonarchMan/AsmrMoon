@@ -1,5 +1,6 @@
 package dev.asmrmoon.data.remote
 
+import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import dev.asmrmoon.data.remote.dto.CommentPage
 import dev.asmrmoon.data.remote.dto.PageRights
@@ -29,8 +30,9 @@ interface ChatApi {
     @Multipart
     @POST("images")
     suspend fun image(@Header("Authorization") auth: String, @Part file: okhttp3.MultipartBody.Part): ResponseBody<JsonObject>
+    /** 站点可能只确认成功，也可能直接返回评论或将其放在 data.comment 中。 */
     @POST("comments")
-    suspend fun publish(@Header("Authorization") auth: String, @Body body: PostComment): ResponseBody<Any>
+    suspend fun publish(@Header("Authorization") auth: String, @Body body: PostComment): ResponseBody<JsonElement>
     @PUT("comments/{id}/vote")
     suspend fun vote(@Header("Authorization") auth: String, @Path("id") id: Long, @Body vote: Vote): ResponseBody<Any>
     @DELETE("comments/{id}")

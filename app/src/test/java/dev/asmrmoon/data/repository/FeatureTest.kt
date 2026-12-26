@@ -299,6 +299,100 @@ class FeatureTest {
         assertEquals("/api/v1/comments/22/vote", requests[2].path)
     }
 
+    @Test fun publishAcceptsDirectAndWrappedCommentsIncludingImageOnlyReplies() = runBlocking {
+        prepare(true)
+        val room = chat.discussion("/test")
+        community.ok("""{"id":5,"html":"<p>晚安</p>"}""")
+        val root = requireNotNull(room.change("发表", null, "晚安"))
+        assertEquals(5L, root.id)
+        community.ok("""{"comment":{"id":7,"parent_id":5,"html":"<p><img src='https://asmrmoon.com/sample.jpg'></p>"}}""")
+        val reply = requireNotNull(room.change("回复", root, "图片"))
+        assertEquals(7L, reply.id)
+        assertEquals(root.id, reply.parent_id)
+        assertEquals(3, community.requestCount)
+    }
+
+    /** 已确认的发布不因回显缺失、类型异常或楼层错误而重发。 */
+    @Test fun publishWithoutVerifiedRowReturnsNullAndNeverResends() = runBlocking {
+        prepare(true)
+        val room = chat.discussion("/test")
+        val root = Comment(5, null, null, 0, null, null, 0, 0, 0)
+        val payloads = listOf(
+            "null", "true", "7", "[]", "{}", """{"id":6,"html":"缺失父楼"}""",
+            """{"comment":{"id":6,"parent_id":9,"html":"其他楼"}}""",
+            """{"id":0,"parent_id":5,"html":"编号无效"}""",
+            """{"id":5,"parent_id":5,"html":"自引用"}""",
+            """{"id":6,"parent_id":5,"html":"<p>&nbsp;<br></p>"}""",
+            """{"id":6,"parent_id":5,"html":"<img src='https://invalid.example/sample.jpg'>"}""",
+            """{"id":6,"parent_id":5,"html":"有文字","author":[]}""",
+        )
+        for (payload in payloads) {
+            community.ok(payload)
+            assertNull(payload, room.change("回复", root, "回复"))
+        }
+        assertEquals(1 + payloads.size, community.requestCount)
+    }
+
+    /** 举报和失败不改变页面内容，投票仅更新主列表和所在父楼，并使当前作品下次打开时重建会话。 */
+    @Test fun voteEvictsOnlyRelevantPagesAndReportDoesNotEvict() = runBlocking {
+        repeat(2) {
+            site.ok("""{"ticket":"page","expires_at":4102444800}""")
+            site.ok("""{"comment_provider":"moonchat","comment_enabled":"true"}""")
+            community.ok("""{"can_comment":true}""")
+        }
+        val other = chat.discussion("/other")
+        val room = chat.discussion("/test")
+        val target = Comment(3, null, null, 0, null, null, 0, 0, 0, parent_id = 2)
+        suspend fun read(parent: Long?) = room.list(parent, null, CommentOrder.TOP)
+        repeat(4) { community.ok("""{"items":[]}""") }
+        val roots = read(null)
+        val parent = read(2)
+        val own = read(3)
+        val unrelated = read(4)
+        community.ok("null")
+        assertNull(room.change("举报", target, "示例"))
+        community.enqueue(MockResponse().setBody("""{"code":401}"""))
+        val failure = runCatching { room.change("赞", target, "") }.exceptionOrNull()
+        assertEquals(401, (failure as SiteError).status)
+        assertEquals(8, community.requestCount)
+        assertSame(room, chat.discussion("/test"))
+        assertSame(roots, read(null))
+        assertSame(parent, read(2))
+        community.ok("null")
+        assertNull(room.change("赞", target, ""))
+        repeat(2) { community.ok("""{"items":[]}""") }
+        assertSame(unrelated, read(4))
+        assertSame(own, read(3))
+        assertNotSame(roots, read(null))
+        assertNotSame(parent, read(2))
+        assertSame(other, chat.discussion("/other"))
+        site.ok("""{"comment_provider":"moonchat","comment_enabled":"true"}""")
+        community.ok("""{"can_comment":true}""")
+        assertNotSame(room, chat.discussion("/test"))
+        assertEquals(12, community.requestCount)
+    }
+
+    @Test fun publishingAndDeletingAffectTargetAndParentButNotSibling() = runBlocking {
+        site.ok("""{"ticket":"page","expires_at":4102444800}""")
+        site.ok("""{"comment_provider":"moonchat","comment_enabled":"true"}""")
+        community.ok("""{"can_comment":true}""")
+        val room = chat.discussion("/test")
+        val target = Comment(3, null, null, 0, null, Permissions(true), 0, 0, 0, parent_id = 2, root_id = 1)
+        suspend fun read(parent: Long) = room.list(parent, null, CommentOrder.NEWEST)
+        repeat(4) { community.ok("""{"items":[]}""") }
+        val sibling = read(4)
+        var previous = (1L..3L).map { read(it) }
+        for (action in listOf("回复", "删除")) {
+            community.ok("null")
+            assertNull(room.change(action, target, "示例"))
+            repeat(3) { community.ok("""{"items":[]}""") }
+            assertSame(sibling, read(4))
+            val updated = (1L..3L).map { read(it) }
+            updated.indices.forEach { assertNotSame(previous[it], updated[it]) }
+            previous = updated
+        }
+    }
+
     @Test fun recentCommentsRequireExplicitCommunityAdmin() {
         val ordinary = Feed.entries - Feed.RECENT
         assertEquals(ordinary, communityFeeds(null))

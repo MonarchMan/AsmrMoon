@@ -52,6 +52,7 @@ class NavigationSmoke : Instrumentation() {
                 "comments-data" -> app.verifyCommentData { step = it }
                 "comments-inline" -> app.withCommentFixture(::commentsInline)
                 "comments-motion" -> app.withCommentFixture(::commentsMotion, failSecondPage = true)
+                "comments-compose" -> app.withCommentFixture(::commentsCompose, writable = true)
                 "local-migration" -> app.verifyLibraryMigration(context.assets) { step = it }
                 "local-playback", "local-restore", "local-library", "local-library-restore" -> {
                     // 只在显式选择时访问通过系统选择器授权给验收包的两份静音样本。
@@ -326,6 +327,80 @@ class NavigationSmoke : Instrumentation() {
         expect("展开 12 条回复")
         step = "收起长楼后恢复主楼且不刷新整个评论区"
         check(requests.size == 5 && find(checkNotNull(automation.rootInActiveWindow), "适合夜晚") { true } == null)
+        back("搜索当前目录")
+    }
+
+    /** 可写评论只运行在无网络权限的隔离包，目标和正文由站点替身再次校验。 */
+    private fun commentsCompose(requests: List<String>) {
+        openComments()
+        expect("写评论")
+        // 1、先在主楼开始回复，取消目标与收起输入面板都不能丢失正文或发送草稿。
+        tap("回复")
+        expect("回复 听众100")
+        step = "在回复框写入离线草稿"
+        // 获得焦点后部分系统把浮动标签与可编辑节点分开，优先使用当前面板自己的输入焦点。
+        val editor = automation.rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+            ?.takeIf { it.packageName?.toString() == targetContext.packageName && it.isEditable && it.isEnabled }
+            ?: awaitNode("评论内容") { it.isEditable && it.isEnabled }
+        check(editor.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply {
+            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, COMMENT_DRAFT)
+        }))
+        awaitNode(COMMENT_DRAFT) { it.isEditable }
+        tap("取消回复")
+        step = "取消回复后保留正文并解除原目标"
+        awaitNode(COMMENT_DRAFT) { it.isEditable }
+        check(find(checkNotNull(automation.rootInActiveWindow), "取消回复") { true } == null)
+        tap("收起")
+        expect("雨声很轻")
+
+        // 2、两楼同时打开。先加载已有二级回复，再对实际子评论作答。
+        revealComment("展开 1 条回复")
+        tap("展开 1 条回复")
+        revealComment("另一楼的回复")
+        revealComment("展开 12 条回复", forward = false)
+        tap("展开 12 条回复")
+        revealComment("展开 1 条回复")
+        tap("展开 1 条回复")
+        revealComment("二级回复")
+        revealComment("适合夜晚", forward = false)
+        step = "从子评论正文下方选择回复，避开作者栏的同名文字"
+        val body = android.graphics.Rect()
+        val button = android.graphics.Rect()
+        awaitNode("适合夜晚") { true }.getBoundsInScreen(body)
+        val reply = awaitNode("回复") {
+            it.getBoundsInScreen(button)
+            it.isEnabled && it.isClickable && button.centerY() > body.bottom
+        }
+        check(reply.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+        expect("回复 听众101")
+        awaitNode(COMMENT_DRAFT) { it.isEditable }
+        check(requests == listOf("page", "roots:newest", "replies:101:0"))
+
+        // 3、第一次请求模拟超时，重试仍须使用同一个目标和草稿。成功后直接显示新旧回复。
+        tap("发送")
+        expect("站点响应超时，请重试")
+        expect("回复 听众101")
+        awaitNode(COMMENT_DRAFT) { it.isEditable }
+        check(requests.drop(3) == listOf("post:101"))
+        tap("发送")
+        expect("写评论")
+        revealComment(COMMENT_DRAFT)
+        revealComment("二级回复")
+        revealComment("另一楼的回复")
+        step = "只重发目标回复，其他楼和当前楼都不应重新请求"
+        check(requests.drop(3) == listOf("post:101", "post:101"))
+
+        // 4、第四条包含长文和配图。只在全文状态下展示图片，收起正文不影响楼层。
+        revealComment("查看更多回复", forward = false)
+        tap("查看更多回复")
+        revealComment("展开全文")
+        tap("展开全文")
+        revealComment("评论图片")
+        revealComment("收起全文")
+        tap("收起全文")
+        revealComment("展开全文", forward = false)
+        step = "收起长文后不再展示正文末尾的图片"
+        check(find(checkNotNull(automation.rootInActiveWindow), "评论图片") { true } == null)
         back("搜索当前目录")
     }
 
@@ -964,7 +1039,7 @@ class NavigationSmoke : Instrumentation() {
                 val clickedAt = SystemClock.uptimeMillis()
                 idle()
                 // Compose 若尚未派发首个事件，系统可能立即报告空闲。评论过渡至少等到动画尾帧。
-                if (stage == "comments-inline" || stage == "comments-motion") {
+                if (stage?.startsWith("comments-") == true) {
                     val remaining = clickedAt + 300 - SystemClock.uptimeMillis()
                     if (remaining > 0) SystemClock.sleep(remaining)
                 }

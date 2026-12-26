@@ -1,7 +1,6 @@
 package dev.asmrmoon.data.repository
 
 import dev.asmrmoon.data.cache.MINUTE
-import dev.asmrmoon.data.cache.MemoryCache
 import dev.asmrmoon.data.cache.Timed
 import dev.asmrmoon.data.remote.dto.CommentPage
 import dev.asmrmoon.model.CommentOrder
@@ -15,7 +14,8 @@ internal class CommentPages {
     /** 回复接口的排序固定，切换顶层排序不重复获取同一页回复。 */
     private data class Key(val parent: Long?, val cursor: String?, val order: CommentOrder?)
 
-    private val saved = MemoryCache<Key, CommentPage>(12)
+    // 分页需要按父楼同时移除全部游标。保留最近读取的 12 页，和进行中的请求共用一把锁。
+    private val saved = LinkedHashMap<Key, Timed<CommentPage>>(16, .75f, true)
     private val pending = mutableMapOf<Key, CompletableDeferred<CommentPage>>()
 
     /** 同页请求共享一次结果。发起方取消时，由仍在等待的调用方接替，网络错误则交给界面重试。 */
@@ -33,7 +33,7 @@ internal class CommentPages {
             var owner = false
             val request = synchronized(this) {
                 pending[key] ?: run {
-                    if (!force) saved.get(key)?.takeIf { it.fresh(2 * MINUTE) }?.let { return it.value }
+                    if (!force) saved[key]?.takeIf { it.fresh(2 * MINUTE) }?.let { return it.value }
                     owner = true
                     CompletableDeferred<CommentPage>().also { pending[key] = it }
                 }
@@ -53,7 +53,8 @@ internal class CommentPages {
                 synchronized(this) {
                     if (pending[key] === request) {
                         pending.remove(key)
-                        saved.put(key, Timed(result))
+                        saved[key] = Timed(result)
+                        if (saved.size > 12) saved.remove(saved.keys.first())
                     }
                 }
                 request.complete(result)
@@ -66,7 +67,14 @@ internal class CommentPages {
         }
     }
 
-    /** 已经发出的请求可以交付给原调用方，后续请求不能复用写操作之前的内容。 */
+    /** 主列表含回复预览和计数，所有排序均失效。楼内只清除涉及变更的父楼，迟到的旧页不可回填。 */
+    @Synchronized fun invalidate(parents: Set<Long>) {
+        fun affected(key: Key) = key.parent == null || key.parent in parents
+        pending.keys.removeAll(::affected)
+        saved.keys.removeAll(::affected)
+    }
+
+    /** 屏蔽操作影响整页的可见性，所有楼层均须重读。 */
     @Synchronized fun clear() {
         pending.clear()
         saved.clear()

@@ -39,10 +39,10 @@ class CommentStateTest {
         requireNotNull(community.takeRequest(3, TimeUnit.SECONDS))
     }
 
-    private suspend fun CoroutineScope.open(): CommentState {
+    private suspend fun CoroutineScope.open(writable: Boolean = false): CommentState {
         site.ok("""{"ticket":"sample","expires_at":4102444800}""")
-        site.ok("""{"comment_provider":"moonchat","comment_enabled":"false"}""")
-        community.ok("""{"can_comment":false}""")
+        site.ok("""{"comment_provider":"moonchat","comment_enabled":"$writable"}""")
+        community.ok("""{"can_comment":$writable,"comment_count":5}""")
         community.ok("""{"items":[{"id":1,"reply_count":2,"children":[{"id":11,"parent_id":1}]},
             {"id":2,"reply_count":1}],"next_cursor":"roots"}""")
         val state = CommentState(chat, "/test", this)
@@ -51,6 +51,52 @@ class CommentStateTest {
         request()
         assertEquals("newest", request().requestUrl!!.queryParameter("sort"))
         return state
+    }
+
+    @Test fun postingUnderReplyKeepsSiblingAndUpdatesOnlyTarget() = runBlocking {
+        val state = open(writable = true)
+        state.toggle(state.roots.first())
+        val target = state.branches.getValue(1).page.rows.single()
+        community.ok("""{"comment":{"id":31,"html":"<p>已收到</p>","parent_id":11,"can":{"delete":true}}}""")
+        state.submit("回复", target, "已收到")
+        assertEquals("POST", request().method)
+        assertEquals(6, state.total)
+        assertTrue(state.branches.getValue(11).expanded)
+        val row = state.branches.getValue(11).page.rows.single()
+        assertEquals(31L, row.id)
+        assertEquals(1, state.branches.getValue(1).page.rows.single().reply_count)
+        community.ok("null")
+        state.submit("赞", row, "")
+        assertEquals("PUT", request().method)
+        val voted = state.branches.getValue(11).page.rows.single()
+        assertEquals(1, voted.my_vote)
+        assertEquals(1, voted.up)
+        community.ok("null")
+        state.submit("删除", voted, "")
+        assertEquals("DELETE", request().method)
+        assertNull(state.branches[11])
+        assertEquals(5, state.total)
+        assertEquals(0, state.branches.getValue(1).page.rows.single().reply_count)
+        assertEquals("roots", state.next)
+        assertEquals(5, community.requestCount)
+    }
+
+    @Test fun emptyPublishResultRetriesReadingButNeverPostsTwice() = runBlocking {
+        val state = open(writable = true)
+        community.ok("null")
+        community.enqueue(MockResponse().setResponseCode(503))
+        state.submit("回复", state.roots.first(), "这段很好")
+        settle()
+        assertEquals("POST", request().method)
+        assertEquals("/comments/1/replies", request().requestUrl!!.encodedPath)
+        assertTrue(state.syncFailed)
+        community.ok("""{"items":[{"id":13,"parent_id":1},{"id":11,"parent_id":1}]}""")
+        state.retrySync()
+        settle()
+        assertEquals("GET", request().method)
+        assertFalse(state.syncFailed)
+        assertEquals(listOf(13L, 11L), state.branches.getValue(1).page.rows.map { it.id })
+        assertEquals(5, community.requestCount)
     }
 
     @Test fun twoBranchesLoadConcurrentlyAndMergeOnce() = runBlocking {

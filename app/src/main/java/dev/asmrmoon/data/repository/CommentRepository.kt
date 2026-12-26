@@ -1,5 +1,7 @@
 package dev.asmrmoon.data.repository
 
+import com.google.gson.Gson
+import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import dev.asmrmoon.data.cache.MINUTE
 import dev.asmrmoon.data.cache.MemoryCache
@@ -70,7 +72,10 @@ class CommentRepository(private val site: AsmrMoonApi, http: OkHttpClient,
         val rights = chat.page(ticket.authorization).checked()
         val settings = site.settings().checked()
         // 2、清理前发出的请求不再参与后续会话的缓存。
-        val room = Discussion(chat, ticket.authorization, rights, settings.commentsEnabled(), path, ticket.expires) { threads.clear() }
+        val room = Discussion(chat, ticket.authorization, rights, settings.commentsEnabled(), path, ticket.expires) { all ->
+            // 屏蔽会影响所有作品。普通写操作只让当前作品下次打开时重读权限与评论总数。
+            if (all) threads.clear() else threads.put(path, Timed(null))
+        }
         synchronized(threads) {
             if (threads.get(path) === reservation) threads.put(path, Timed(room))
         }
@@ -143,7 +148,7 @@ class CommentRepository(private val site: AsmrMoonApi, http: OkHttpClient,
 }
 
 class Discussion(private val api: ChatApi, private val auth: String, val rights: PageRights, val enabled: Boolean,
-    private val path: String, private val expires: Long = Long.MAX_VALUE, private val invalidate: () -> Unit = {}) {
+    private val path: String, private val expires: Long = Long.MAX_VALUE, private val invalidate: (Boolean) -> Unit = {}) {
     private val pages = CommentPages()
     fun valid() = expires > System.currentTimeMillis() / 1000 + 60
     /** 顶层按排序分别缓存。只刷新指定父楼和游标时，其他楼层仍可复用原分页。 */
@@ -170,7 +175,7 @@ class Discussion(private val api: ChatApi, private val auth: String, val rights:
         val result = if (blocked) api.block(auth, uuid) else api.unblock(auth, uuid)
         if (result.code != 200) throw SiteError(result.code)
         pages.clear()
-        invalidate()
+        invalidate(true)
     }
     internal suspend fun mentions(query: String): List<Mention> {
         if (!rights.writable(enabled)) throw SiteError(403)
@@ -191,7 +196,8 @@ class Discussion(private val api: ChatApi, private val auth: String, val rights:
         return chatImage(result.text("url")) ?: throw SiteError(502)
     }
     suspend fun emoji() = api.emoji().checked()
-    suspend fun change(action: String, item: Comment?, text: String) {
+    /** 每次确认只提交一次。发布成功后可返回已核实的正文；其余成功响应由界面局部更新或补读。 */
+    suspend fun change(action: String, item: Comment?, text: String): Comment? {
         if (!rights.writable(enabled)) throw SiteError(403)
         val response = when (action) {
             "发表", "回复" -> {
@@ -211,9 +217,42 @@ class Discussion(private val api: ChatApi, private val auth: String, val rights:
             else -> error("Unknown action")
         }
         if (response.code !in 200..299) throw SiteError(response.code)
-        pages.clear()
-        invalidate()
+        // 1、举报不会改变可见评论。投票影响所在列表，新增或删除还会改变本楼回复与根楼计数。
+        if (action == "举报") return null
+        val affected = buildSet {
+            item?.parent_id?.let { add(it) }
+            if (item != null && action != "赞" && action != "踩") {
+                add(item.id)
+                item.root_id?.let { add(it) }
+            }
+        }
+        pages.invalidate(affected)
+        invalidate(false)
+        // 2、成功确认和回显数据分别处理。响应不完整时只补读，不能因解析失败重复发表。
+        return if (action == "发表" || action == "回复") publishedComment(response.data as? JsonElement, item?.id) else null
     }
+}
+
+private val commentDecoder = Gson()
+
+/** 只回显归属明确且能实际展示的评论。图片回复沿用正文渲染时的站点地址限制。 */
+private fun publishedComment(data: JsonElement?, parent: Long?): Comment? {
+    val body = data?.takeIf { it.isJsonObject }?.asJsonObject ?: return null
+    val raw = if (body.has("comment")) body.child("comment") ?: return null else body
+    val id = raw.text("id")?.toLongOrNull() ?: return null
+    if (id <= 0 || id == parent) return null
+    val html = raw.get("html")?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString ?: return null
+    val row = try {
+        commentDecoder.fromJson(raw, Comment::class.java)
+    } catch (_: RuntimeException) {
+        return null
+    }
+    if (row.id != id || row.parent_id != parent || (parent == null && row.depth > 0)) return null
+    val source = html.take(32_000)
+    val text = source.replace(Regex("<[^<>]*>"), "").replace("&nbsp;", " ", ignoreCase = true)
+    if (text.isNotBlank()) return row
+    val image = Regex("""<img\b[^<>]*?\bsrc=["']([^"'<>]+)["'][^<>]*>""", RegexOption.IGNORE_CASE)
+    return row.takeIf { image.findAll(source).take(16).any { chatImage(it.groupValues[1]) != null } }
 }
 
 fun JsonObject.text(vararg fields: String): String? = fields.firstNotNullOfOrNull { key ->

@@ -53,13 +53,18 @@ internal fun Modifier.threadSurface(reply: Boolean): Modifier {
 internal fun CommentRow(
     item: Comment, reply: Boolean, expanded: Boolean, count: Int, signedIn: Boolean, writable: Boolean,
     path: String, onToggle: () -> Unit, onCard: (String) -> Unit, onContext: (Long) -> Unit, onAction: (String) -> Unit,
+    fullText: Boolean, onTextToggle: () -> Unit, deleted: Boolean,
 ) {
     Column(Modifier.fillMaxWidth().threadSurface(reply).padding(top = 4.dp)) {
-        CommentHeader(item, reply, signedIn, onCard)
-        ProvideTextStyle(MaterialTheme.typography.bodyLarge.copy(
-            fontSize = if (reply) 15.sp else 16.sp, lineHeight = if (reply) 22.sp else 24.sp,
-        )) {
-            CommentBody(item.html)
+        if (deleted) {
+            Text("此评论已删除", Modifier.padding(vertical = 8.dp), color = colors.onSurfaceVariant)
+        } else {
+            CommentHeader(item, reply, signedIn, onCard)
+            ProvideTextStyle(MaterialTheme.typography.bodyLarge.copy(
+                fontSize = if (reply) 15.sp else 16.sp, lineHeight = if (reply) 22.sp else 24.sp,
+            )) {
+                ThreadBody(item.html, reply, fullText, onTextToggle)
+            }
         }
         // 大字体下操作换行，避免横向滑动才能找到「更多」。
         FlowRow(Modifier.fillMaxWidth()) {
@@ -70,8 +75,8 @@ internal fun CommentRow(
                     Text(if (expanded) "收起回复" else "展开 ${count} 条回复")
                 }
             }
-            if (writable) CommentButton("回复") { onAction("回复") }
-            CommentMenu(item, writable, path, onContext, onAction)
+            if (writable && !deleted) CommentButton("回复") { onAction("回复") }
+            if (!deleted) CommentMenu(item, writable, path, onContext, onAction)
         }
     }
 }

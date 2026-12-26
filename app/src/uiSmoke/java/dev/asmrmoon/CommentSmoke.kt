@@ -8,8 +8,12 @@ import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import okhttp3.Request
+import okio.Buffer
 import org.json.JSONArray
 import org.json.JSONObject
+
+/** 写入验收只允许固定文字，站点替身拒绝其他内容或错误的回复对象。 */
+const val COMMENT_DRAFT = "窗边的雨声很动听"
 
 /** 仅在独立评论用例启用。手写站点字段，避免用同一套模型序列化和反序列化掩盖字段拼写错误。 */
 internal class CommentFixture(private val writable: Boolean = false, private val failSecondPage: Boolean = false) {
@@ -19,7 +23,7 @@ internal class CommentFixture(private val writable: Boolean = false, private val
     /** 多楼并存，第一楼的预览与完整首页重叠，第四条直接回复同时包含长文和站点配图。 */
     private data class Row(val id: Int, val parent: Int?, val text: String)
 
-    private val rows = listOf(
+    private val rows = CopyOnWriteArrayList(listOf(
         Row(100, null, "雨声很轻"),
         Row(101, 100, "适合夜晚"),
         Row(102, 100, "也喜欢这一段"),
@@ -32,7 +36,7 @@ internal class CommentFixture(private val writable: Boolean = false, private val
         val extra = if (number == 4) "雨落在窗边。".repeat(45) +
             """<img src="https://asmrmoon.com/sample.png">""" else ""
         Row(100 + number, 100, "第${number}条回复$extra")
-    }
+    })
 
     /** 父链从根到直接父项，和定位接口返回的 ancestors 保持一致。 */
     private fun Row.ancestors(): List<Row> =
@@ -59,6 +63,20 @@ internal class CommentFixture(private val writable: Boolean = false, private val
         }
     }
 
+    /** 前一次失败不写入数据，第二次返回站点格式的完整新回复；不给非验收目标提供写接口。 */
+    private fun publish(request: Request): String {
+        val buffer = Buffer()
+        request.body?.writeTo(buffer)
+        val payload = JSONObject(buffer.readUtf8())
+        if (payload.optInt("parent_id") != 101 || payload.optString("content") != COMMENT_DRAFT)
+            throw IOException("回复对象或草稿不匹配")
+        requests.add("post:101")
+        if (requests.count { it == "post:101" } == 1) throw java.net.SocketTimeoutException()
+        val published = Row(601, 101, COMMENT_DRAFT)
+        rows.addIfAbsent(published)
+        return JSONObject().put("comment", published.json()).toString()
+    }
+
     /** 校验站点请求约定，计数只保存排序、父编号和固定分页位置，不收集鉴权信息。 */
     fun respond(request: Request): String? {
         val url = request.url
@@ -68,8 +86,10 @@ internal class CommentFixture(private val writable: Boolean = false, private val
             "/api/moonchat/ticket" -> return """{"ticket":"fixture","expires_at":4096000000}"""
         }
         if (endpoint != "/api/v1/page" && !endpoint.startsWith("/api/v1/comments")) return null
-        if (url.host != "moonchat.asmrmoon.com" || request.header("Authorization") != "Bearer fixture" ||
-            request.method != "GET") throw IOException("评论验收请求不符合预期")
+        if (url.host != "moonchat.asmrmoon.com" || request.header("Authorization") != "Bearer fixture")
+            throw IOException("评论验收请求不符合预期")
+        if (writable && endpoint == "/api/v1/comments" && request.method == "POST") return publish(request)
+        if (request.method != "GET") throw IOException("不支持的评论操作")
         if (endpoint == "/api/v1/page") {
             requests.add("page")
             return """{"can_comment":true,"comment_count":${rows.size},"settings":{"allow_images":true}}"""
@@ -111,14 +131,16 @@ internal class CommentFixture(private val writable: Boolean = false, private val
 }
 
 /** UI 用例只读取请求轨迹，所有评论样本与界面一同结束，避免向其他验收场景提供额外接口。 */
-fun SmokeApp.withCommentFixture(block: (List<String>) -> Unit, failSecondPage: Boolean = false) {
+fun SmokeApp.withCommentFixture(block: (List<String>) -> Unit, failSecondPage: Boolean = false, writable: Boolean = false) {
     check(packageName == "dev.asmrmoon.uitest" && commentFixture == null)
-    val sample = CommentFixture(failSecondPage = failSecondPage)
+    val sample = CommentFixture(writable, failSecondPage)
     commentFixture = sample
     try {
+        if (writable) runBlocking { account.login("fixture", "fixture", "") }
         block(sample.requests)
     } finally {
         commentFixture = null
+        if (writable) runBlocking { account.logout() }
     }
 }
 

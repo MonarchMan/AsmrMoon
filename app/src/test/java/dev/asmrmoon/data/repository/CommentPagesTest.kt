@@ -60,4 +60,23 @@ class CommentPagesTest {
         assertSame(result, pages.load(9, null, TOP, true) { result })
         assertSame(result, pages.load(9, null, TOP, false) { error("已有新页") })
     }
+
+    /** 写入时主列表全部排序失效，相关楼层的旧分页无法回填，其他楼层仍可复用。 */
+    @Test fun targetedInvalidationCoversEveryCursorAndRejectsLateResponses() = runBlocking {
+        val old = CommentPage(null, "old")
+        val gate = CompletableDeferred<CommentPage>()
+        val pending = async(start = UNDISPATCHED) { pages.load(3, "next", TOP, false) { gate.await() } }
+        pages.load(null, null, TOP, false) { old }
+        pages.load(null, "next", NEWEST, false) { old }
+        pages.load(3, null, TOP, false) { old }
+        pages.load(4, null, TOP, false) { old }
+        pages.invalidate(setOf(3L))
+        gate.complete(old)
+        pending.await()
+        assertSame(result, pages.load(null, null, TOP, false) { result })
+        assertSame(result, pages.load(null, "next", NEWEST, false) { result })
+        assertSame(result, pages.load(3, null, TOP, false) { result })
+        assertSame(result, pages.load(3, "next", TOP, false) { result })
+        assertSame(old, pages.load(4, null, TOP, false) { result })
+    }
 }

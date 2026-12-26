@@ -9,26 +9,16 @@ import dev.asmrmoon.data.repository.notificationKinds
 import dev.asmrmoon.data.repository.validUser
 import dev.asmrmoon.data.repository.withNotificationPreferences
 import dev.asmrmoon.domain.resourceUrl
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.TextFieldValue
-import dev.asmrmoon.data.repository.Mention
-import dev.asmrmoon.data.repository.Face
 import dev.asmrmoon.data.repository.chatImage
-import dev.asmrmoon.data.repository.faces
-import dev.asmrmoon.data.repository.encodeComment
 import coil.compose.AsyncImage
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -47,13 +37,16 @@ import dev.asmrmoon.ui.components.FullPage
 import dev.asmrmoon.ui.components.NameText
 import dev.asmrmoon.ui.components.RefreshArea
 import dev.asmrmoon.ui.components.RetryHint
-import dev.asmrmoon.ui.components.SegmentedPicker
 import dev.asmrmoon.ui.components.TierIcon
 import dev.asmrmoon.ui.components.compactSearch
 import dev.asmrmoon.ui.components.describe
 import kotlinx.coroutines.*
 
-private fun plain(html: String?) = Html.fromHtml(html.orEmpty(), Html.FROM_HTML_MODE_COMPACT).toString().trim()
+/** 评论摘要和正文共享纯文本转换，图片地址另经站点域名校验。 */
+internal fun plain(html: String?) = Html.fromHtml(html.orEmpty(), Html.FROM_HTML_MODE_COMPACT).toString().trim()
+
+internal val imageTag = Regex("""<img\b[^>]*?\bsrc=["']([^"']+)["'][^>]*>""", RegexOption.IGNORE_CASE)
+
 private fun JsonObject.obj(key: String) = get(key)?.takeIf { it.isJsonObject }?.asJsonObject
 
 /** 资料卡和社区摘要只采用用户本身的等级，忽略机器人及不完整的非数字标识。 */
@@ -329,10 +322,7 @@ private fun CommentAuthor(comment: Comment, showDate: Boolean = false) {
 @Composable
 internal fun CommentBody(html: String?) {
     val source = html.orEmpty().take(32000)
-    val images = remember(source) {
-        Regex("""<img\b[^>]*?\bsrc=["']([^"']+)["'][^>]*>""", RegexOption.IGNORE_CASE)
-            .findAll(source).take(16).toList()
-    }
+    val images = remember(source) { imageTag.findAll(source).take(16).toList() }
     var cursor = 0
     for (match in images) {
         val preceding = plain(source.substring(cursor, match.range.first))
@@ -390,136 +380,4 @@ internal fun UserCard(session: Discussion, uuid: String, close: () -> Unit, chan
                     }
                 }, enabled = !saving) { Text(if (confirm) "确认" else label) }
         })
-}
-
-/** 编辑器只保存当前会话草稿，附件在确认发送时上传。重试复用已成功上传的图片。 */
-@Composable
-internal fun Editor(session: Discussion, action: String, target: Comment?, prepare: suspend (android.net.Uri) -> ByteArray,
-    close: () -> Unit, done: () -> Unit) {
-    var field by remember { mutableStateOf(TextFieldValue()) }
-    var busy by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
-    var faces by remember { mutableStateOf<List<Face>>(emptyList()) }
-    var showFaces by remember { mutableStateOf(false) }
-    var preview by remember { mutableStateOf(false) }
-    var image by remember { mutableStateOf<ByteArray?>(null) }
-    var uploaded by remember { mutableStateOf<String?>(null) }
-    var choices by remember { mutableStateOf<List<Mention>>(emptyList()) }
-    val selected = remember { mutableStateListOf<Mention>() }
-    val input = action in listOf("发表", "回复", "举报")
-    val compose = input && action != "举报"
-    val scope = rememberCoroutineScope()
-    val undo = action == "赞" && target?.my_vote == 1 || action == "踩" && target?.my_vote == -1
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-        if (uri != null) {
-            busy = true
-            scope.launch {
-                try { image = prepare(uri); uploaded = null; error = null }
-                catch (e: Exception) { ensureActive(); error = "无法读取图片" }
-                finally { busy = false }
-            }
-        }
-    }
-    fun insert(value: String, start: Int = field.selection.min) {
-        val text = field.text.replaceRange(start, field.selection.max, value)
-        field = TextFieldValue(text, TextRange(start + value.length))
-    }
-    // 1、只搜索当前光标前最后一个 @ 词，输入法组词时不发请求。
-    val mention = if (compose && !preview && field.composition == null && field.selection.collapsed)
-        Regex("""@[^@\s]{0,32}$""").find(field.text.take(field.selection.start)) else null
-    LaunchedEffect(mention?.value) {
-        choices = emptyList()
-        if (mention != null) {
-            delay(300)
-            try { choices = session.mentions(mention.value.drop(1)) }
-            catch (e: Exception) { ensureActive(); error = describe(e) }
-        }
-    }
-    val length = field.text.codePointCount(0, field.text.length)
-    FormDialog(onDismissRequest = { if (!busy) close() }, title = { Text(if (undo) "取消$action" else action) },
-        text = {
-            val focus = LocalFocusManager.current
-            Column {
-                target?.let { Text(plain(it.html), maxLines = 3) }
-                if (compose) {
-                    SegmentedPicker(listOf("撰写", "预览"), if (preview) 1 else 0) { index ->
-                        if (!busy) {
-                            preview = index == 1
-                            if (preview) { focus.clearFocus(); showFaces = false }
-                        }
-                    }
-                }
-                if (preview) {
-                    val content = remember(field.text) { previewComment(field.text) }
-                    Surface(Modifier.fillMaxWidth().padding(vertical = 8.dp), shape = RoundedCornerShape(14.dp),
-                        color = MaterialTheme.colorScheme.surface) {
-                        if (content.isBlank()) Text(if (image == null) "尚未输入内容" else "图片评论", Modifier.padding(12.dp))
-                        else Text(content, Modifier.padding(12.dp))
-                    }
-                } else if (input) OutlinedTextField(field, { field = it; error = null }, enabled = !busy,
-                    label = { Text(if (action == "举报") "举报原因" else "评论内容") }, maxLines = 5)
-                if (compose && !preview) {
-                    if (mention != null) LazyRow {
-                        items(choices) { person -> TextButton({
-                            selected.removeAll { it.name == person.name }
-                            selected.add(person)
-                            insert("@${person.name} ", mention.range.first)
-                        }, enabled = !busy) { Text("@${person.name}") } }
-                    }
-                    Row(Modifier.horizontalScroll(rememberScrollState())) {
-                        CommentFormat.entries.forEach { tool ->
-                            TextButton({ field = field.formatComment(tool); error = null },
-                                enabled = !busy && field.composition == null) { Text(tool.title) }
-                        }
-                    }
-                    Row(Modifier.horizontalScroll(rememberScrollState())) {
-                        TextButton({ insert("@") }, enabled = !busy) { Text("@ 提及") }
-                        TextButton({
-                            showFaces = !showFaces
-                            if (showFaces && faces.isEmpty()) scope.launch {
-                                try { faces = session.emoji().faces() }
-                                catch (e: Exception) { ensureActive(); error = describe(e) }
-                            }
-                        }, enabled = !busy) { Text("表情") }
-                        if (session.allowImages) TextButton({ picker.launch("image/*") }, enabled = !busy) { Text("图片") }
-                    }
-                    if (showFaces) LazyRow {
-                        items(faces) { face ->
-                            TextButton({ insert(face.value) }, enabled = !busy) {
-                                if (face.image == null) Text(face.value) else AsyncImage(face.image, face.label, Modifier.size(36.dp))
-                            }
-                        }
-                    }
-                }
-                if (compose) {
-                    image?.let {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            AsyncImage(it, "待发送图片", Modifier.size(76.dp))
-                            if (!preview) TextButton({ image = null; uploaded = null }, enabled = !busy) { Text("移除图片") }
-                        }
-                    }
-                    Text("$length / ${session.maxLength}", style = MaterialTheme.typography.labelSmall)
-                }
-                error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-            }
-        }, confirmButton = {
-            Button(enabled = !busy && (!input || field.text.isNotBlank() || image != null) && (!compose || length <= session.maxLength),
-                onClick = {
-                    busy = true
-                    scope.launch {
-                        // 2、站点将用户标记、图片表情与附件一并保存在 content 中。
-                        try {
-                            var content = if (compose) encodeComment(field.text, selected, faces) else field.text
-                            image?.let {
-                                val url = uploaded ?: session.upload(it).also { result -> uploaded = result }
-                                content += "\n![]($url)"
-                            }
-                            if (compose && content.codePointCount(0, content.length) > session.maxLength) {
-                                error = "加上图片或提及后内容过长，请缩短评论"
-                                busy = false
-                            } else { session.change(action, target, content); done() }
-                        } catch (e: Exception) { ensureActive(); error = describe(e); busy = false }
-                    }
-                }) { Text(if (busy) "提交中" else "确认") }
-        }, dismissButton = { TextButton(close, enabled = !busy) { Text("取消") } })
 }
