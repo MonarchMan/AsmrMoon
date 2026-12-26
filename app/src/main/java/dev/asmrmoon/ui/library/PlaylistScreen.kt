@@ -124,7 +124,7 @@ private fun PlaylistMenu(shell: Shell, item: Playlist) {
     var editing by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
     Box {
-        Glyph(Icons.Rounded.MoreHoriz, "管理歌单") { expanded = true }
+        Glyph(Icons.Rounded.MoreVert, "管理歌单") { expanded = true }
         DropdownMenu(expanded, { expanded = false }) {
             DropdownMenuItem({ Text("重命名") }, { expanded = false; editing = true })
             DropdownMenuItem({ Text("删除歌单", color = colors.error) }, { expanded = false; deleting = true })
@@ -208,7 +208,7 @@ internal fun PlaylistScreen(shell: Shell, id: String) {
                     if (it.isNotEmpty()) shell.ui.message(it)
                 }
                 Box {
-                    Glyph(Icons.Rounded.MoreHoriz, "作品操作") { open = true }
+                    Glyph(Icons.Rounded.MoreVert, "作品操作") { open = true }
                     DropdownMenu(open, { open = false }) {
                         DropdownMenuItem({ Text("详情") }, { open = false; shell.details(row, rows) })
                         if (row.unavailable && shell.device?.containsKey(row.path) == true) {

@@ -61,14 +61,14 @@ internal fun ResourceMenu(shell: Shell, item: MediaEntry, rows: List<MediaEntry>
     Box {
         val open = { beforeOpen(); ui.actions = anchor }
         when (placement) {
-            MenuPlacement.BUTTON -> Glyph(Icons.Rounded.MoreHoriz,
+            MenuPlacement.BUTTON -> Glyph(Icons.Rounded.MoreVert,
                 "更多操作", action = open)
             // 48 dp 触控区会覆盖小格的部分封面，按住这里也应选中，短按仍开菜单。
             MenuPlacement.CORNER -> Box(Modifier.size(48.dp).clip(CircleShape)
                 .then(if (onSelect != null) Modifier.selectionClick(item.path, onSelect, open, Role.Button)
                     else Modifier.clickable(role = Role.Button, onClick = open))
                 .padding(4.dp), contentAlignment = Alignment.TopEnd) {
-                Icon(Icons.Rounded.MoreHoriz, "更多操作", Modifier.size(24.dp)
+                Icon(Icons.Rounded.MoreVert, "更多操作", Modifier.size(24.dp)
                     .background(colors.surface.copy(alpha = .9f), CircleShape).padding(2.dp), tint = colors.onSurface)
             }
             MenuPlacement.LONG_PRESS -> Unit

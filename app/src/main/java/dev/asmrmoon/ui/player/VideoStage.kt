@@ -321,7 +321,7 @@ private fun VideoOptions(shell: Shell, activity: MoonActivity, expanded: Boolean
             dismissButton = { TextButton(::close) { Text("取消") } })
     }
     Box {
-        Glyph(Icons.Rounded.MoreHoriz, "更多播放选项") { change(true) }
+        Glyph(Icons.Rounded.MoreVert, "更多播放选项") { change(true) }
         MoonMenu("更多播放选项", expanded && !confirm && !subtitles, { change(false) }, video = true) {
             DropdownMenuItem(text = { Text("自动连播") },
                 trailingIcon = { if (autoNext) Icon(Icons.Rounded.Check, null) },
