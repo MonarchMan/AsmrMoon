@@ -47,6 +47,9 @@ class SmokeApp : MoonApp() {
     val shareRequests = AtomicInteger()
     val streams = AtomicInteger()
     val downloadsRead = AtomicInteger()
+    val retryPath = "/回归目录/重试样本.wav"
+    // 取流和作品资料共用 fs/get。负数表示尚未取流，静音样本就绪后才让首次资料请求失败。
+    val detailRequests = AtomicInteger(-1)
     @Volatile var inspectDeviceRequests = false
     internal val deviceRequests = AtomicInteger()
     internal val hlsSample = OfflineHlsSample()
@@ -147,7 +150,8 @@ class SmokeApp : MoonApp() {
                 throw IOException("测试只响应预置接口")
             hlsSample.response(request)?.let { return@addInterceptor it }
             if (url.encodedPath.startsWith("/api/public/share/")) shareRequests.incrementAndGet()
-            if (url.encodedPath == "/sample.wav") {
+            if (url.encodedPath == "/sample.wav" || url.encodedPath == "/retry.wav") {
+                if (url.encodedPath == "/retry.wav") detailRequests.compareAndSet(-1, 0)
                 downloadsRead.incrementAndGet()
                 return@addInterceptor Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
                     .code(200).message("OK").body(silence().toResponseBody("audio/wav".toMediaType())).build()
@@ -217,8 +221,11 @@ class SmokeApp : MoonApp() {
                     val buffer = Buffer()
                     request.body?.writeTo(buffer)
                     val path = JSONObject(buffer.readUtf8()).getString("path")
-                    if (path == hlsSample.path) hlsSample.metadata()
-                    else """{"raw_url":"https://asmrmoon.com/sample.${path.substringAfterLast('.')}"}"""
+                    when (path) {
+                        hlsSample.path -> hlsSample.metadata()
+                        retryPath -> retryMetadata()
+                        else -> """{"raw_url":"https://asmrmoon.com/sample.${path.substringAfterLast('.')}"}"""
+                    }
                 }
                 "/api/fs/search" -> """{"content":[{"name":"moonlight.wav","parent":"/回归目录"}],"total":1}"""
                 "/api/fs/list" -> {
@@ -236,6 +243,19 @@ class SmokeApp : MoonApp() {
             Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200).message("OK")
                 .body(json.toResponseBody("application/json".toMediaType())).build()
         }.build()
+    }
+
+    /** 仅对重试样本模拟一次失败。成功时保留足够长的正文，便于验证滚到顶部后继续下滑收起。 */
+    private fun retryMetadata(): String {
+        if (detailRequests.get() >= 0) {
+            when (detailRequests.incrementAndGet()) {
+                1 -> throw IOException("作品资料暂时不可用")
+                2 -> Thread.sleep(600) // 只延迟验收包的网络工作线程，供真机观察加载环。
+            }
+        }
+        return JSONObject().put("raw_url", "https://asmrmoon.com/retry.wav")
+            .put("header", "作品资料已恢复")
+            .put("readme", (1..24).joinToString("\n") { "第 ${it} 段 · 静音样本的作品说明" }).toString()
     }
 
     /** 在真机调用 Media3 的解析器，验证出现、消失及向前拖回后的时间索引。 */

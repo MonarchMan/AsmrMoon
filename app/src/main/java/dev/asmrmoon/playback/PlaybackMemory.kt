@@ -65,6 +65,8 @@ class PlaybackMemory(context: Context) {
     var error: String? = null
     // 随机顺序直接存入 Media3 时间线，控制器、锁屏和队列看到相同的下一首。
     internal val opened = OpenedSources()
+    /** 跨界面共享回听路径，历史本身仍由 HistoryRepository 管理。 */
+    internal val rewind = QueueRewind()
     private var original = storedStrings(prefs.getString("originalOrder", null))?.mediaPaths()
     private data class Order(val paths: List<String>, val offline: Set<String>, val original: List<String>?)
     private data class Snapshot(val order: Order, val path: String?)
@@ -100,6 +102,20 @@ class PlaybackMemory(context: Context) {
     internal fun savedQueue() = latest?.let { snapshot ->
         RemainingQueue(snapshot.order.paths, snapshot.path?.let(snapshot.order.paths::indexOf) ?: -1)
     } ?: RemainingQueue(emptyList(), -1)
+
+    /** 进程内快照对应真实播放器，写盘前去掉回听临时项，避免异常退出后污染原队列和来源策略。 */
+    private fun publish(snapshot: Snapshot) {
+        latest = snapshot
+        if (rewind.steps.value.isEmpty()) {
+            snapshots.trySend(snapshot)
+            return
+        }
+        val restored = rewind.persistentQueue(snapshot.order.paths, snapshot.path)
+        val keep = restored.paths.toSet()
+        val order = Order(restored.paths, snapshot.order.offline.intersect(keep),
+            snapshot.order.original?.filter(keep::contains))
+        snapshots.trySend(Snapshot(order, restored.current))
+    }
 
     /** 1、保存实际断点。2、只修改受影响的队列。3、持久化空队列，避免旧条目在下次启动复活。 */
     internal fun removeDeviceItems(player: Player, ids: Set<String>) {
@@ -139,9 +155,7 @@ class PlaybackMemory(context: Context) {
             }
         }
         val order = Order(remaining.paths, before.order.offline - removed, original)
-        val snapshot = Snapshot(order, remaining.current)
-        latest = snapshot
-        snapshots.trySend(snapshot)
+        publish(Snapshot(order, remaining.current))
     }
 
     /** 新队列替换旧队列时记录来源顺序，避免操作当前队列影响原始目录。 */
@@ -154,6 +168,7 @@ class PlaybackMemory(context: Context) {
     /** 仅替换当前作品前后的内容，不重新准备正在播放的数据源，保留离线约束。 */
     internal fun applyOrder(player: Player, random: Boolean) {
         if (randomOrder == random) return
+        rewind.reordered()
         val items = List(player.mediaItemCount) { player.getMediaItemAt(it) }.associateBy { it.mediaId }
         val paths = items.keys.toList()
         val previous = original
@@ -227,10 +242,7 @@ class PlaybackMemory(context: Context) {
                 Order(paths, offline, original)
             }
             val snapshot = Snapshot(order, path)
-            if (snapshot != last) {
-                latest = snapshot
-                snapshots.trySend(snapshot)
-            }
+            if (snapshot != last) publish(snapshot)
         }
         if (player.playbackState == Player.STATE_ENDED) finish(path)
         else mark(path, player.currentPosition, finished(player))

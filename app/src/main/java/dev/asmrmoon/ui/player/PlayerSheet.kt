@@ -2,6 +2,7 @@ package dev.asmrmoon.ui.player
 
 import android.os.SystemClock
 import androidx.compose.foundation.*
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -16,6 +17,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.alpha
 import dev.asmrmoon.ui.theme.selectedSurface
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
@@ -29,6 +31,7 @@ import dev.asmrmoon.domain.authorOf
 import dev.asmrmoon.model.Mode
 import dev.asmrmoon.model.title
 import dev.asmrmoon.playback.SleepTimer
+import dev.asmrmoon.playback.queueWindow
 import dev.asmrmoon.playback.sleepMinutes
 import dev.asmrmoon.ui.components.FormDialog
 import dev.asmrmoon.ui.components.Glyph
@@ -94,7 +97,7 @@ internal fun PlayerSheet(shell: Shell, panel: Panel) {
     // 保存点击瞬间的队列，旋转切换标题布局时继续保留歌单选择框。
     var selection by remember(panel) { mutableStateOf<List<String>?>(null) }
     val saveQueue: @Composable () -> Unit = {
-        if (state.queue.isNotEmpty()) Glyph(Icons.Rounded.LibraryAdd, "保存到歌单") { selection = state.queue }
+        if (state.queue.isNotEmpty()) Glyph(Icons.Rounded.LibraryAdd, "保存到歌单") { selection = vm.player.playlist(state.queue) }
     }
     fun close() { shell.ui.panel = null }
     fun setTimer(value: SleepTimer, label: String) {
@@ -206,8 +209,19 @@ internal fun QueueContent(shell: Shell, compact: Boolean = false, save: (@Compos
     if (state.controller == null) return
     val player = shell.vm.player
     val options by player.options.collectAsStateWithLifecycle()
-    val list = rememberLazyListState(state.index.coerceAtLeast(0))
-    val drag = rememberQueueDrag(list, state.queue)
+    // 1、上下窗口均来自真实播放顺序。打开时露出最近一两条，用户翻阅后不强制跟随切歌。
+    val recent by player.sessionRecent.collectAsStateWithLifecycle()
+    val window = remember(state.queue, state.index, options.mode, recent) {
+        queueWindow(state.queue, state.index, options.mode, recent)
+    }
+    val priorRows = if (compact || save != null) 1 else 2
+    val start = if (window.history.size <= priorRows) 0 else window.history.size + 1 - priorRows
+    val list = rememberLazyListState(start)
+    val drag = rememberQueueDrag(list, window.upcoming, state.path)
+    val scrolling by list.interactionSource.collectIsDraggedAsState()
+    var browsing by remember { mutableStateOf(false) }
+    LaunchedEffect(scrolling, drag.active) { if (scrolling || drag.active != null) browsing = true }
+    LaunchedEffect(state.path, start) { if (!browsing && !list.isScrollInProgress) list.requestScrollToItem(start) }
     val merged = compact || save != null
     var removed by remember { mutableStateOf<Pair<Int, String>?>(null) }
     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -236,36 +250,72 @@ internal fun QueueContent(shell: Shell, compact: Boolean = false, save: (@Compos
         }
         save?.invoke()
     }
+    // 2、历史和待播可能包含同一文件，分区使用不同的键。只有待播行参与长按调序。
     LazyColumn(state = list, modifier = Modifier.heightIn(max = 460.dp)) {
+        if (window.history.isNotEmpty()) {
+            item(key = "history") { QueueSection("播放历史", compact) }
+            items(window.history, key = { "history:$it" }) { path ->
+                val entry = shell.resolve(path) ?: return@items
+                Row(Modifier.animateItem().fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                    .clickable { shell.access(entry) { player.replay(path); close() } }
+                    .heightIn(min = if (compact) 48.dp else 60.dp).padding(horizontal = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (!compact) Box(Modifier.alpha(.7f)) { MoonArt(entry, Modifier.size(40.dp), cachedOnly = true) }
+                    Column(Modifier.weight(1f)) {
+                        NameText(entry.title, color = colors.onSurfaceVariant)
+                        if (!compact) (entry.device?.artist ?: authorOf(entry)?.name)?.let { Label(it) }
+                    }
+                    Icon(Icons.Rounded.History, "回听", Modifier.size(18.dp), tint = colors.onSurfaceVariant)
+                }
+            }
+        }
+        state.path?.let { path ->
+            item(key = "current:$path") {
+                val entry = shell.resolve(path) ?: return@item
+                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(selectedSurface(colors.surface))
+                    .clickable { player.select(path); close() }.heightIn(min = if (compact) 48.dp else 64.dp)
+                    .padding(start = 10.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (!compact) MoonArt(entry, Modifier.size(44.dp), cachedOnly = player.localOnly(path))
+                    Column(Modifier.weight(1f)) {
+                        NameText(entry.title, color = colors.primary)
+                        if (!compact) Label(listOfNotNull("当前作品", entry.device?.artist ?: authorOf(entry)?.name).joinToString(" · "))
+                    }
+                    Icon(Icons.Rounded.GraphicEq, "当前作品", tint = colors.primary)
+                }
+            }
+        }
+        if (drag.preview.isNotEmpty()) item(key = "upcoming") { QueueSection("接下来播放", compact) }
         itemsIndexed(drag.preview, key = { _, path -> path }) { index, path ->
             val entry = shell.resolve(path) ?: return@itemsIndexed
-            // 播放器保留自己的时间线下标。预览、随机与顺序队列都按路径高亮当前项。
-            val current = path == state.path
             val moving = path == drag.active
             val motion = if (moving) with(drag) { Modifier.floating(path) } else Modifier.animateItem()
-            Row(Modifier.queueReorder(drag, path, index, player).then(motion).fillMaxWidth().clip(RoundedCornerShape(14.dp)).then(when {
-                moving -> Modifier.background(colors.surfaceVariant)
-                current -> Modifier.background(selectedSurface(colors.surface))
-                else -> Modifier
-            }), verticalAlignment = Alignment.CenterVertically) {
-                Row(Modifier.weight(1f).clickable(enabled = drag.active == null) { player.jump(index); close() }
+            Row(Modifier.queueReorder(drag, path, index, player).then(motion).fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                .then(if (moving) Modifier.background(colors.surfaceVariant) else Modifier),
+                verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.weight(1f).clickable(enabled = drag.active == null) { player.select(path); close() }
                     .heightIn(min = if (compact) 48.dp else 64.dp).padding(start = 10.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     if (!compact) MoonArt(entry, Modifier.size(44.dp), cachedOnly = player.localOnly(path))
                     Column(Modifier.weight(1f)) {
-                        NameText(entry.title, color = if (current) colors.primary else colors.onSurface,
-                            previewOnHold = !moving)
-                        if (!compact) Label(listOfNotNull(if (current) "当前作品" else (index + 1).toString(),
+                        NameText(entry.title, previewOnHold = !moving)
+                        if (!compact) Label(listOfNotNull((index + 1).toString(),
                             entry.device?.artist ?: authorOf(entry)?.name).joinToString(" · "))
                     }
                 }
-                if (current) Icon(Icons.Rounded.GraphicEq, "当前作品",
-                    Modifier.padding(horizontal = 12.dp), tint = colors.primary)
-                else Glyph(Icons.Rounded.Close, "移出队列", enabled = drag.active == null) {
-                    removed = index to path
+                Glyph(Icons.Rounded.Close, "移出队列", enabled = drag.active == null) {
+                    // 撤销恢复实际时间线的槽位，不能使用截取后的展示序号。
+                    removed = state.queue.indexOf(path) to path
                     player.remove(path)
                 }
             }
         }
     }
+}
+
+/** 用轻量标题区分历史与待播，全屏小窗保留更多行高给作品。 */
+@Composable
+private fun QueueSection(title: String, compact: Boolean) {
+    Text(title, Modifier.padding(horizontal = 10.dp, vertical = if (compact) 4.dp else 8.dp),
+        color = colors.onSurfaceVariant, style = MaterialTheme.typography.labelMedium)
 }

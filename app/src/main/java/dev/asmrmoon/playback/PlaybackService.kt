@@ -141,9 +141,10 @@ class PlaybackService : MediaSessionService(), Player.Listener {
         val openApp = PendingIntent.getActivity(
             this, 0, Intent(this, MainActivity::class.java).setAction(MainActivity.SHOW_PLAYER), PendingIntent.FLAG_IMMUTABLE,
         )
-        session = MediaSession.Builder(this, player).setSessionActivity(openApp).build()
+        session = MediaSession.Builder(this, HistorySessionPlayer(player, app)).setSessionActivity(openApp).build()
         updateCover()
         scope.launch { observePreview(player, memory, app.http) }
+        scope.launch { app.history.sessionRecent.collect { memory.rewind.retain(it) } }
         scope.launch {
             app.preferences.options.collect {
                 if (player.currentMediaItem?.mediaId != PREVIEW_ID) {
@@ -409,10 +410,15 @@ class PlaybackService : MediaSessionService(), Player.Listener {
                 Player.EVENT_PLAYBACK_STATE_CHANGED, Player.EVENT_MEDIA_ITEM_TRANSITION)) {
             updateCover()
             sample()
-            if (player.isPlaying) player.currentMediaItem?.mediaId?.takeUnless { it == PREVIEW_ID }?.let(app.history::record)
+            if (player.isPlaying) player.currentMediaItem?.takeUnless { it.mediaId == PREVIEW_ID }?.let { item ->
+                app.history.record(item.mediaId)
+                if (item.mediaId in app.history.sessionRecent.value)
+                    memory.rewind.played(item.mediaId, item.localConfiguration?.uri?.authority == "offline")
+            }
             val changed = playlistChanged
             playlistChanged = false
-            memory.save(player, changed)
+            if (events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION)) memory.rewind.arrived(player)
+            memory.save(player, changed || playlistChanged)
         }
     }
 

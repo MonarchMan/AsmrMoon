@@ -8,6 +8,7 @@ data class PlaybackState(
     val queue: List<String> = emptyList(),
     val index: Int = -1,
     val previous: Int = -1,
+    val previousPlayed: String? = null,
     val next: Int = -1,
     val wantsPlay: Boolean = false,
     val seekable: Boolean = false,
@@ -18,6 +19,7 @@ data class PlaybackState(
     val loading: Boolean = false,
     val error: String? = null,
 ) {
+    val canGoBack: Boolean get() = previousPlayed != null || previous >= 0
     /** 播放器和本地记录均无有效画幅时才用 16:9 占位，占位值不能参与全屏方向判断。 */
     val aspect: Float get() = videoAspect ?: (16f / 9)
 }

@@ -84,7 +84,7 @@ class PlaybackController(private val app: MoonApp) : Player.Listener {
         val revision = if (isDeviceId(entry.path)) app.deviceRevision(entry.path) else app.downloads.files.value[entry.path]?.uri
         if (!fromStart && app.memory.matches(paths, state.value.queue, localOnly) && player.playerError == null &&
             app.memory.opened.unchanged(entry.path, revision)) {
-            val actual = indexOf(player, entry.path)
+            val actual = player.slot(entry.path)
             if (actual >= 0) { jump(actual); return }
         }
         val position = if (fromStart) 0L
@@ -92,6 +92,7 @@ class PlaybackController(private val app: MoonApp) : Player.Listener {
             player.currentPosition
         } else app.memory.position(entry.path)
         removed = null
+        app.memory.rewind.clear()
         val order = app.memory.newOrder(paths, entry.path)
         player.setMediaItems(order.map { item(it, localOnly) }, order.indexOf(entry.path), position)
         player.prepare()
@@ -102,7 +103,7 @@ class PlaybackController(private val app: MoonApp) : Player.Listener {
     fun append(entry: MediaEntry, localOnly: Boolean): Boolean {
         if (!localOnly) return appendAll(listOf(entry)) > 0
         val player = state.value.controller ?: return false
-        val index = indexOf(player, entry.path)
+        val index = player.slot(entry.path)
         if (index >= 0) {
             requireOffline(player, index, entry.path)
             return false
@@ -136,7 +137,7 @@ class PlaybackController(private val app: MoonApp) : Player.Listener {
         val player = state.value.controller ?: return false
         if (player.mediaItemCount == 0) return append(entry, localOnly)
         val current = player.currentMediaItemIndex
-        val from = indexOf(player, entry.path)
+        val from = player.slot(entry.path)
         if (localOnly && from >= 0) requireOffline(player, from, entry.path)
         if (current == from) return false
         val target = nextSlot(current, from)
@@ -145,14 +146,26 @@ class PlaybackController(private val app: MoonApp) : Player.Listener {
         return true
     }
 
-    private fun indexOf(player: Player, path: String) =
-        (0 until player.mediaItemCount).firstOrNull { player.getMediaItemAt(it).mediaId == path } ?: -1
-
-    /** 移动只改变队列顺序，不触发重新选曲。 */
-    fun move(from: Int, to: Int) {
+    /** 待播窗口可能绕过队尾，按两端标识和拖动方向定位真实槽位。 */
+    fun move(current: String?, path: String, anchor: String, down: Boolean) {
         val player = state.value.controller ?: return
-        if (from in 0 until player.mediaItemCount && to in 0 until player.mediaItemCount && from != to)
-            player.moveMediaItem(from, to)
+        if (current != player.currentMediaItem?.mediaId || path == current || anchor == current) return
+        val from = player.slot(path)
+        val target = player.slot(anchor)
+        if (from < 0 || target < 0 || from == target) return
+        player.moveMediaItem(from, queueMoveTarget(from, target, down))
+    }
+
+    /** 点历史行时从断点回听。原作品仍是下一首，跨目录也不用切换整份播放列表。 */
+    fun replay(path: String) {
+        val player = state.value.controller ?: return
+        app.memory.rewind.replay(player, app, path, resume = true)
+    }
+
+    /** 窗口中的序号只是待播位次。点按时重新解析路径以避开同时发生的切歌。 */
+    fun select(path: String) {
+        val player = state.value.controller ?: return
+        jump(player.slot(path))
     }
 
     private var removed: MediaItem? = null
@@ -168,7 +181,7 @@ class PlaybackController(private val app: MoonApp) : Player.Listener {
     /** 撤销只针对本轮最后移出的条目。 */
     fun remove(path: String) {
         val player = state.value.controller ?: return
-        val index = indexOf(player, path)
+        val index = player.slot(path)
         if (index < 0 || index == player.currentMediaItemIndex) return
         // MediaController 跨会话读取的 MediaItem 可能不含 localConfiguration。
         removed = item(path, app.memory.localOnly(path))
@@ -179,7 +192,7 @@ class PlaybackController(private val app: MoonApp) : Player.Listener {
         val player = state.value.controller ?: return
         val item = removed?.takeIf { it.mediaId == path } ?: return
         removed = null
-        if (indexOf(player, path) < 0) player.addMediaItem(index.coerceIn(0, player.mediaItemCount), item)
+        if (player.slot(path) < 0) player.addMediaItem(index.coerceIn(0, player.mediaItemCount), item)
     }
 
     fun jump(index: Int) {

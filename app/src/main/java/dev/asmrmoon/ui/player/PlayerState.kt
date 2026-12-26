@@ -7,6 +7,7 @@ import dev.asmrmoon.model.MediaOrigin
 import dev.asmrmoon.model.isDeviceId
 import dev.asmrmoon.model.Options
 import dev.asmrmoon.playback.PlaybackController
+import dev.asmrmoon.playback.previousPlayed
 import dev.asmrmoon.playback.SleepTimer
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
@@ -14,7 +15,13 @@ import kotlinx.coroutines.flow.*
 internal class PlayerState(private val app: MoonApp, private val scope: CoroutineScope) {
     private val connection = PlaybackController(app)
 
-    val playback = connection.state
+    val sessionRecent = app.history.sessionRecent
+    /** 历史优先。连续回退到起点时不折返到刚离开的条目，没有历史时沿用原生上一首。 */
+    val playback = combine(connection.state, sessionRecent, app.memory.rewind.steps, app.deviceIndex) {
+            state, recent, steps, device ->
+        val prior = previousPlayed(recent, state.path, steps) { !isDeviceId(it) || device?.get(it)?.unavailable == false }
+        state.copy(previousPlayed = prior, previous = if (steps.isEmpty()) state.previous else -1)
+    }.stateIn(scope, SharingStarted.Eagerly, connection.state.value)
     val openedSources = app.memory.opened.local
     fun localOnly(path: String) = app.memory.localOnly(path)
     internal fun videoRevision(path: String) = app.frames.revision(path)
@@ -75,7 +82,15 @@ internal class PlayerState(private val app: MoonApp, private val scope: Coroutin
     fun append(entry: MediaEntry, localOnly: Boolean) = connection.append(entry, localOnly)
     fun appendAll(items: List<MediaEntry>) = connection.appendAll(items)
     fun playNext(entry: MediaEntry, localOnly: Boolean) = connection.playNext(entry, localOnly)
-    fun move(from: Int, to: Int) = connection.move(from, to)
+    fun move(current: String?, path: String, anchor: String, down: Boolean) =
+        connection.move(current, path, anchor, down)
+    fun select(path: String) = connection.select(path)
+    fun replay(path: String) = connection.replay(path)
+    fun playlist(queue: List<String>) = app.memory.rewind.playlist(queue)
+    fun previous() {
+        val state = playback.value
+        if (state.previousPlayed != null) replay(state.previousPlayed) else jump(state.previous)
+    }
     fun remove(path: String) = connection.remove(path)
     /** 仅在主动移除索引成功后调用，刷新发现暂时失效的文件仍保留在队列中。 */
     fun removeDeviceItems(ids: Set<String>) = connection.removeDeviceItems(ids)

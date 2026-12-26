@@ -14,8 +14,10 @@ import android.view.accessibility.AccessibilityNodeInfo
 import androidx.core.net.toUri
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
+import dev.asmrmoon.data.repository.HistoryRepository
 import dev.asmrmoon.playback.PlaybackService
 import dev.asmrmoon.playback.queueItem
+import java.io.File
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 
@@ -24,10 +26,12 @@ class NavigationSmoke : Instrumentation() {
     private lateinit var automation: UiAutomation
     private var step = "验证测试环境"
     private var stage: String? = null
+    private var inspectSeconds = 0
 
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
         stage = arguments?.getString("stage")
+        inspectSeconds = arguments?.getString("inspectSeconds")?.toIntOrNull()?.coerceIn(0, 600) ?: 0
         start()
     }
 
@@ -55,6 +59,10 @@ class NavigationSmoke : Instrumentation() {
             automation = requireNotNull(getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES))
             val app = targetContext.applicationContext as SmokeApp
             when (stage) {
+                "queue-window" -> queueWindow(app)
+                "queue-rewind" -> queueRewind(app)
+                "queue-restore" -> queueRewind(app, restore = true)
+                "detail-retry" -> detailRetry(app)
                 "comments-data" -> app.verifyCommentData { step = it }
                 "comments-inline" -> app.withCommentFixture(CommentScenario.INLINE, ::commentsInline)
                 "comments-motion" -> app.withCommentFixture(CommentScenario.MOTION, ::commentsMotion)
@@ -153,6 +161,150 @@ class NavigationSmoke : Instrumentation() {
                 // 断点恢复用例须在下一次独立启动时核对真实队列，其他用例仍清理各自的队列。
                 if (!keepQueue) { controller.stop(); controller.clearMediaItems() }
                 controller.release()
+            }
+        }
+    }
+
+    /** 仪器退出会结束本次进程。可选地保留现场，手动检查后在验收包 files 下创建 end-inspection 提前结束。 */
+    private fun inspectFixture() {
+        if (inspectSeconds == 0) return
+        val done = File(targetContext.filesDir, "end-inspection")
+        done.delete()
+        sendStatus(2, Bundle().apply { putString("stream", "\nASMRMOON_UI_READY\n") })
+        val deadline = SystemClock.uptimeMillis() + inspectSeconds * 1000L
+        while (SystemClock.uptimeMillis() < deadline && !done.exists()) SystemClock.sleep(250)
+        done.delete()
+    }
+
+    /** 只改动无网络权限的验收包。先验证落盘边界，再由真实播放服务驱动队列历史。 */
+    private fun queueWindow(app: SmokeApp) {
+        // 1、验证淘汰、冷读和本次标识隔离。避免一次验收遗留的数据混入下一次断言。
+        step = "验证 502 首记录仅保留最新的 500 首"
+        val history = app.history
+        history.clearRecent()
+        val samples = (1..502).map { "/samples/history-$it.wav" }
+        samples.forEach(history::record)
+        val expected = samples.takeLast(500).reversed()
+        check(history.recent.value == expected && history.sessionRecent.value == expected)
+        val restored = HistoryRepository(app)
+        check(restored.recent.value == expected && restored.sessionRecent.value.isEmpty())
+        step = "删除与清空应同步，未换曲的重复事件不能立即写回"
+        history.remove(samples.last())
+        history.record(samples.last())
+        check(history.sessionRecent.value == expected.drop(1) && history.recent.value == expected.drop(1))
+        history.clearRecent()
+        check(history.sessionRecent.value.isEmpty() && HistoryRepository(app).recent.value.isEmpty())
+
+        // 2、超过待播窗口的条目仍在 Media3 时间线中。预置暂停队列不计入历史。
+        launchFixture()
+        withController(keepQueue = true) { player ->
+            val paths = ('A'..'F').map { "/samples/$it.wav" } + (1..35).map { "/samples/待播-$it.wav" }
+            runOnMainSync {
+                player.pause()
+                player.setMediaItems(paths.map { queueItem(it) }, 0, 0L)
+                player.prepare()
+            }
+            awaitPlayer("静音队列准备就绪且没有播放历史") {
+                player.mediaItemCount == paths.size && player.duration > 0 && !player.playWhenReady &&
+                    history.sessionRecent.value.isEmpty()
+            }
+            // 3、A → B → C → A → D。等到实际起播并写入后再切歌，避免仅检验控制器的乐观状态。
+            var order = emptyList<String>()
+            for (index in listOf(0, 1, 2, 0, 3)) {
+                val path = paths[index]
+                order = listOf(path) + (order - path)
+                runOnMainSync { player.seekTo(index, 0L); player.play() }
+                awaitPlayer("等待第 ${index + 1} 首静音样本起播并核对历史顺序") {
+                    player.currentMediaItem?.mediaId == path && player.isPlaying && player.currentPosition > 0L &&
+                        history.sessionRecent.value == order && history.recent.value == order
+                }
+            }
+            runOnMainSync { player.pause() }
+            awaitPlayer("保留完整时间线并暂停在 D") {
+                !player.isPlaying && player.currentMediaItemIndex == 3 && player.mediaItemCount == paths.size
+            }
+            tap("我的")
+            tap("播放队列")
+            expect("D")
+            expect("移出队列")
+            inspectFixture()
+        }
+    }
+
+    /** 从系统会话跨目录回听，再由下一次独立进程核对真实持久化结果。 */
+    private fun queueRewind(app: SmokeApp, restore: Boolean = false) {
+        val guest = "/上一目录/回听.wav"
+        val queue = listOf("/新目录/前一条.wav", "/新目录/当前.wav", "/新目录/下一条.wav")
+        launchFixture()
+        withController(keepQueue = true) { player ->
+            fun paths() = List(player.mediaItemCount) { player.getMediaItemAt(it).mediaId }
+            if (restore) {
+                awaitPlayer("冷恢复排除临时回听项，并保留上一进程的永久历史") {
+                    paths() == queue && player.currentMediaItemIndex == 1 && !player.playWhenReady &&
+                        app.history.sessionRecent.value.isEmpty() && app.history.recent.value.firstOrNull() == guest
+                }
+                return@withController
+            }
+            runOnMainSync {
+                player.setMediaItem(queueItem(guest))
+                player.prepare()
+                player.play()
+            }
+            awaitPlayer("播过另一目录的作品") { player.isPlaying && app.history.sessionRecent.value == listOf(guest) }
+            runOnMainSync { player.setMediaItems(queue.map { queueItem(it) }, 1, 0L) }
+            awaitPlayer("新目录中间项实际起播") {
+                player.isPlaying && app.history.sessionRecent.value == listOf(queue[1], guest)
+            }
+            repeat(2) { attempt ->
+                runOnMainSync { player.seekToPreviousMediaItem() }
+                awaitPlayer("系统上一首应回到实播项而非未听的相邻项") {
+                    player.isPlaying && player.currentMediaItem?.mediaId == guest && player.mediaItemCount == 4 &&
+                        app.history.sessionRecent.value == listOf(guest, queue[1])
+                }
+                if (attempt == 0) {
+                    runOnMainSync { player.seekToNextMediaItem() }
+                    awaitPlayer("系统下一首按回听路线前进并归还临时项") {
+                        player.isPlaying && paths() == queue && player.currentMediaItemIndex == 1 &&
+                            app.history.sessionRecent.value.firstOrNull() == queue[1]
+                    }
+                }
+            }
+            runOnMainSync { player.pause() }
+            val prefs = app.getSharedPreferences("queue", android.content.Context.MODE_PRIVATE)
+            awaitPlayer("回听期间写盘仍使用原始队列") {
+                prefs.getString("current", null) == queue[1] && prefs.getString("paths", null)?.contains("回听") == false
+            }
+        }
+    }
+
+    /** 播放和获取作品详情都调用 fs/get。先完成静音取流，再单独模拟资料失败与重试。 */
+    private fun detailRetry(app: SmokeApp) {
+        launchFixture()
+        withController(keepQueue = true) { player ->
+            runOnMainSync {
+                player.setMediaItem(queueItem(app.retryPath))
+                player.prepare()
+                player.play()
+            }
+            awaitPlayer("等待重试样本实际起播") {
+                player.isPlaying && player.currentMediaItem?.mediaId == app.retryPath && player.currentPosition > 0L
+            }
+            runOnMainSync { player.pause() }
+            awaitPlayer("保持当前样本暂停") { !player.playWhenReady }
+            // 命中播放缓存时可能没有新的取流请求，仍显式启用第一次详情失败。
+            app.detailRequests.set(0)
+            tap("我的")
+            tap("重试样本")
+            tap("作品详情")
+            expect("重试作品资料")
+            check(app.detailRequests.get() == 1)
+            if (inspectSeconds > 0) inspectFixture() else {
+                tap("重试作品资料")
+                expect("作品资料已恢复")
+                awaitPlayer("只重新获取资料，不重启播放") {
+                    app.detailRequests.get() == 2 && player.currentMediaItem?.mediaId == app.retryPath &&
+                        !player.playWhenReady && player.playerError == null
+                }
             }
         }
     }

@@ -15,7 +15,7 @@ import androidx.compose.ui.zIndex
 import kotlin.math.abs
 
 /** 只预览本次移动。外部队列发生变化时丢弃预览，松手后才向播放服务提交一次。 */
-internal class QueueDrag(private val list: LazyListState, private val queue: List<String>) {
+internal class QueueDrag(private val list: LazyListState, private val queue: List<String>, private val current: String?) {
     var active by mutableStateOf<String?>(null)
         private set
     var preview by mutableStateOf(queue)
@@ -29,7 +29,7 @@ internal class QueueDrag(private val list: LazyListState, private val queue: Lis
         val row = list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == path } ?: return
         active = path
         center = row.offset + row.size / 2f
-        from = row.index
+        from = queue.indexOf(path)
         to = from
     }
 
@@ -37,9 +37,13 @@ internal class QueueDrag(private val list: LazyListState, private val queue: Lis
     fun moveBy(delta: Float) {
         if (active == null) return
         center += delta
-        val target = list.layoutInfo.visibleItemsInfo.minByOrNull {
+        // 上方还有历史、当前作品和标题。只在待播行中命中目标，拖动浮层也不能越过分界。
+        val rows = list.layoutInfo.visibleItemsInfo.filter { it.key in queue }
+        val first = rows.firstOrNull() ?: return
+        if (first.key == preview.first()) center = center.coerceAtLeast(first.offset + first.size / 2f)
+        val target = rows.minByOrNull {
             abs(it.offset + it.size / 2f - center)
-        }?.index ?: return
+        }?.let { preview.indexOf(it.key) } ?: return
         if (target == to || target !in preview.indices) return
         list.requestScrollToItem(list.firstVisibleItemIndex, list.firstVisibleItemScrollOffset)
         preview = preview.toMutableList().apply { add(target, removeAt(to)) }
@@ -60,7 +64,7 @@ internal class QueueDrag(private val list: LazyListState, private val queue: Lis
             val height = list.layoutInfo.viewportEndOffset
             val zone = minOf(edge, height / 3f)
             val distance = when {
-                center < zone -> center - zone
+                center < zone && list.layoutInfo.visibleItemsInfo.none { it.key == preview.first() && it.offset >= 0 } -> center - zone
                 center > height - zone -> center - height + zone
                 else -> 0f
             }.coerceIn(-zone, zone)
@@ -70,9 +74,14 @@ internal class QueueDrag(private val list: LazyListState, private val queue: Lis
         }
     }
 
-    /** 3、取消只回滚本地预览，完成时使用拖动前的下标提交。 */
+    /** 3、用拖动前的作品标识定位。播放过程中切歌或替换队列时不误移新条目。 */
+    fun commit(player: PlayerState, start: Int, end: Int) {
+        if (start in queue.indices && end in queue.indices && start != end)
+            player.move(current, queue[start], queue[end], end > start)
+    }
+
     fun finish(player: PlayerState? = null) {
-        if (active != null && from != to) player?.move(from, to)
+        if (active != null && player != null) commit(player, from, to)
         active = null
         preview = queue
     }
@@ -99,16 +108,16 @@ internal fun Modifier.queueReorder(drag: QueueDrag, path: String, index: Int, pl
         }
     }.semantics {
         customActions = buildList {
-            if (index > 0) add(CustomAccessibilityAction("上移") { player.move(index, index - 1); true })
-            if (index < drag.preview.lastIndex) add(CustomAccessibilityAction("下移") { player.move(index, index + 1); true })
+            if (index > 0) add(CustomAccessibilityAction("上移") { drag.commit(player, index, index - 1); true })
+            if (index < drag.preview.lastIndex) add(CustomAccessibilityAction("下移") { drag.commit(player, index, index + 1); true })
         }
     }
 }
 
 /** 队列替换或面板收起时自动停止边缘滚动。 */
 @Composable
-internal fun rememberQueueDrag(list: LazyListState, queue: List<String>): QueueDrag {
-    val drag = remember(list, queue) { QueueDrag(list, queue) }
+internal fun rememberQueueDrag(list: LazyListState, queue: List<String>, current: String?): QueueDrag {
+    val drag = remember(list, queue, current) { QueueDrag(list, queue, current) }
     val edge = with(LocalDensity.current) { 48.dp.toPx() }
     LaunchedEffect(drag, drag.active, edge) { if (drag.active != null) drag.followEdge(edge) }
     return drag

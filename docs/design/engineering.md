@@ -44,7 +44,7 @@ app/src/main/java/dev/asmrmoon/
 | [MediaRepository](../../app/src/main/java/dev/asmrmoon/data/repository/MediaRepository.kt) | 目录与搜索分页 | 保留站点顺序，按原始行数判断下一页 |
 | [CatalogRepository](../../app/src/main/java/dev/asmrmoon/data/repository/CatalogRepository.kt) | 详情、标签、作者与封面配置 | 详情缓存剔除临时地址和签名 |
 | [FavoriteRepository](../../app/src/main/java/dev/asmrmoon/data/repository/FavoriteRepository.kt) | 本地收藏流与增删 | 写入 Room，不触发站点收藏 |
-| [HistoryRepository](../../app/src/main/java/dev/asmrmoon/data/repository/HistoryRepository.kt) | 最近播放、去重与清空 | 复用原有最近 150 条记录 |
+| [HistoryRepository](../../app/src/main/java/dev/asmrmoon/data/repository/HistoryRepository.kt) | 最近播放、去重与清空 | 最近 500 条，本次起播标识只存内存 |
 | [AppPreferences](../../app/src/main/java/dev/asmrmoon/data/local/preferences/AppPreferences.kt) | 外观、全局网格、模式与倍速 | 复用 playback DataStore |
 | [SiteFavoriteRepository](../../app/src/main/java/dev/asmrmoon/data/repository/SiteFavoriteRepository.kt) | `page`、`contains`、`change`、`move` | 游标来自服务器原始末行，按作者筛选时不能改全局顺序 |
 | [AccountRepository](../../app/src/main/java/dev/asmrmoon/data/repository/AccountRepository.kt) | 恢复、认证、身份验证、退出 | 唯一站点令牌写入者 |

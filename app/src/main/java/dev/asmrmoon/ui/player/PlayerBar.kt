@@ -189,11 +189,11 @@ internal fun MiniPlayer(shell: Shell, item: MediaEntry, compact: Boolean = false
     Box(Modifier.fillMaxWidth().padding(padding)
         .semantics {
             customActions = buildList {
-                if (state.previous >= 0) add(CustomAccessibilityAction("上一首") { shell.vm.player.jump(state.previous); true })
+                if (state.canGoBack) add(CustomAccessibilityAction("上一首") { shell.vm.player.previous(); true })
                 if (state.next >= 0) add(CustomAccessibilityAction("下一首") { shell.vm.player.jump(state.next); true })
             }
         }
-        .pointerInput(item.path, state.previous, state.next) {
+        .pointerInput(item.path, state.canGoBack, state.next) {
             var distance = Offset.Zero
             var horizontal = false
             try {
@@ -201,15 +201,15 @@ internal fun MiniPlayer(shell: Shell, item: MediaEntry, compact: Boolean = false
                     onDragEnd = {
                         displacement = 0f
                         if (horizontal && kotlin.math.abs(distance.x) >= 44.dp.toPx()) {
-                            val target = if (distance.x < 0f) state.next else state.previous
-                            if (target >= 0) shell.vm.player.jump(target)
+                            if (distance.x < 0f) shell.vm.player.jump(state.next)
+                            else if (state.canGoBack) shell.vm.player.previous()
                         } else if (!horizontal && distance.y < -36.dp.toPx()) shell.ui.expanded = true
                     }) { change, amount ->
                     if (distance == Offset.Zero) horizontal = kotlin.math.abs(amount.x) > kotlin.math.abs(amount.y)
                     change.consume()
                     distance += amount
                     if (horizontal) {
-                        val available = (if (distance.x < 0f) state.next else state.previous) >= 0
+                        val available = if (distance.x < 0f) state.next >= 0 else state.canGoBack
                         val limit = (if (available) 28.dp else 9.dp).toPx()
                         displacement = limit * kotlin.math.tanh(distance.x / (if (available) 82.dp else 100.dp).toPx())
                     }
@@ -446,7 +446,7 @@ internal fun FullPlayer(shell: Shell, item: MediaEntry, progress: State<Float>, 
                     }) { iconsOnly ->
                         if (!detached) SeekBar(state, player, inlineTime = landscape)
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            Glyph(Icons.Rounded.SkipPrevious, "上一首", state.previous >= 0) { shell.vm.player.jump(state.previous) }
+                            Glyph(Icons.Rounded.SkipPrevious, "上一首", state.canGoBack) { shell.vm.player.previous() }
                             if (state.seekable && player.duration > 0) SeekInterval(forward = false) {
                                 player.seekTo((player.currentPosition - 15000).coerceAtLeast(0))
                             }
