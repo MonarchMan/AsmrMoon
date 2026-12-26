@@ -50,6 +50,14 @@ class NavigationSmoke : Instrumentation() {
             val app = targetContext.applicationContext as SmokeApp
             when (stage) {
                 "local-migration" -> app.verifyLibraryMigration(context.assets) { step = it }
+                "local-playback", "local-restore" -> {
+                    // 只在显式选择时访问通过系统选择器授权给验收包的两份静音样本。
+                    app.inspectDeviceRequests = true
+                    launchFixture()
+                    withController(keepQueue = true) { player ->
+                        app.verifyDevicePlayback(player, stage == "local-restore") { step = it }
+                    }
+                }
                 null, "1" -> {
                     if (stage == null) app.verifyLibraryMigration(context.assets) { step = it }
                     step = "验证发布恢复、移动保护、目录汇总和增量修复"
@@ -120,12 +128,17 @@ class NavigationSmoke : Instrumentation() {
     }
 
     /** 通过真实会话对比普通入口与离线菜单，避免播放测试改写正常应用队列。 */
-    private fun withController(block: (MediaController) -> Unit) {
+    private fun withController(keepQueue: Boolean = false, block: (MediaController) -> Unit) {
         val token = SessionToken(targetContext, ComponentName(targetContext, PlaybackService::class.java))
         val controller = MediaController.Builder(targetContext, token)
             .setApplicationLooper(android.os.Looper.getMainLooper()).buildAsync().get(10, TimeUnit.SECONDS)
         try { block(controller) } finally {
-            runOnMainSync { controller.pause(); controller.stop(); controller.clearMediaItems(); controller.release() }
+            runOnMainSync {
+                controller.pause()
+                // 断点恢复用例须在下一次独立启动时核对真实队列，其他用例仍清理各自的队列。
+                if (!keepQueue) { controller.stop(); controller.clearMediaItems() }
+                controller.release()
+            }
         }
     }
 

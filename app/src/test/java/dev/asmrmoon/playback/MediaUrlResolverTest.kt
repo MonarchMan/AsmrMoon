@@ -3,6 +3,7 @@ package dev.asmrmoon.playback
 import com.google.gson.JsonParser
 import dev.asmrmoon.data.remote.NetworkClient
 import dev.asmrmoon.data.remote.SiteError
+import dev.asmrmoon.model.newDeviceId
 import java.io.IOException
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
@@ -20,6 +21,15 @@ class MediaUrlResolverTest {
     }
 
     @After fun shutdown() = server.shutdown()
+
+    /** 本机标识和原文件地址不发送给站点，即便调用方走错了播放入口。 */
+    @Test fun deviceAndExternalReferencesNeverReachTheSite() {
+        for (id in listOf(newDeviceId(), "content://sample/document/1", "file:///media/a.mp3")) {
+            reply("{}")
+            assertThrows(IOException::class.java) { runBlocking { resolver.resolve(id) } }
+        }
+        assertEquals(0, server.requestCount)
+    }
 
     @Test fun resolvesOnEveryPlayAndPreservesSignature() = runBlocking {
         val path = "/中文音声/1 + 2.mp3"

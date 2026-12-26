@@ -16,6 +16,8 @@ class MediaUrlResolver(private val api: AsmrMoonApi) {
 
     /** 地址和版本来自同一次鉴权，避免站点替换文件后复用旧字节。 */
     internal suspend fun resource(path: String): Pair<String, dev.asmrmoon.data.repository.SourceInfo> {
+        // 本机标识与外部地址不能被当作站点路径交给鉴权接口。
+        if (!path.startsWith('/')) throw IOException("缺少站点路径")
         val file = api.get(FileRequest(path)).checked()
         val raw = file.rawUrl
         if (raw?.toHttpUrlOrNull()?.isHttps != true) throw IOException("Invalid media URL")

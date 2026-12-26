@@ -42,6 +42,9 @@ import androidx.navigation.NavHostController
 import androidx.navigation.compose.*
 import dev.asmrmoon.model.FavoriteDestination
 import dev.asmrmoon.model.MediaEntry
+import dev.asmrmoon.model.MediaOrigin
+import dev.asmrmoon.model.DeviceMetadata
+import dev.asmrmoon.model.isDeviceId
 import dev.asmrmoon.model.MediaType
 import dev.asmrmoon.playback.PlaybackState
 import dev.asmrmoon.ui.account.LoginScreen
@@ -88,8 +91,18 @@ internal data class DetailSource(val entry: MediaEntry, val rows: List<MediaEntr
     val localOnly: Boolean) {
     val cloud get() = section?.destination == FavoriteDestination.SITE
 }
+/** 索引尚未就绪时等待。原件移除后仍留出队列位置，允许用户逐项清理。 */
+private fun resolveMedia(path: String, device: Map<String, MediaEntry>?): MediaEntry? {
+    if (!isDeviceId(path)) return media(path)
+    if (device == null) return null
+    return device[path] ?: MediaEntry(path, MediaType.AUDIO, unavailable = true, device = DeviceMetadata("本地文件已移除"))
+}
+
 internal class Shell(val vm: MoonViewModel, val nav: NavHostController, val playback: PlaybackState,
-                     val liked: Set<String>, val ui: ShellState, private val world: Boolean) {
+                     val liked: Set<String>, val ui: ShellState, private val world: Boolean,
+                     val device: Map<String, MediaEntry>?) {
+    /** 列表与播放界面始终读取同一版可见元数据。 */
+    fun resolve(path: String) = resolveMedia(path, device)
     /** 需要密码时只挂起本次操作。验证通过后继续，取消不改变导航栈。 */
     fun access(entry: MediaEntry, proceed: () -> Unit) {
         if (entry.unavailable) { ui.message("资源已失效，请刷新收藏"); return }
@@ -110,6 +123,7 @@ internal class Shell(val vm: MoonViewModel, val nav: NavHostController, val play
     /** 1、收藏入口优先使用原来源，通用入口读取偏好。2、站点写入沿用账号确认流程。 */
     fun favorite(entry: MediaEntry, knownSite: Boolean, target: FavoriteDestination?) {
         val local = entry.path in liked
+        if (entry.origin == MediaOrigin.DEVICE) return vm.library.favorite(entry, !local)
         when (val destination = target ?: vm.settings.destination.value) {
             FavoriteDestination.LOCAL -> vm.library.favorite(entry, !local)
             else -> if (vm.account.username.value == null) { ui.detail = null; account() }
@@ -192,7 +206,11 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, inboxRequest: B
             notices.showSnackbar(it)
         }
     } } }
-    val current = live.path?.let { path -> ui.thumbnail?.takeIf { it.path == path } ?: media(path) }
+    val device by vm.device.index.collectAsStateWithLifecycle()
+    val current = live.path?.let { path ->
+        if (isDeviceId(path)) resolveMedia(path, device)
+        else ui.thumbnail?.takeIf { it.path == path } ?: media(path)
+    }
     val path = current?.path
     val full = ui.expanded && current != null
     var preferAudio by remember(path) { mutableStateOf(path?.let(vm.player::audioOnly) ?: false) }
@@ -238,7 +256,9 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, inboxRequest: B
     val focus = LocalFocusManager.current
     val holder = rememberSaveableStateHolder()
     val liked = remember(favorites) { favorites.mapTo(hashSetOf()) { it.path } }
-    val shell = remember(vm, nav, playback, liked, ui) { Shell(vm, nav, playback, liked, ui, world = tab == 1) }
+    val shell = remember(vm, nav, playback, liked, ui, device) {
+        Shell(vm, nav, playback, liked, ui, world = tab == 1, device = device)
+    }
     val latest by rememberUpdatedState(shell)
     val latestFavorites by rememberUpdatedState(favoriteSnapshot)
     fun switch(index: Int) {

@@ -47,6 +47,8 @@ class SmokeApp : MoonApp() {
     val shareRequests = AtomicInteger()
     val streams = AtomicInteger()
     val downloadsRead = AtomicInteger()
+    @Volatile var inspectDeviceRequests = false
+    internal val deviceRequests = AtomicInteger()
     internal val hlsSample = OfflineHlsSample()
     val pageAttempts = AtomicInteger()
     @Volatile var replies = false
@@ -137,6 +139,8 @@ class SmokeApp : MoonApp() {
     override val http by lazy {
         NetworkClient.publicClient().newBuilder().addInterceptor { chain ->
             val request = chain.request()
+            // 在过滤未预置接口前检查本机引用。只记录计数，禁止把授权地址或请求内容打进验收报告。
+            if (inspectDeviceRequests && request.containsDeviceReference()) deviceRequests.incrementAndGet()
             val url = request.url
             if (url.host !in setOf("asmrmoon.com", "moonchat.asmrmoon.com") || !url.isHttps)
                 throw IOException("测试只响应预置接口")

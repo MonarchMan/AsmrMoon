@@ -45,7 +45,7 @@ import dev.asmrmoon.ui.components.ChoiceMenu
 import dev.asmrmoon.ui.components.MoonMenu
 import androidx.compose.ui.layout.ContentScale
 import dev.asmrmoon.ui.components.Cover
-import dev.asmrmoon.util.media
+import dev.asmrmoon.model.title
 import dev.asmrmoon.ui.navigation.Shell
 import dev.asmrmoon.ui.theme.nightColors
 import kotlinx.coroutines.delay
@@ -55,6 +55,9 @@ import kotlinx.coroutines.delay
 internal fun VideoStage(shell: Shell, activity: MoonActivity, modifier: Modifier, fullscreen: Boolean) {
     val state = shell.playback
     val player = state.controller ?: return
+    val item = state.path?.let { path ->
+        shell.ui.thumbnail?.takeIf { it.path == path && it.device == null } ?: shell.resolve(path)
+    }
     var shown by remember(state.path, fullscreen) { mutableStateOf(true) }
     var scrub by remember(state.path) { mutableStateOf(false) }
     var frame by rememberSaveable(state.path, fullscreen) { mutableStateOf(VideoFrame.FIT) }
@@ -146,9 +149,8 @@ internal fun VideoStage(shell: Shell, activity: MoonActivity, modifier: Modifier
             fixedRatio = frame.ratio != null)
         // 暂停恢复时封面沿用视频的等比适应方式，竖向内容保留上下边缘，详情与全屏不再各自裁切。
         if (player.playbackState == Player.STATE_IDLE && !state.wantsPlay) {
-            state.path?.let { path ->
-                val item = shell.ui.thumbnail?.takeIf { it.path == path } ?: media(path)
-                if (item != null) Cover(item, viewport, when {
+            if (item != null) {
+                Cover(item, viewport, when {
                     frame == VideoFrame.ZOOM -> ContentScale.Crop
                     frame.ratio != null -> ContentScale.FillBounds
                     else -> ContentScale.Fit
@@ -181,7 +183,7 @@ internal fun VideoStage(shell: Shell, activity: MoonActivity, modifier: Modifier
                             .padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                             if (fullscreen) {
                                 Glyph(Icons.Rounded.FullscreenExit, "退出全屏") { shell.ui.fullscreenVideo = false }
-                                Text(state.path.orEmpty().substringAfterLast('/'), Modifier.weight(1f),
+                                Text(item?.let { if (it.device == null) it.name else it.title }.orEmpty(), Modifier.weight(1f),
                                     maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
                                 Glyph(Icons.Rounded.LockOpen, "锁定画面") {
                                     locked = true

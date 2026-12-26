@@ -48,7 +48,8 @@ class ListeningTracker(private val api: AsmrMoonApi, private val owner: () -> St
              playlist: Boolean = false, seek: Boolean = false) {
         val user = owner()
         if (item != path || account != user) finish()
-        if (item == null || user == null) return
+        // 即使调用方误传签名，设备 ID、分享占位和外部地址也不得创建站点会话。
+        if (item == null || !item.startsWith('/') || user == null) return
         if (path == null) {
             if (!playing || sign.isNullOrBlank()) return
             account = user

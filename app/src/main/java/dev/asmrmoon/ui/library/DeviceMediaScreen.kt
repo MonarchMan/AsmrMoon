@@ -13,7 +13,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import dev.asmrmoon.model.MediaType
 import dev.asmrmoon.ui.components.*
 import dev.asmrmoon.ui.navigation.Shell
 import dev.asmrmoon.ui.theme.colors
@@ -43,12 +42,7 @@ internal fun DeviceMediaScreen(shell: Shell) {
             }
         }
         itemsIndexed(rows, key = { _, entry -> entry.path }) { i, entry ->
-            Row(Modifier.fillMaxWidth().resourceGroup(i, rows.size).padding(16.dp),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                Icon(if (entry.kind == MediaType.AUDIO) Icons.Rounded.MusicNote else Icons.Rounded.Movie,
-                    null, Modifier.size(32.dp), tint = colors.primary)
-                NameText(entry.name, Modifier.weight(1f))
-            }
+            TrackRow(entry, shell, rows, groupIndex = i)
         }
     }
 }

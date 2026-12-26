@@ -191,7 +191,7 @@ internal class VideoFrameCache(
     }
 
     private fun canRead(item: MediaEntry) =
-        (item.kind == MediaType.VIDEO || item.kind == MediaType.HLS) &&
+        item.path.startsWith('/') && (item.kind == MediaType.VIDEO || item.kind == MediaType.HLS) &&
             !item.unavailable && item.restriction == null && !api.protected(item.path)
 
     suspend fun load(item: MediaEntry, owner: String?): File? = withContext(Dispatchers.IO) {

@@ -16,6 +16,7 @@ import dev.asmrmoon.data.cache.Timed
 import dev.asmrmoon.domain.artworkUrls
 import dev.asmrmoon.model.Artwork
 import dev.asmrmoon.model.MediaEntry
+import dev.asmrmoon.model.MediaOrigin
 import dev.asmrmoon.model.MediaType
 import java.io.File
 import kotlinx.coroutines.delay
@@ -26,7 +27,7 @@ val LocalArtwork = compositionLocalOf<Artwork?> { null }
 @Composable
 fun Cover(item: MediaEntry, modifier: Modifier, contentScale: ContentScale = ContentScale.Crop,
           cachedOnly: Boolean = false) {
-    if (item.kind == MediaType.AUDIO || item.unavailable) return
+    if (item.origin == MediaOrigin.DEVICE || item.kind == MediaType.AUDIO || item.unavailable) return
     val config = LocalArtwork.current
     val app = LocalContext.current.applicationContext as MoonApp
     val files by app.downloads.files.collectAsStateWithLifecycle()

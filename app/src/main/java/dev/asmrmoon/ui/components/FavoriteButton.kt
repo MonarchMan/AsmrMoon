@@ -8,6 +8,7 @@ import androidx.compose.runtime.*
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.asmrmoon.model.FavoriteDestination
 import dev.asmrmoon.model.MediaEntry
+import dev.asmrmoon.model.MediaOrigin
 import dev.asmrmoon.ui.navigation.Shell
 import dev.asmrmoon.ui.theme.roseTint
 
@@ -16,7 +17,7 @@ import dev.asmrmoon.ui.theme.roseTint
 internal fun favoriteChecked(shell: Shell, item: MediaEntry, knownSite: Boolean, target: FavoriteDestination?): Boolean {
     val destination = target ?: shell.vm.settings.destination.collectAsStateWithLifecycle().value
     val local = item.path in shell.liked
-    if (destination == FavoriteDestination.LOCAL) return local
+    if (item.origin == MediaOrigin.DEVICE || destination == FavoriteDestination.LOCAL) return local
     if (knownSite) return destination == FavoriteDestination.SITE || local
     val user by shell.vm.account.username.collectAsStateWithLifecycle()
     val site = shell.vm.library.site
@@ -30,6 +31,7 @@ internal fun favoriteChecked(shell: Shell, item: MediaEntry, knownSite: Boolean,
 @Composable
 internal fun FavoriteButton(shell: Shell, item: MediaEntry, knownSite: Boolean = false,
     target: FavoriteDestination? = LocalLibrarySection.current?.destination) {
+    if (item.origin == MediaOrigin.DEVICE) return
     val saved = favoriteChecked(shell, item, knownSite, target)
     CompositionLocalProvider(LocalContentColor provides if (saved) roseTint else LocalContentColor.current) {
         Glyph(if (saved) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,

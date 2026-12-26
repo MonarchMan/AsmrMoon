@@ -3,6 +3,8 @@ package dev.asmrmoon.ui.player
 import dev.asmrmoon.MoonApp
 import androidx.core.net.toUri
 import dev.asmrmoon.model.MediaEntry
+import dev.asmrmoon.model.MediaOrigin
+import dev.asmrmoon.model.isDeviceId
 import dev.asmrmoon.model.Options
 import dev.asmrmoon.playback.PlaybackController
 import dev.asmrmoon.playback.SleepTimer
@@ -19,6 +21,7 @@ internal class PlayerState(private val app: MoonApp, private val scope: Coroutin
 
     /** 只允许为当前作品补查。用户开始播放后由 Media3 读取数据，避免再开启独立的探测请求。 */
     suspend fun videoAspect(item: MediaEntry, owner: String?, probe: Boolean): Float? {
+        if (item.origin == MediaOrigin.DEVICE) return item.device?.aspect
         val state = playback.value
         if (state.path != item.path || owner != app.account.username.value) return null
         if (probe && (state.controller?.playbackState != androidx.media3.common.Player.STATE_IDLE ||
@@ -40,12 +43,15 @@ internal class PlayerState(private val app: MoonApp, private val scope: Coroutin
             try {
                 val local = app.downloads.files.value[path]
                 val hls = dev.asmrmoon.util.media(path)?.kind == dev.asmrmoon.model.MediaType.HLS
-                if (app.memory.localOnly(path) && (hls || local == null)) {
+                if (!isDeviceId(path) && app.memory.localOnly(path) && (hls || local == null)) {
                     message("离线分片或缺失的文件无法交给其他播放器")
                     return@launch
                 }
-                val uri = if (local != null && !hls) local.uri.toUri()
-                    else app.resolver.resolve(path).toUri()
+                val uri = when {
+                    isDeviceId(path) -> app.deviceMedia.uriFor(path) ?: error("本机文件不可用")
+                    local != null && !hls -> local.uri.toUri()
+                    else -> app.resolver.resolve(path).toUri()
+                }
                 if (activity.isFinishing || activity.isDestroyed || playback.value.path != path ||
                     app.account.username.value != owner) return@launch
                 val intent = android.content.Intent(android.content.Intent.ACTION_VIEW).apply {

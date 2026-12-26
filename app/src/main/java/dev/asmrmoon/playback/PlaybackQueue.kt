@@ -4,6 +4,7 @@ import androidx.media3.common.Player
 import dev.asmrmoon.model.MediaEntry
 import dev.asmrmoon.model.MediaType
 import dev.asmrmoon.model.Mode
+import dev.asmrmoon.model.isDeviceId
 
 /** 由 Media3 原生时间线处理队尾衔接，避免手动重建队列或绕过「本首结束」定时。 */
 internal val Mode.mediaRepeatMode: Int
@@ -61,5 +62,7 @@ internal class OpenedSources {
         if (path in revisions) revisions[path] == uri else uri == null
 }
 
+/** 仅站点路径需要记忆下载入口的限制。本机媒体本身只能从设备读取。 */
 internal fun sameConstraints(paths: List<String>, offline: Set<String>, localOnly: Boolean) =
-    if (localOnly) offline.size == paths.size && paths.all(offline::contains) else offline.isEmpty()
+    if (localOnly) paths.all { it in offline || isDeviceId(it) } && offline.size == paths.count { !isDeviceId(it) }
+    else offline.isEmpty()

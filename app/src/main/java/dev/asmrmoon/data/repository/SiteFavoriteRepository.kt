@@ -18,6 +18,7 @@ data class SavedPage(val entries: List<MediaEntry>, val next: Long?)
 class SiteFavoriteRepository(private val api: AsmrMoonApi) {
     /** 收藏快照可能早于资源变动。只在打开时校验，网络失败和权限不足均不算失效。 */
     suspend fun inspectResource(entry: MediaEntry): MediaEntry {
+        require(entry.path.startsWith('/'))
         val result = try { api.get(FileRequest(entry.path)) }
         catch (e: retrofit2.HttpException) {
             if (e.code() in listOf(404, 410)) return entry.copy(unavailable = true)
@@ -33,6 +34,7 @@ class SiteFavoriteRepository(private val api: AsmrMoonApi) {
     }
 
     suspend fun move(rows: List<MediaEntry>, index: Int, target: Int): List<MediaEntry> {
+        require(rows.all { it.path.startsWith('/') })
         val order = rows.toMutableList()
         val moved = order.removeAt(index)
         order.add(target, moved)
@@ -55,10 +57,15 @@ class SiteFavoriteRepository(private val api: AsmrMoonApi) {
     }
 
     /** 一次检查一组可见路径，站点仅返回已收藏的路径。 */
-    suspend fun savedPaths(paths: List<String>) = api.status(FavoritePaths(paths)).checked().favorited.orEmpty().toSet()
+    suspend fun savedPaths(paths: List<String>): Set<String> {
+        val site = paths.filter { it.startsWith('/') }
+        if (site.isEmpty()) return emptySet()
+        return api.status(FavoritePaths(site)).checked().favorited.orEmpty().toSet()
+    }
     suspend fun contains(path: String) = path in savedPaths(listOf(path))
 
     suspend fun change(item: MediaEntry, add: Boolean, stillOwner: () -> Boolean = { true }) {
+        require(item.path.startsWith('/'))
         val response = if (add) {
             val file = api.get(FileRequest(item.path)).checked()
             // 批量操作获取文件元数据期间可能已切换账号，必须在发出写请求前再核对。

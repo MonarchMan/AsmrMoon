@@ -7,6 +7,7 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import dev.asmrmoon.MoonApp
 import dev.asmrmoon.model.MediaEntry
+import dev.asmrmoon.model.isDeviceId
 import java.util.concurrent.ExecutionException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -70,14 +71,19 @@ class PlaybackController(private val app: MoonApp) : Player.Listener {
         )
     }
 
+    /** 仅取进程内索引，冷启动尚未读完的标题由播放服务补齐。 */
+    private fun item(path: String, localOnly: Boolean = false) =
+        queueItem(path, localOnly, if (isDeviceId(path)) app.deviceIndex.value?.get(path) else null)
+
     fun start(entry: MediaEntry, rows: List<MediaEntry>, localOnly: Boolean = false, fromStart: Boolean = false) {
         val player = state.value.controller ?: return
         val paths = queuePaths(rows)
         val index = paths.indexOf(entry.path)
         if (index < 0) return
         // 相同队列沿用缓冲、随机顺序与本曲进度，重新点播暂停项只恢复播放。
+        val revision = if (isDeviceId(entry.path)) app.deviceRevision(entry.path) else app.downloads.files.value[entry.path]?.uri
         if (!fromStart && app.memory.matches(paths, state.value.queue, localOnly) && player.playerError == null &&
-            app.memory.opened.unchanged(entry.path, app.downloads.files.value[entry.path]?.uri)) {
+            app.memory.opened.unchanged(entry.path, revision)) {
             val actual = indexOf(player, entry.path)
             if (actual >= 0) { jump(actual); return }
         }
@@ -87,7 +93,7 @@ class PlaybackController(private val app: MoonApp) : Player.Listener {
         } else app.memory.position(entry.path)
         removed = null
         val order = app.memory.newOrder(paths, entry.path)
-        player.setMediaItems(order.map { queueItem(it, localOnly) }, order.indexOf(entry.path), position)
+        player.setMediaItems(order.map { item(it, localOnly) }, order.indexOf(entry.path), position)
         player.prepare()
         player.play()
     }
@@ -102,7 +108,7 @@ class PlaybackController(private val app: MoonApp) : Player.Listener {
             return false
         }
         if (player.mediaItemCount == 0) player.pause()
-        player.addMediaItem(queueItem(entry.path, true))
+        player.addMediaItem(item(entry.path, true))
         return true
     }
 
@@ -110,7 +116,7 @@ class PlaybackController(private val app: MoonApp) : Player.Listener {
     private fun requireOffline(player: Player, index: Int, path: String) {
         if (app.memory.localOnly(path)) return
         val position = player.currentPosition.takeIf { index == player.currentMediaItemIndex }
-        player.replaceMediaItem(index, queueItem(path, true))
+        player.replaceMediaItem(index, item(path, true))
         if (position != null) player.seekTo(index, position)
     }
 
@@ -121,7 +127,7 @@ class PlaybackController(private val app: MoonApp) : Player.Listener {
         val paths = queuePaths(items).filterNot(existing::contains)
         if (paths.isEmpty()) return 0
         if (player.mediaItemCount == 0) player.pause()
-        player.addMediaItems(paths.map { queueItem(it) })
+        player.addMediaItems(paths.map { item(it) })
         return paths.size
     }
 
@@ -134,7 +140,7 @@ class PlaybackController(private val app: MoonApp) : Player.Listener {
         if (localOnly && from >= 0) requireOffline(player, from, entry.path)
         if (current == from) return false
         val target = nextSlot(current, from)
-        if (from < 0) player.addMediaItem(target, queueItem(entry.path, localOnly))
+        if (from < 0) player.addMediaItem(target, item(entry.path, localOnly))
         else if (from != target) player.moveMediaItem(from, target)
         return true
     }
@@ -157,7 +163,7 @@ class PlaybackController(private val app: MoonApp) : Player.Listener {
         val index = indexOf(player, path)
         if (index < 0 || index == player.currentMediaItemIndex) return
         // MediaController 跨会话读取的 MediaItem 可能不含 localConfiguration。
-        removed = queueItem(path, app.memory.localOnly(path))
+        removed = item(path, app.memory.localOnly(path))
         player.removeMediaItem(index)
     }
 

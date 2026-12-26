@@ -64,7 +64,7 @@ internal fun DeviceMedia.asEntry(): MediaEntry {
     val aspect = if (width != null && width > 0 && height != null && height > 0) width.toFloat() / height else null
     return MediaEntry(id, kind, modified = modified?.let { Instant.ofEpochMilli(it).toString() }, bytes = size,
         unavailable = unavailable,
-        device = DeviceMetadata(fileName, title, artist, durationMs, aspect, folderId, revision))
+        device = DeviceMetadata(fileName, title, artist, durationMs, aspect, folderId, revision, width, height))
 }
 
 /** 只持有用户选中的系统文档引用。所有授权与提供方调用都在后台、数据库事务之外进行。 */

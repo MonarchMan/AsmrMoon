@@ -21,6 +21,7 @@ import dev.asmrmoon.MoonApp
 import dev.asmrmoon.data.remote.SiteError
 import dev.asmrmoon.model.Mode
 import dev.asmrmoon.model.BufferDuration
+import dev.asmrmoon.model.isDeviceId
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.*
@@ -40,7 +41,7 @@ class PlaybackService : MediaSessionService(), Player.Listener {
         app.account.username.value?.takeIf { memory.sync.value && it != "已保存的账号" }
     } }
     private fun sample(seek: Boolean = false) {
-        val id = player.currentMediaItem?.mediaId?.takeIf { it != PREVIEW_ID && memory.opened.local.value[it] == false }
+        val id = player.currentMediaItem?.mediaId?.takeIf { it.startsWith('/') && memory.opened.local.value[it] == false }
         tracker.tick(SystemClock.elapsedRealtime(), id, player.currentPosition, player.duration,
             player.isPlaying, id?.let(app.resolver::signature), memory.randomOrder, seek)
         if (player.playbackState == Player.STATE_ENDED || player.playbackState == Player.STATE_IDLE) tracker.finish()
@@ -56,6 +57,17 @@ class PlaybackService : MediaSessionService(), Player.Listener {
     private var stablePlayback: Job? = null
     private val sleepFade = SleepFade()
     private val playing = MutableStateFlow(false)
+
+    /** 冷启动先恢复时间线。索引到达或换曲时仅补齐当前项的锁屏元数据，不重建媒体源。 */
+    private fun updateDeviceMetadata() {
+        val current = player.currentMediaItem ?: return
+        if (!isDeviceId(current.mediaId)) return
+        val index = app.deviceIndex.value ?: return
+        val metadata = deviceMetadata(index[current.mediaId])
+        if (metadata != current.mediaMetadata) {
+            player.replaceMediaItem(player.currentMediaItemIndex, current.buildUpon().setMediaMetadata(metadata).build())
+        }
+    }
 
     /** 只更新当前项的媒体元数据，换曲时丢弃迟到的封面。 */
     private fun updateCover() {
@@ -79,7 +91,7 @@ class PlaybackService : MediaSessionService(), Player.Listener {
     override fun onCreate() {
         super.onCreate()
         val http = OkHttpDataSource.Factory(app.http)
-        val sources = playbackSources({ app.downloads.newLease() }) { lease ->
+        val sources = playbackSources({ app.downloads.newLease() }, app::deviceSource) { lease ->
             PlaybackDataSource(androidx.media3.datasource.DefaultDataSource(this, http.createDataSource()),
                 app.resolver, lease, java.io.File(filesDir, "offline"), app.mediaBlocks,
                 memory.opened, app.account.access::protected) { app.account.username.value }
@@ -126,6 +138,12 @@ class PlaybackService : MediaSessionService(), Player.Listener {
             }
         }
         scope.launch { memory.opened.local.collect { updatePressure() } }
+        scope.launch {
+            app.deviceIndex.collect {
+                updateDeviceMetadata()
+                updateEndPolicy()
+            }
+        }
         scope.launch { memory.videoPreferenceChanges.collect { applyVideoPreference() } }
         scope.launch { memory.videoAutoNext.collect { updateEndPolicy() } }
         // 渐弱随服务运行，切换页面或进入后台不影响倒计时。暂停和缓冲时停止采样。
@@ -173,7 +191,9 @@ class PlaybackService : MediaSessionService(), Player.Listener {
 
     /** 定时优先。视频关闭连播仅阻止自动切歌，显式单曲循环和手动切歌仍可用。 */
     private fun updateEndPolicy() {
-        val kind = player.currentMediaItem?.mediaId?.let { dev.asmrmoon.util.media(it) }?.kind
+        val kind = player.currentMediaItem?.mediaId?.let {
+            if (isDeviceId(it)) app.deviceIndex.value?.get(it) else dev.asmrmoon.util.media(it)
+        }?.kind
         val video = kind == dev.asmrmoon.model.MediaType.VIDEO || kind == dev.asmrmoon.model.MediaType.HLS
         player.pauseAtEndOfMediaItems = currentTimer() == SleepTimer.EndOfTrack ||
             (video && !memory.videoAutoNext.value && player.repeatMode != Player.REPEAT_MODE_ONE)
@@ -215,7 +235,9 @@ class PlaybackService : MediaSessionService(), Player.Listener {
             ?: causes.filterIsInstance<retrofit2.HttpException>().firstOrNull()?.code()
         val mediaStatus = causes.filterIsInstance<HttpDataSource.InvalidResponseCodeException>().firstOrNull()?.responseCode
         val missing = causes.any { it is OfflineMissing }
+        val unavailable = causes.any { it is DeviceUnavailable }
         memory.error = when {
+            unavailable -> "本机文件不可读，请在本地媒体中检查文件和授权"
             missing -> "本地文件不可用，请刷新本地下载或重新下载"
             siteStatus == 403 || siteStatus == 401 -> "当前账号无权访问，请检查登录状态或会员权限"
             mediaStatus == 403 || mediaStatus == 401 -> "媒体地址已被拒绝，可重新获取后播放"
@@ -229,7 +251,7 @@ class PlaybackService : MediaSessionService(), Player.Listener {
                 else -> null
             }
         }
-        if (isTrackFailure(error.errorCode, siteStatus ?: mediaStatus, missing)) scheduleSkip(error)
+        if (isTrackFailure(error.errorCode, siteStatus ?: mediaStatus, missing || unavailable)) scheduleSkip(error)
     }
 
     /** 3、给用户留出手动重试时间。等待期间若换曲、重试、换账号或调整队列，旧错误不得接管新播放。 */
@@ -258,7 +280,7 @@ class PlaybackService : MediaSessionService(), Player.Listener {
         val index = player.nextMediaItemIndex
         if (index == C.INDEX_UNSET || index == player.currentMediaItemIndex) return null
         val next = player.getMediaItemAt(index).mediaId
-        if (next !in app.downloads.files.value) {
+        if (!isDeviceId(next) && next !in app.downloads.files.value) {
             val manager = getSystemService(ConnectivityManager::class.java)
             val network = manager.getNetworkCapabilities(manager.activeNetwork)
             if (network?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) != true) return null
@@ -294,9 +316,11 @@ class PlaybackService : MediaSessionService(), Player.Listener {
             if (previous != new.mediaItem?.mediaId && new.mediaItem?.mediaId != PREVIEW_ID) {
                 memory.timer.compareAndSet(SleepTimer.EndOfTrack, SleepTimer.Off)
             }
-            tracker.tick(SystemClock.elapsedRealtime(), previous, old.positionMs, 0, player.isPlaying, null)
-            if (previous != new.mediaItem?.mediaId) tracker.finish()
-            else if (reason == Player.DISCONTINUITY_REASON_AUTO_TRANSITION) tracker.replay()
+            if (previous.startsWith('/')) {
+                tracker.tick(SystemClock.elapsedRealtime(), previous, old.positionMs, 0, player.isPlaying, null)
+                if (previous != new.mediaItem?.mediaId) tracker.finish()
+                else if (reason == Player.DISCONTINUITY_REASON_AUTO_TRANSITION) tracker.replay()
+            }
         }
         sample(true)
         memory.discontinuity(previous, new.mediaItem?.mediaId, reason, old.positionMs)
@@ -311,7 +335,8 @@ class PlaybackService : MediaSessionService(), Player.Listener {
     /** 在线入口打开前先为缓冲让行，实际命中本地文件后立即恢复下载速度。 */
     private fun updatePressure() {
         val online = player.currentMediaItem?.let {
-            it.localConfiguration?.uri?.authority != "offline" && memory.opened.local.value[it.mediaId] != true
+            !isDeviceId(it.mediaId) && it.localConfiguration?.uri?.authority != "offline" &&
+                memory.opened.local.value[it.mediaId] != true
         } == true
         app.playbackPressure.value = when {
             !online || !player.playWhenReady -> 0
@@ -327,12 +352,13 @@ class PlaybackService : MediaSessionService(), Player.Listener {
         if (player.playbackState == Player.STATE_IDLE) memory.opened.invalidate()
         updatePressure()
         if (events.containsAny(Player.EVENT_TRACKS_CHANGED, Player.EVENT_MEDIA_ITEM_TRANSITION)) applyVideoPreference()
+        if (events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION)) updateDeviceMetadata()
         if (events.containsAny(Player.EVENT_MEDIA_ITEM_TRANSITION, Player.EVENT_REPEAT_MODE_CHANGED)) updateEndPolicy()
         // 服务在后台也能换曲。首帧和分辨率变化时记录真实画幅，空尺寸和纯音频不能抹掉历史结果。
         if (events.containsAny(Player.EVENT_VIDEO_SIZE_CHANGED, Player.EVENT_RENDERED_FIRST_FRAME)) {
             val path = player.currentMediaItem?.mediaId
             val ratio = player.videoSize.let { videoAspectRatio(it.width, it.height, it.pixelWidthHeightRatio) }
-            if (path != null && path != PREVIEW_ID && ratio != null && player.currentTracks.isTypeSelected(C.TRACK_TYPE_VIDEO)) {
+            if (path?.startsWith('/') == true && ratio != null && player.currentTracks.isTypeSelected(C.TRACK_TYPE_VIDEO)) {
                 scope.launch { app.frames.rememberPlayback(path, ratio) }
             }
         }

@@ -22,4 +22,6 @@ data class DeviceMetadata(
     val aspect: Float? = null,
     val folderId: String? = null,
     val revision: Long = 0,
+    val width: Int? = null,
+    val height: Int? = null,
 )

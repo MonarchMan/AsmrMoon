@@ -1,16 +1,15 @@
 package dev.asmrmoon.ui.library
 
 import android.net.Uri
-import dev.asmrmoon.data.repository.DeviceMediaRepository
+import dev.asmrmoon.MoonApp
 import dev.asmrmoon.data.repository.ImportResult
-import dev.asmrmoon.model.MediaEntry
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 
 /** 跨页面共享一份按稳定标识查找的本机索引，首帧加载和空库分别表示。 */
-internal class DeviceMediaState(private val repository: DeviceMediaRepository, private val scope: CoroutineScope) {
-    val index = repository.entries.map { it.associateBy(MediaEntry::path) }.flowOn(Dispatchers.Default)
-        .stateIn(scope, SharingStarted.Eagerly, null)
+internal class DeviceMediaState(app: MoonApp, private val scope: CoroutineScope) {
+    private val repository = app.deviceMedia
+    val index = app.deviceIndex
     val busy = MutableStateFlow(false)
     val messages = MutableSharedFlow<String>(extraBufferCapacity = 1)
 

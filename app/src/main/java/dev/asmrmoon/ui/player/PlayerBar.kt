@@ -76,7 +76,6 @@ import dev.asmrmoon.ui.navigation.Shell
 import dev.asmrmoon.ui.theme.colors
 import dev.asmrmoon.ui.theme.miniSurface
 import dev.asmrmoon.util.clock
-import dev.asmrmoon.util.media
 import kotlinx.coroutines.delay
 
 internal fun speedLabel(value: Float) = value.toString().removeSuffix(".0") + "×"
@@ -229,7 +228,7 @@ internal fun MiniPlayer(shell: Shell, item: MediaEntry, compact: Boolean = false
                     Crossfade(item.title, animationSpec = tween(160), label = "迷你标题") {
                         NameText(it, fontSize = 14.sp, fontWeight = FontWeight.Medium)
                     }
-                    Label(state.error ?: authorOf(item)?.name ?: "展开播放器")
+                    Label(state.error ?: item.device?.artist ?: authorOf(item)?.name ?: "展开播放器")
                 }
             }
             FavoriteButton(shell, item)
@@ -405,7 +404,7 @@ internal fun FullPlayer(shell: Shell, item: MediaEntry, progress: State<Float>, 
                 Glyph(Icons.Rounded.KeyboardArrowDown, "收起播放器", action = ::close)
                 SegmentedPicker(listOf("作品详情", "正在播放"), shell.ui.playerTabs.currentPage,
                     onSelect = shell.ui.selectPlayerTab, glass = true)
-                ResourceMenu(shell, item, state.queue.mapNotNull(::media), player = true)
+                ResourceMenu(shell, item, remember(state.queue, shell.device) { state.queue.mapNotNull(shell::resolve) }, player = true)
             }
             // 单列两侧都避让。分栏时由文字和控制区局部避让，旋转 180° 不改变左侧画幅和中线。
             HorizontalPager(shell.ui.playerTabs, Modifier.weight(1f).fillMaxWidth()
@@ -431,6 +430,7 @@ internal fun FullPlayer(shell: Shell, item: MediaEntry, progress: State<Float>, 
                                 val sources by shell.vm.player.openedSources.collectAsStateWithLifecycle()
                                 if (sources[item.path] == true && state.error == null)
                                     Text("本地播放", style = MaterialTheme.typography.labelSmall, color = colors.primary)
+                                item.device?.artist?.let { Label(it) }
                                 if (author != null) NameText(author.name + " ›", Modifier.clickable { shell.folder(author) }.padding(vertical = if (landscape) 2.dp else 6.dp),
                                     fontSize = if (landscape) 13.sp else androidx.compose.ui.unit.TextUnit.Unspecified,
                                     lineHeight = if (landscape) 17.sp else androidx.compose.ui.unit.TextUnit.Unspecified,

@@ -16,6 +16,8 @@ import dev.asmrmoon.data.repository.MediaRepository
 import dev.asmrmoon.playback.MediaUrlResolver
 import dev.asmrmoon.playback.PlaybackMemory
 import okhttp3.Dispatcher
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.*
 
 open class MoonApp : Application(), ImageLoaderFactory {
     /** 下载让行等级。0 空闲或本地，1 在线播放，2 在线缓冲。 */
@@ -35,6 +37,11 @@ open class MoonApp : Application(), ImageLoaderFactory {
     internal val downloads by lazy { dev.asmrmoon.data.repository.OfflineLibrary(this, library.offline()) }
     /** 用户授权的原件单独索引，不参与下载清理。 */
     internal val deviceMedia by lazy { dev.asmrmoon.data.repository.DeviceMediaRepository(this, library) }
+    /** 会话和界面共享进程级元数据，恢复队列时不在主线程逐项查库。 */
+    internal val deviceIndex by lazy {
+        deviceMedia.entries.map { rows -> rows.associateBy { it.path } }
+            .stateIn(CoroutineScope(SupervisorJob() + Dispatchers.Default), SharingStarted.Eagerly, null)
+    }
     /** 离线 UI 验收可替换公开客户端，保留真实的仓库、导航、偏好和服务。 */
     open val http by lazy { NetworkClient.publicClient() }
     /** 图片复用公开连接池，独立排队。首屏头像并发加载不占用站点接口的调度名额，也不携带账号头。 */

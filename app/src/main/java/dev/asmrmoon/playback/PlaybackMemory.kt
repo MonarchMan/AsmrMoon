@@ -8,6 +8,8 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.Player
 import dev.asmrmoon.model.MediaType
+import dev.asmrmoon.model.MediaEntry
+import dev.asmrmoon.model.isDeviceId
 import dev.asmrmoon.util.classify
 import dev.asmrmoon.data.local.mediaPaths
 import dev.asmrmoon.data.local.storedStrings
@@ -16,8 +18,11 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.json.JSONArray
 
-// Only logical paths cross the session boundary. CDN signatures never enter the queue.
-fun queueItem(path: String, localOnly: Boolean = false): MediaItem {
+/** 会话只传站点路径或本机 ID。设备文件不受站点的离线偏好影响，不能携带授权地址。 */
+fun queueItem(path: String, localOnly: Boolean = false, device: MediaEntry? = null): MediaItem {
+    if (isDeviceId(path)) return MediaItem.Builder().setMediaId(path).setUri(devicePlaybackUri(path))
+        .setMediaMetadata(deviceMetadata(device?.takeIf { it.path == path })).build()
+    require(path.startsWith('/'))
     val uri = Uri.Builder().scheme("moon").authority(if (localOnly) "offline" else "track").path(path).build()
     val item = MediaItem.Builder().setMediaId(path).setUri(uri)
         .setMediaMetadata(MediaMetadata.Builder().setTitle(path.substringAfterLast('/')).build())
@@ -71,7 +76,7 @@ class PlaybackMemory(context: Context) {
     private fun offlinePaths() = latest?.order?.offline ?: prefs.getStringSet("localOnly", emptySet()).orEmpty()
     internal fun matches(paths: List<String>, live: List<String>, localOnly: Boolean) =
         sameQueue(paths, live, original) && sameConstraints(paths, offlinePaths(), localOnly)
-    internal fun localOnly(path: String) = path in offlinePaths()
+    internal fun localOnly(path: String) = isDeviceId(path) || path in offlinePaths()
 
     /** 新队列替换旧队列时记录来源顺序，避免操作当前队列影响原始目录。 */
     internal fun newOrder(paths: List<String>, current: String): List<String> {

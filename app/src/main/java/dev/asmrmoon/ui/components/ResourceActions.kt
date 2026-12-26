@@ -22,6 +22,7 @@ import dev.asmrmoon.data.local.entity.Offline
 import dev.asmrmoon.domain.authorOf
 import dev.asmrmoon.model.FavoriteDestination
 import dev.asmrmoon.model.MediaEntry
+import dev.asmrmoon.model.MediaOrigin
 import dev.asmrmoon.model.MediaType
 import dev.asmrmoon.ui.navigation.Shell
 import dev.asmrmoon.ui.theme.colors
@@ -92,7 +93,7 @@ internal fun ResourceMenu(shell: Shell, item: MediaEntry, rows: List<MediaEntry>
                         else -> "已设为下一首"
                     }) }
                 }
-                ActionItem(Icons.Rounded.LibraryAdd, "加入歌单") {
+                if (item.origin == MediaOrigin.SITE) ActionItem(Icons.Rounded.LibraryAdd, "加入歌单") {
                     close()
                     shell.access(item) { adding = true }
                 }
@@ -113,6 +114,7 @@ internal fun ResourceMenu(shell: Shell, item: MediaEntry, rows: List<MediaEntry>
                 close()
                 if (player) ui.selectPlayerTab(0) else shell.details(item, rows, section, localOnly)
             }
+            if (item.origin == MediaOrigin.DEVICE) return@MoonMenu
             val target = section?.destination
             val liked = favoriteChecked(shell, item, cloud, target)
             val label = if (liked) "取消${target?.title ?: "收藏"}" else "收藏"

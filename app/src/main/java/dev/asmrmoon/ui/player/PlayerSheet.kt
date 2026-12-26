@@ -40,7 +40,7 @@ import dev.asmrmoon.ui.navigation.Panel
 import dev.asmrmoon.ui.navigation.Shell
 import dev.asmrmoon.ui.settings.CachePanel
 import dev.asmrmoon.ui.theme.colors
-import dev.asmrmoon.util.media
+import dev.asmrmoon.model.isDeviceId
 
 /** 全屏快捷菜单和常规倍速面板共用同一组选项。 */
 internal val playbackSpeeds = listOf(.5f, .75f, 1f, 1.25f, 1.5f, 2f, 3f, 4f)
@@ -95,7 +95,7 @@ internal fun PlayerSheet(shell: Shell, panel: Panel) {
     // 保存点击瞬间的队列，旋转切换标题布局时继续保留歌单选择框。
     var selection by remember(panel) { mutableStateOf<List<String>?>(null) }
     val saveQueue: @Composable () -> Unit = {
-        if (state.queue.isNotEmpty()) Glyph(Icons.Rounded.LibraryAdd, "保存到歌单") { selection = state.queue }
+        if (state.queue.isNotEmpty() && state.queue.none(::isDeviceId)) Glyph(Icons.Rounded.LibraryAdd, "保存到歌单") { selection = state.queue }
     }
     fun close() { shell.ui.panel = null }
     fun setTimer(value: SleepTimer, label: String) {
@@ -239,7 +239,7 @@ internal fun QueueContent(shell: Shell, compact: Boolean = false, save: (@Compos
     }
     LazyColumn(state = list, modifier = Modifier.heightIn(max = 460.dp)) {
         itemsIndexed(drag.preview, key = { _, path -> path }) { index, path ->
-            val entry = media(path) ?: return@itemsIndexed
+            val entry = shell.resolve(path) ?: return@itemsIndexed
             // 播放器保留自己的时间线下标。预览、随机与顺序队列都按路径高亮当前项。
             val current = path == state.path
             val moving = path == drag.active
@@ -257,7 +257,7 @@ internal fun QueueContent(shell: Shell, compact: Boolean = false, save: (@Compos
                         NameText(entry.title, color = if (current) colors.primary else colors.onSurface,
                             previewOnHold = !moving)
                         if (!compact) Label(listOfNotNull(if (current) "当前作品" else (index + 1).toString(),
-                            authorOf(entry)?.name).joinToString(" · "))
+                            entry.device?.artist ?: authorOf(entry)?.name).joinToString(" · "))
                     }
                 }
                 if (current) Icon(Icons.Rounded.GraphicEq, "当前作品",

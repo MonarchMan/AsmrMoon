@@ -9,13 +9,17 @@ import androidx.media3.exoplayer.source.MaskingMediaSource
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.WrappingMediaSource
 import dev.asmrmoon.data.repository.OfflineLease
+import dev.asmrmoon.model.isDeviceId
 
 /** 以 Media3 实际使用的媒体源为单位固定离线版本。预读下一首、当前播放和新队列各持自己的引用。 */
 @androidx.annotation.OptIn(UnstableApi::class)
-internal fun playbackSources(newLease: () -> OfflineLease, stream: (OfflineLease?) -> DataSource): MediaSource.Factory {
+internal fun playbackSources(newLease: () -> OfflineLease, device: (MediaItem) -> MediaSource,
+    stream: (OfflineLease?) -> DataSource): MediaSource.Factory {
     val other = DefaultMediaSourceFactory(DataSource.Factory { stream(null) })
     return object : MediaSource.Factory by other {
         override fun createMediaSource(mediaItem: MediaItem): MediaSource {
+            // 设备文件只能经本机索引读取，不检查站点下载，不占用离线租约。
+            if (isDeviceId(mediaItem.mediaId)) return device(mediaItem)
             val config = mediaItem.localConfiguration
             if (config?.uri?.scheme != "moon") return other.createMediaSource(mediaItem)
 

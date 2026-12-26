@@ -108,7 +108,7 @@ internal class PlaybackDataSource(
             if (ref.playlist) return playlist(dataSpec, user, ref.version)
             return openLink(dataSpec, Link("", user, url.toString(), 0, dev.asmrmoon.data.cache.segmentKey(ref.version, url)))
         }
-        if (uri.scheme != "moon") throw OfflineMissing()
+        if (uri.scheme != "moon" || (uri.authority != "track" && uri.authority != "offline")) throw OfflineMissing()
         val path = uri.path?.takeIf { it.startsWith('/') } ?: throw IOException("缺少媒体路径")
         // 2、同一媒体源重开 Range 与读取 HLS 分片期间固定版本。非 moon 来源不能借用离线索引。
         val binding = lease ?: throw OfflineMissing()
