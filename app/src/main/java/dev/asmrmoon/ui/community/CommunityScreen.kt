@@ -3,7 +3,6 @@ package dev.asmrmoon.ui.community
 import android.text.Html
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import dev.asmrmoon.data.repository.preferences
 import dev.asmrmoon.data.repository.notificationKinds
@@ -43,8 +42,6 @@ import dev.asmrmoon.data.remote.SiteError
 import dev.asmrmoon.data.repository.rows
 import dev.asmrmoon.data.repository.text
 import dev.asmrmoon.model.Comment
-import dev.asmrmoon.model.CommentOrder
-import dev.asmrmoon.ui.detail.shareResource
 import dev.asmrmoon.ui.components.FormDialog
 import dev.asmrmoon.ui.components.FullPage
 import dev.asmrmoon.ui.components.NameText
@@ -54,7 +51,6 @@ import dev.asmrmoon.ui.components.SegmentedPicker
 import dev.asmrmoon.ui.components.TierIcon
 import dev.asmrmoon.ui.components.compactSearch
 import dev.asmrmoon.ui.components.describe
-import dev.asmrmoon.ui.components.isShortLandscape
 import kotlinx.coroutines.*
 
 private fun plain(html: String?) = Html.fromHtml(html.orEmpty(), Html.FROM_HTML_MODE_COMPACT).toString().trim()
@@ -267,171 +263,9 @@ internal fun Community(chat: CommentRepository, inbox: InboxState, openInbox: ()
     }
 }
 
-/** 每层回复独立保存分页结果、滚动锚点与待加载游标。 */
-private class CommentLevel(val parent: Comment? = null) {
-    var rows by mutableStateOf<List<Comment>>(emptyList())
-    var next by mutableStateOf<String?>(null)
-    var cursor by mutableStateOf<String?>(null)
-    var loaded by mutableStateOf(false)
-    var renewSession = false
-    var failure by mutableStateOf<String?>(null)
-    val scroll = LazyListState()
-}
-
-@Composable
-fun Comments(chat: CommentRepository, path: String, signedIn: Boolean, focusId: Long?,
-    prepare: suspend (android.net.Uri) -> ByteArray, onContextClosed: () -> Unit, close: () -> Unit) {
-    val context = LocalContext.current
-    var session by remember { mutableStateOf<Discussion?>(null) }
-    val levels = remember(path) { mutableStateListOf(CommentLevel()) }
-    val level = levels.last()
-    val parent = level.parent
-    val rows = level.rows
-    val next = level.next
-    val cursor = level.cursor
-    var order by remember { mutableStateOf(CommentOrder.NEWEST) }
-    var loading by remember(level) { mutableStateOf(!level.loaded) }
-    val error = level.failure
-    var anchor by remember(focusId) { mutableStateOf(focusId) }
-    var card by remember { mutableStateOf<String?>(null) }
-    var action by remember { mutableStateOf("") }
-    var target by remember { mutableStateOf<Comment?>(null) }
-    var refresh by remember { mutableIntStateOf(0) }
-    val scope = rememberCoroutineScope()
-    fun reload(retryPage: Boolean = false) {
-        level.loaded = false
-        level.renewSession = true
-        // 分页失败只重新请求失败的游标，保留该层前几页内容与滚动锚点。
-        if (!retryPage) level.cursor = null
-        refresh++
-    }
-    LaunchedEffect(level, cursor, order, refresh) {
-        if (level.loaded) return@LaunchedEffect
-        loading = true
-        level.failure = null
-        try {
-            val discussion = chat.discussion(path, force = level.renewSession)
-            session = discussion
-            level.renewSession = false
-            val result = discussion.list(parent?.id, cursor, order)
-            level.rows = ((if (cursor == null) emptyList() else level.rows) + result.items.orEmpty()).distinctBy { it.id }
-            level.next = result.next_cursor?.takeIf { !it.isNullOrBlank() && it != cursor }
-            level.loaded = true
-        } catch (e: Exception) { ensureActive(); level.failure = describe(e) }
-        finally { loading = false }
-    }
-    val current = session
-    // 1、分享和消息均可指向深层回复。独立获取目标，不遍历顶层列表，不重置阅读位置。
-    anchor?.let { id ->
-        if (current != null) key(id) {
-            CommentContext(chat, path, current, id, { session = it }) { anchor = null; onContextClosed() }
-        }
-    }
-    val writable = signedIn && current != null && current.rights.writable(current.enabled) && error == null && !loading
-    if (action.isNotEmpty() && current != null && writable) {
-        Editor(current, action, target, prepare, { action = "" }, { action = ""; levels.forEach { it.loaded = false; it.cursor = null }; reload() })
-    }
-    card?.let { uuid ->
-        if (current != null) UserCard(current, uuid, { card = null }) {
-            card = null
-            levels.forEach { it.loaded = false; it.cursor = null }
-            reload()
-        }
-    }
-    fun back() {
-        if (parent == null) close() else levels.removeAt(levels.lastIndex)
-    }
-    androidx.activity.compose.BackHandler(parent != null, ::back)
-    val short = isShortLandscape()
-    val quoted = remember(parent) { parent?.let { plain(it.html) } }
-    FullPage(::back, if (parent != null) "回复" else "评论 · ${current?.rights?.comment_count ?: "…"}",
-        actions = {
-            if (writable) TextButton({ target = parent; action = if (parent == null) "发表" else "回复" }) { Text("写评论") }
-        }) {
-        Column {
-            if (current != null && !writable && !loading && error == null) Text(when {
-                !current.enabled -> "站点已关闭评论，历史内容仅供查看"
-                current.rights.closed -> "此页已关闭评论"
-                !signedIn -> "登录后查看发言权限"
-                current.rights.admin_only -> "仅管理员可评论"
-                else -> "当前账号暂无发言权限"
-            }, color = MaterialTheme.colorScheme.secondary)
-            if (parent == null) Row {
-                SegmentedPicker(CommentOrder.entries.map { it.title }, order.ordinal) { index ->
-                    if (index == order.ordinal) return@SegmentedPicker
-                    order = CommentOrder.entries[index]
-                    level.rows = emptyList()
-                    level.next = null
-                    scope.launch { level.scroll.scrollToItem(0) }
-                    level.cursor = null
-                    level.loaded = false
-                }
-
-            } else if (!short) Text(quoted.orEmpty(), maxLines = 3)
-            RefreshArea(loading && cursor == null, {
-                if (!loading) reload(retryPage = error != null && cursor != null)
-            }) {
-            key(level, order) {
-                LazyColumn(Modifier.fillMaxSize(), state = level.scroll) {
-                    // 矮横屏的父评论随回复一起滚动，大字引用不能占满回复区域。
-                    if (short && !quoted.isNullOrEmpty()) item(key = "quoted") { Text(quoted, maxLines = 3) }
-                    items(rows, key = { it.id }) { item ->
-                        var menu by remember { mutableStateOf(false) }
-                        val uuid = item.author?.uuid
-                        TextButton({
-                            if (!uuid.isNullOrBlank() && current != null) card = uuid
-                        }, enabled = signedIn && !uuid.isNullOrBlank()) {
-                            CommentAuthor(item, showDate = true)
-                        }
-                        CommentBody(item.html)
-                        Row(Modifier.horizontalScroll(rememberScrollState())) {
-                            if (item.reply_count > 0) TextButton({
-                                levels.add(CommentLevel(item))
-                            }) { Text("${item.reply_count} 条回复") }
-                            if (writable) TextButton({ target = item; action = "回复" }) { Text("回复") }
-                            Box {
-                                TextButton({ menu = true }) { Text("更多 · ${item.up} 赞") }
-                                DropdownMenu(menu, { menu = false }) {
-                                    DropdownMenuItem({ Text("查看上下文") }, {
-                                        menu = false
-                                        anchor = item.id
-                                    })
-                                    if (item.id > 0 && resourceUrl(path) != null)
-                                        DropdownMenuItem({ Text("分享评论") }, {
-                                            menu = false
-                                            shareResource(context, path, item.id)
-                                        })
-                                    if (writable) (listOf("赞", "踩", "举报") + if (item.can?.delete == true) listOf("删除") else emptyList())
-                                        .forEach { label -> DropdownMenuItem({ Text(label) }, {
-                                            menu = false; target = item; action = label
-                                        }) }
-                                }
-                            }
-                        }
-                        HorizontalDivider()
-                    }
-                    item {
-                        when {
-                            loading -> if (cursor != null) LinearProgressIndicator()
-                            error != null && cursor != null -> {
-                                Text(error, color = MaterialTheme.colorScheme.error)
-                                TextButton({ reload(retryPage = true) }) { Text("继续加载") }
-                            }
-                            error != null -> RetryHint(error)
-                            next != null -> TextButton({ level.loaded = false; level.cursor = next }) { Text("加载更多") }
-                            rows.isEmpty() -> Text("暂无评论")
-                        }
-                    }
-                }
-            }
-        }
-        }
-    }
-}
-
 /** 上下文独立加载、刷新与关闭。目标置顶，后面按原顺序显示上文，分页失败不影响定位。 */
 @Composable
-private fun CommentContext(chat: CommentRepository, path: String, session: Discussion, id: Long,
+internal fun CommentContext(chat: CommentRepository, path: String, session: Discussion, id: Long,
     renewed: (Discussion) -> Unit, close: () -> Unit) {
     var result by remember { mutableStateOf<dev.asmrmoon.data.remote.dto.ThreadContext?>(null) }
     var failure by remember { mutableStateOf<String?>(null) }
@@ -493,7 +327,7 @@ private fun CommentAuthor(comment: Comment, showDate: Boolean = false) {
 
 /** 图片和表情按正文出现顺序渲染，不执行站点 HTML 中的脚本。 */
 @Composable
-private fun CommentBody(html: String?) {
+internal fun CommentBody(html: String?) {
     val source = html.orEmpty().take(32000)
     val images = remember(source) {
         Regex("""<img\b[^>]*?\bsrc=["']([^"']+)["'][^>]*>""", RegexOption.IGNORE_CASE)
@@ -515,7 +349,7 @@ private fun CommentBody(html: String?) {
 
 /** 仅对有效普通用户开放屏蔽，先确认再提交。 */
 @Composable
-private fun UserCard(session: Discussion, uuid: String, close: () -> Unit, changed: () -> Unit) {
+internal fun UserCard(session: Discussion, uuid: String, close: () -> Unit, changed: () -> Unit) {
     var data by remember(uuid) { mutableStateOf<JsonObject?>(null) }
     var confirm by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -560,7 +394,7 @@ private fun UserCard(session: Discussion, uuid: String, close: () -> Unit, chang
 
 /** 编辑器只保存当前会话草稿，附件在确认发送时上传。重试复用已成功上传的图片。 */
 @Composable
-private fun Editor(session: Discussion, action: String, target: Comment?, prepare: suspend (android.net.Uri) -> ByteArray,
+internal fun Editor(session: Discussion, action: String, target: Comment?, prepare: suspend (android.net.Uri) -> ByteArray,
     close: () -> Unit, done: () -> Unit) {
     var field by remember { mutableStateOf(TextFieldValue()) }
     var busy by remember { mutableStateOf(false) }

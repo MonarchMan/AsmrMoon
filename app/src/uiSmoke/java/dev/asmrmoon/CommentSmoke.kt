@@ -106,6 +106,18 @@ internal class CommentFixture(private val writable: Boolean = false) {
     }
 }
 
+/** UI 用例只读取请求轨迹，所有评论样本与界面一同结束，避免向其他验收场景提供额外接口。 */
+fun SmokeApp.withCommentFixture(block: (List<String>) -> Unit) {
+    check(packageName == "dev.asmrmoon.uitest" && commentFixture == null)
+    val sample = CommentFixture()
+    commentFixture = sample
+    try {
+        block(sample.requests)
+    } finally {
+        commentFixture = null
+    }
+}
+
 /** 经生产环境 Retrofit、仓库与分页模型验证楼内数据，不挂载界面、不访问真实账号。 */
 fun SmokeApp.verifyCommentData(report: (String) -> Unit) = runBlocking(Dispatchers.IO) {
     check(packageName == "dev.asmrmoon.uitest" && commentFixture == null)

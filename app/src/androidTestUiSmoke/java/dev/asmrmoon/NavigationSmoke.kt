@@ -50,6 +50,7 @@ class NavigationSmoke : Instrumentation() {
             val app = targetContext.applicationContext as SmokeApp
             when (stage) {
                 "comments-data" -> app.verifyCommentData { step = it }
+                "comments-inline" -> app.withCommentFixture(::commentsInline)
                 "local-migration" -> app.verifyLibraryMigration(context.assets) { step = it }
                 "local-playback", "local-restore", "local-library", "local-library-restore" -> {
                     // 只在显式选择时访问通过系统选择器授权给验收包的两份静音样本。
@@ -231,6 +232,90 @@ class NavigationSmoke : Instrumentation() {
             tap("播放")
             awaitPlayer("单击重新准备并播放") { player.isPlaying }
         }
+    }
+
+    /** 从一级目录的详情打开评论。详情在进入评论时关闭，系统返回应直接回到原目录。 */
+    private fun openComments() {
+        launchFixture()
+        tap("世界")
+        tap("回归目录")
+        expect("夜风")
+        tap("更多操作")
+        tap("详情")
+        expect("目录详情")
+        revealComment("评论区")
+        tap("评论区")
+        expect("雨声很轻")
+    }
+
+    /** 检查楼层展开、折叠、排序与系统返回，兼查纯预览展开和缓存回读没有多余请求。 */
+    private fun commentsInline(requests: List<String>) {
+        openComments()
+        // 1、先打开只有一条回复的另一楼，主楼打开后再验证两个楼层能同时保留。
+        revealComment("展开 1 条回复")
+        tap("展开 1 条回复")
+        revealComment("另一楼的回复")
+        revealComment("展开 12 条回复", forward = false)
+        tap("展开 12 条回复")
+        revealComment("适合夜晚")
+        revealComment("也喜欢这一段")
+        step = "已提供子回复预览时不应提前请求整页"
+        check(requests == listOf("page", "roots:newest"))
+
+        // 2、超过预览深度时只请求被展开项。返回楼首后折叠，再展开应保留深层内容。
+        revealComment("适合夜晚", forward = false)
+        revealComment("展开 1 条回复")
+        tap("展开 1 条回复")
+        revealComment("二级回复")
+        revealComment("展开 1 条回复")
+        tap("展开 1 条回复")
+        revealComment("三级回复")
+        revealComment("另一楼的回复")
+        revealComment("雨声很轻", forward = false)
+        tap("收起回复")
+        expect("展开 12 条回复")
+        step = "收起主楼后应隐藏其全部子项"
+        check(find(checkNotNull(automation.rootInActiveWindow), "适合夜晚") { true } == null)
+        tap("展开 12 条回复")
+        revealComment("三级回复")
+        step = "重新展开应复用深层数据"
+        check(requests == listOf("page", "roots:newest", "replies:101:0", "replies:201:0"))
+
+        // 3、排序切换回到首楼并收起，切回最新时复用缓存。深层展开也只需一次系统返回。
+        tap("热门")
+        expect("暂无跟帖的留言")
+        revealComment("展开 1 条回复")
+        tap("最新")
+        expect("展开 12 条回复")
+        tap("展开 12 条回复")
+        revealComment("展开 1 条回复")
+        tap("展开 1 条回复")
+        revealComment("二级回复")
+        step = "切换排序后不重复加载已缓存的评论与回复"
+        check(requests.drop(4) == listOf("roots:top"))
+        back("搜索当前目录")
+    }
+
+    /** 只在目标尚未显示时滚动当前应用，适配小屏、长文与大字体。每次先重读 Compose 节点。 */
+    private fun revealComment(label: String, forward: Boolean = true) {
+        step = "在当前楼层查找「$label」"
+        val bounds = android.graphics.Rect()
+        repeat(6) {
+            if (android.os.Build.VERSION.SDK_INT >= 34) automation.clearCache()
+            val root = checkNotNull(automation.rootInActiveWindow)
+            check(root.packageName?.toString() == targetContext.packageName)
+            if (find(root, label) { true } != null) return
+            root.getBoundsInScreen(bounds)
+            val x = bounds.centerX()
+            val top = bounds.centerY()
+            val bottom = bounds.bottom - bounds.height() / 6
+            val start = if (forward) bottom else top
+            val end = if (forward) top else bottom
+            val command = automation.executeShellCommand("input swipe $x $start $x $end 380")
+            android.os.ParcelFileDescriptor.AutoCloseInputStream(command).use { it.readBytes() }
+            idle()
+        }
+        throw TimeoutException()
     }
 
     /** 仅在隔离包操作模拟账号，校验分页请求次数、切换标签后的开关和排序参数。 */
