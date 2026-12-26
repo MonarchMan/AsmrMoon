@@ -94,7 +94,11 @@ internal fun BatchFrame(shell: Shell, firstSelection: String?, rows: List<MediaE
     val tracks = remember(chosen) { chosen.filter { it.kind != MediaType.FOLDER } }
     val vm = shell.vm
     val owner by vm.account.username.collectAsStateWithLifecycle()
-    val destination by vm.settings.destination.collectAsStateWithLifecycle()
+    val preference by vm.settings.destination.collectAsStateWithLifecycle()
+    // 本机多选始终在本地写入，站点收藏偏好不适用于用户设备里的文件。
+    val destination = if (device) FavoriteDestination.LOCAL else preference
+    var playlist by remember(firstSelection) { mutableStateOf<List<String>?>(null) }
+    playlist?.let { paths -> dev.asmrmoon.ui.library.AddToPlaylist(shell, paths) { playlist = null } }
     val processing by vm.batches.busy.collectAsStateWithLifecycle()
     val scope = if (selecting) rememberCoroutineScope() else null
     var confirm by remember(firstSelection) { mutableStateOf<PendingBatch?>(null) }
@@ -152,7 +156,7 @@ internal fun BatchFrame(shell: Shell, firstSelection: String?, rows: List<MediaE
                         shell.ui.message(if (count == 0) "所选作品已在队列中" else "已加入队列 $count 首")
                         done()
                     }
-                    if (!device) BatchButton(Icons.Rounded.FavoriteBorder, "收藏", canEdit) {
+                    BatchButton(Icons.Rounded.FavoriteBorder, "收藏", canEdit) {
                         val batch = PendingBatch(chosen, owner, destination)
                         when {
                             destination == FavoriteDestination.LOCAL -> submit(batch)
@@ -161,7 +165,9 @@ internal fun BatchFrame(shell: Shell, firstSelection: String?, rows: List<MediaE
                             else -> confirm = batch
                         }
                     }
-                    if (!device) BatchButton(Icons.Rounded.Download, "下载", canEdit) {
+                    if (device) BatchButton(Icons.Rounded.LibraryAdd, "加入歌单", canEdit) {
+                        playlist = tracks.map { it.path }
+                    } else BatchButton(Icons.Rounded.Download, "下载", canEdit) {
                         val batch = PendingBatch(chosen, owner, null)
                         if (tracks.size == chosen.size) submit(batch) else confirm = batch
                     }

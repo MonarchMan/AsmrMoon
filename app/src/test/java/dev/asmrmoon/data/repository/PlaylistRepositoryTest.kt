@@ -3,6 +3,7 @@ package dev.asmrmoon.data.repository
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
+import dev.asmrmoon.model.newDeviceId
 import java.io.File
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
@@ -66,6 +67,23 @@ class PlaylistRepositoryTest {
         assertTrue(runCatching { add(id, listOf("/../x.mp3")) }.isFailure)
         assertTrue(runCatching { add(id, listOf("/目录")) }.isFailure)
         assertTrue(items.first().single().paths.isEmpty())
+    }
+
+    /** 混排在创建、追加、重排和移除时均以 ID 去重，不把原件 URI 或伪造的本机 ID 写入歌单。 */
+    @Test fun deviceIdsAndSitePathsRoundTripInOrder() = withPlaylist {
+        val a = newDeviceId()
+        val b = newDeviceId()
+        val site = "/作者/雨声.mp3"
+        val id = create("午休", listOf(a, site, a))
+        assertEquals(listOf(a, site), items.first().single().paths)
+        assertEquals(1, add(id, listOf(b, site, a)))
+        move(id, b, site)
+        for (invalid in listOf("content://provider/track.mp3", "file:///music/a.mp3", "local:fake", a + ".mp3")) {
+            assertTrue(runCatching { add(id, listOf(newDeviceId(), invalid)) }.isFailure)
+        }
+        assertEquals(listOf(a, b, site), items.first().single().paths)
+        remove(id, a)
+        assertEquals(listOf(b, site), items.first().single().paths)
     }
 
     @Test fun simultaneousAdditionsMergeTheLatestSnapshot() = withPlaylist {

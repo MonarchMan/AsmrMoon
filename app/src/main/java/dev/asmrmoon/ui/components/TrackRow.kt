@@ -49,6 +49,7 @@ internal fun resourceOpen(entry: MediaEntry, shell: Shell, rows: List<MediaEntry
                 val item = shell.vm.offline.value[entry.path]?.entry ?:
                     if (cloud && entry.restriction == null) shell.vm.library.site.resolve(entry) else entry
                 when {
+                    item.unavailable && item.device != null -> shell.unavailable(item)
                     item.unavailable -> shell.ui.message("收藏资源已失效，可通过更多菜单移除")
                     item.kind == MediaType.FOLDER -> shell.folder(item)
                     else -> shell.start(item, rows.map { if (it.path == item.path) item else it })

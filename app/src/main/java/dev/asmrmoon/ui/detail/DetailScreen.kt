@@ -22,6 +22,7 @@ import dev.asmrmoon.data.remote.dto.RemoteFile
 import dev.asmrmoon.data.remote.dto.names
 import dev.asmrmoon.domain.authorOf
 import dev.asmrmoon.model.FavoriteDestination
+import dev.asmrmoon.model.DeviceReference
 import dev.asmrmoon.model.MediaEntry
 import dev.asmrmoon.model.MediaOrigin
 import dev.asmrmoon.model.MediaType
@@ -66,7 +67,7 @@ internal fun Details(
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val split = !folder && useSplitDetail(maxWidth, maxHeight)
         FullPage(close, title, actions = {
-            if (!device) FavoriteButton(shell, item, knownSite, favoriteTarget)
+            FavoriteButton(shell, item, knownSite, favoriteTarget)
         }) {
             DetailContent(item, shell, open, comments, landscape = split, localOnly = localOnly) { checked ->
                 Button(onClick = { shell.access(checked) { if (folder) open(checked) else play() } },
@@ -157,6 +158,10 @@ internal fun DetailContent(
 @Composable
 private fun DeviceFacts(item: MediaEntry, actions: @Composable (MediaEntry) -> Unit) {
     val info = item.device ?: return
+    if (info.reference != DeviceReference.INDEXED) {
+        Label("可从收藏、歌单或播放历史中移除此记录。", lines = 3)
+        return
+    }
     info.artist?.takeIf { it.isNotBlank() }?.let {
         Text(it, style = MaterialTheme.typography.bodyLarge, color = colors.onSurfaceVariant)
     }

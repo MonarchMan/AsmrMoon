@@ -15,13 +15,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.asmrmoon.domain.authorOf
+import dev.asmrmoon.domain.matchesLibrary
 import dev.asmrmoon.model.MediaEntry
+import dev.asmrmoon.model.MediaOrigin
 import dev.asmrmoon.model.Playlist
+import dev.asmrmoon.model.isDeviceId
 import dev.asmrmoon.model.title
 import dev.asmrmoon.ui.components.*
 import dev.asmrmoon.ui.navigation.Shell
 import dev.asmrmoon.ui.theme.colors
-import dev.asmrmoon.util.media
 import kotlinx.coroutines.*
 
 /** 设备歌单独立于登录身份，进入详情使用稳定标识，重命名不影响返回栈。 */
@@ -32,10 +34,10 @@ internal fun PlaylistsScreen(shell: Shell) {
     val error by state.error.collectAsStateWithLifecycle()
     var creating by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
-    val visible = remember(items, query) {
+    val visible = remember(items, query, shell.device) {
         val term = query.trim()
         if (term.isEmpty()) items else items.filter { playlist ->
-            playlist.name.contains(term, true) || playlist.paths.any { it.contains(term, true) }
+            playlist.name.contains(term, true) || playlist.paths.any { shell.resolve(it)?.matchesLibrary(term) == true }
         }
     }
     PageList(shell, "我的歌单", back = true, actions = {
@@ -51,7 +53,7 @@ internal fun PlaylistsScreen(shell: Shell) {
                 .clickable { shell.nav.navigate("playlists/" + item.id) }
                 .heightIn(min = 68.dp).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                val first = item.paths.firstOrNull()?.let(::media)
+                val first = item.paths.firstNotNullOfOrNull { path -> shell.resolve(path)?.takeUnless { it.unavailable } }
                 if (first == null) MenuIcon(Icons.AutoMirrored.Rounded.QueueMusic)
                 else MoonArt(first, Modifier.size(46.dp), cachedOnly = true)
                 Column(Modifier.weight(1f)) {
@@ -138,7 +140,7 @@ private fun PlaylistMenu(shell: Shell, item: Playlist) {
         dismissButton = { TextButton({ deleting = false }) { Text("取消") } })
 }
 
-/** 默认按歌单顺序播放；独立的离线播放入口只取本机已发布的作品。 */
+/** 默认按歌单顺序混排播放，离线入口只取已发布的下载和仍获授权的本机原件。 */
 @Composable
 internal fun PlaylistScreen(shell: Shell, id: String) {
     val state = shell.vm.playlists
@@ -146,10 +148,12 @@ internal fun PlaylistScreen(shell: Shell, id: String) {
     val offline by shell.vm.offline.collectAsStateWithLifecycle()
     val item = items.find { it.id == id }
     var query by rememberSaveable(id) { mutableStateOf("") }
-    val rows = remember(item, query) {
-        item?.paths.orEmpty().filter { it.contains(query.trim(), true) }.mapNotNull(::media)
+    val pendingIndex = shell.device == null && item?.paths?.any(::isDeviceId) == true
+    val entries = remember(item, shell.device) {
+        if (pendingIndex) emptyList() else item?.paths.orEmpty().mapNotNull(shell::resolve)
     }
-    val downloaded = remember(rows, offline) { rows.filter { it.path in offline } }
+    val rows = remember(entries, query) { LibraryMedia.ALL.applyTo(entries, query) }
+    val local = remember(rows, offline) { offlinePlaylist(rows, offline.keys) }
     val scope = rememberCoroutineScope()
     var opening by remember { mutableStateOf<Job?>(null) }
     fun play(row: MediaEntry, all: Boolean = false) {
@@ -170,13 +174,15 @@ internal fun PlaylistScreen(shell: Shell, id: String) {
     }
     PageList(shell, item?.name ?: "歌单", back = true, actions = {
         if (rows.isNotEmpty()) Glyph(Icons.Rounded.PlayArrow, "播放全部") { play(rows.first(), all = true) }
-        if (downloaded.isNotEmpty()) Glyph(Icons.Rounded.DownloadDone, "仅播已下载") {
+        val localLabel = if (local.any { it.origin == MediaOrigin.DEVICE }) "仅播本机" else "仅播已下载"
+        if (local.isNotEmpty()) Glyph(Icons.Rounded.DownloadDone, localLabel) {
             opening?.cancel()
-            shell.local(downloaded.first(), downloaded)
+            shell.local(local.first(), local)
         }
     }) {
         item { LocalSearch(shell, query, "搜索歌单内的作品") { query = it } }
-        if (rows.isEmpty() && query.isNotBlank()) item { Label("没有匹配的作品") }
+        if (pendingIndex) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+        else if (rows.isEmpty() && query.isNotBlank()) item { Label("没有匹配的作品") }
         else if (rows.isEmpty()) item {
             Label(if (item == null) "正在读取歌单" else "打开作品的更多菜单，选择「加入歌单」",
                 Modifier.padding(16.dp), lines = 3)
@@ -189,7 +195,11 @@ internal fun PlaylistScreen(shell: Shell, id: String) {
                 MoonArt(row, Modifier.size(46.dp), cachedOnly = true)
                 Column(Modifier.weight(1f)) {
                     NameText(row.title, color = if (active) colors.primary else colors.onSurface)
-                    authorOf(row)?.let { Label(it.name) }
+                    when {
+                        row.unavailable -> Label("资源已失效")
+                        row.device != null -> Label(row.device.artist ?: "本地媒体")
+                        else -> authorOf(row)?.let { Label(it.name) }
+                    }
                 }
                 if (active) Icon(Icons.Rounded.GraphicEq, "当前作品", tint = colors.primary)
                 else if (row.path in offline) Icon(Icons.Rounded.DownloadDone, "已下载", tint = colors.primary)
@@ -201,6 +211,9 @@ internal fun PlaylistScreen(shell: Shell, id: String) {
                     Glyph(Icons.Rounded.MoreHoriz, "作品操作") { open = true }
                     DropdownMenu(open, { open = false }) {
                         DropdownMenuItem({ Text("详情") }, { open = false; shell.details(row, rows) })
+                        if (row.unavailable && shell.device?.containsKey(row.path) == true) {
+                            DropdownMenuItem({ Text("重新定位") }, { open = false; shell.ui.relinkRequest = row })
+                        }
                         if (query.isBlank()) {
                             if (index > 0) DropdownMenuItem({ Text("上移") }, { open = false; move(index - 1) })
                             if (index < rows.lastIndex) DropdownMenuItem({ Text("下移") }, { open = false; move(index + 1) })

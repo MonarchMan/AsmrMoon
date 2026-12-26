@@ -50,12 +50,15 @@ class NavigationSmoke : Instrumentation() {
             val app = targetContext.applicationContext as SmokeApp
             when (stage) {
                 "local-migration" -> app.verifyLibraryMigration(context.assets) { step = it }
-                "local-playback", "local-restore" -> {
+                "local-playback", "local-restore", "local-library", "local-library-restore" -> {
                     // 只在显式选择时访问通过系统选择器授权给验收包的两份静音样本。
                     app.inspectDeviceRequests = true
                     launchFixture()
                     withController(keepQueue = true) { player ->
-                        app.verifyDevicePlayback(player, stage == "local-restore") { step = it }
+                        app.verifyDevicePlayback(player, stage != "local-playback") { step = it }
+                        if (stage == "local-library" || stage == "local-library-restore") {
+                            app.verifyDeviceLibrary(stage == "local-library-restore") { step = it }
+                        }
                     }
                 }
                 null, "1" -> {

@@ -80,6 +80,69 @@ internal class DeviceMediaRepository(context: Context, private val database: Lib
         .flowOn(Dispatchers.IO)
     val folders: Flow<List<DeviceFolder>> = dao.observeFolders()
 
+    /** 1、同步所有显式加入的目录。只用完整快照判断删除，重叠目录复用同一组文档标识。 */
+    suspend fun refresh(): DeviceRefreshResult = withContext(Dispatchers.IO) {
+        gate.withLock {
+            val grants = readGrants()
+            val before = DeviceTree(dao.folders(), dao.files())
+            val refresh = DeviceRefresh(before)
+            for (root in before.folders) {
+                val uri = root.treeUri?.toUri() ?: continue
+                currentCoroutineContext().ensureActive()
+                try {
+                    if (uri !in grants) throw SecurityException()
+                    refresh.include(resolver.scanDeviceTree(uri, refresh.knownFolders()))
+                } catch (error: Exception) {
+                    currentCoroutineContext().ensureActive()
+                    // 1.a、只将失去授权或已被删除的目录标记失效。加载中的提供方可以下次重试。
+                    refresh.failedTree(root, unavailable = error is SecurityException || error is java.io.FileNotFoundException)
+                }
+            }
+            // 2、单选文件独立校验。已有完整目录覆盖的文档不必再次打开。
+            for (file in before.files) {
+                val uri = file.directUri?.toUri() ?: continue
+                if (refresh.covered(file)) continue
+                currentCoroutineContext().ensureActive()
+                try {
+                    if (uri !in grants) throw SecurityException()
+                    refresh.includeDirect(file.id, readFile(uri))
+                } catch (_: Exception) {
+                    currentCoroutineContext().ensureActive()
+                    refresh.failedFile()
+                }
+            }
+            // 3、仅提交新增、变化、失效和恢复的记录。查询和文件身份核验均已在事务外完成。
+            val delta = refresh.changes(resolver::sameLocalFile)
+            currentCoroutineContext().ensureActive()
+            if (delta.folders.isNotEmpty() || delta.files.isNotEmpty()) database.withTransaction {
+                if (delta.folders.isNotEmpty()) dao.saveFolders(delta.folders)
+                saveChanges(delta.files)
+            }
+            delta.result
+        }
+    }
+
+    /** 仅允许将失效记录指向同类型的新文档。旧标识保留，避免丢失歌单、收藏和断点。 */
+    suspend fun relink(id: String, uri: Uri): Unit = withContext(Dispatchers.IO) {
+        gate.withLock {
+            val previous = dao.find(id) ?: throw DeviceRelinkIssue("该记录已移除")
+            val item = readFile(uri)
+            val duplicate = dao.byDocument(item.authority, item.documentId)?.let { it.id != id } == true ||
+                dao.byDirectUri(uri.toString())?.let { it.id != id } == true ||
+                item.size?.let { size ->
+                    dao.candidates(item.fileName, size, item.authority).any {
+                        it.id != id && resolver.sameLocalFile(it, item)
+                    }
+                } == true
+            val next = previous.relinked(item, duplicate)
+            withReadGrant(uri, readGrants().toMutableSet()) {
+                dao.save(next)
+                // 仅释放已替换的单选授权。旧目录的授权仍由目录索引持有。
+                previous.directUri?.takeIf { it != next.directUri }?.let { releaseReadGrant(it.toUri()) }
+            }
+        }
+    }
+
     /** 1、完整读取授权树，再以一次数据库提交发布目录和所有文件。相同文档沿用原播放标识。 */
     suspend fun addFolder(uri: Uri): ImportResult = withContext(Dispatchers.IO) {
         gate.withLock {
@@ -217,14 +280,17 @@ internal class DeviceMediaRepository(context: Context, private val database: Lib
         }
     }
 
-    /** 只允许通过已有的本机标识访问持久授权。目录授权失效时优先保留单文件播放。 */
-    suspend fun uriFor(path: String): Uri? = withContext(Dispatchers.IO) {
-        if (!isDeviceId(path)) return@withContext null
-        val file = dao.find(path)?.takeUnless { it.unavailable } ?: return@withContext null
+    /** 只允许通过已有的本机标识访问持久授权，目录授权失效时保留单文件读取能力。 */
+    suspend fun uriFor(path: String): Uri? = playbackFile(path)?.first
+
+    /** 一次读取同时返回地址和版本，避免重新定位后从新文件中段继续旧的读取请求。 */
+    suspend fun playbackFile(id: String): Pair<Uri, Long>? = withContext(Dispatchers.IO) {
+        if (!isDeviceId(id)) return@withContext null
+        val file = dao.find(id)?.takeUnless { it.unavailable } ?: return@withContext null
         val grants = readGrants()
         val direct = file.directUri?.toUri()?.takeIf { it.scheme == "content" && it in grants }
         val tree = file.treeUri?.toUri()?.takeIf { it in grants }?.let { file.treeDocument() }
-        tree ?: direct
+        (tree ?: direct)?.let { it to file.revision }
     }
 
     /** 只接受系统选择器返回的单文档，拒绝网络地址、目录、空文件和无法打开的文档。 */

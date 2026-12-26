@@ -8,6 +8,7 @@ import dev.asmrmoon.domain.downloadRoots
 import dev.asmrmoon.download.DownloadService
 import dev.asmrmoon.model.FavoriteDestination
 import dev.asmrmoon.model.MediaEntry
+import dev.asmrmoon.model.MediaOrigin
 import dev.asmrmoon.ui.components.describe
 import dev.asmrmoon.ui.library.LibraryState
 import kotlinx.coroutines.*
@@ -38,10 +39,15 @@ internal class BatchRequests(
 
     /** destination 为空表示下载。先检查已有站点收藏，仅追加缺失项，再补齐本地收藏。 */
     private suspend fun execute(entries: List<MediaEntry>, owner: String?, destination: FavoriteDestination?): Set<String> {
+        // 入口参数即使构造有误，也不能把本机标识提交到站点或加入下载服务。
+        if (destination != FavoriteDestination.LOCAL && entries.any { it.origin == MediaOrigin.DEVICE }) {
+            app.downloadNotices.emit("本机文件只能加入本地收藏")
+            return entries.mapTo(hashSetOf()) { it.path }
+        }
         if (destination == null) return download(entries, owner)
         val site = destination == FavoriteDestination.SITE || destination == FavoriteDestination.BOTH
-        fun sameOwner() = owner == app.account.username.value && !switching() &&
-            (!site || owner != null && owner != "已保存的账号")
+        fun sameOwner() = !site || owner == app.account.username.value && !switching() &&
+            owner != null && owner != "已保存的账号"
         val rows = entries
         val localPaths = library.favorites.filterNotNull().first().mapTo(hashSetOf()) { it.path }
         val pending = rows.mapTo(linkedSetOf()) { it.path }

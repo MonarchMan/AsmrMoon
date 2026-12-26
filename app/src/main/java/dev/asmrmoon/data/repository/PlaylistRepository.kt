@@ -11,6 +11,7 @@ import dev.asmrmoon.data.local.mediaPaths
 import dev.asmrmoon.data.local.storedStrings
 import dev.asmrmoon.domain.resourceUrl
 import dev.asmrmoon.model.Playlist
+import dev.asmrmoon.model.isDeviceId
 import dev.asmrmoon.util.media
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
@@ -40,9 +41,9 @@ internal class PlaylistRepository(private val store: DataStore<Preferences>) {
         return text
     }
 
-    /** 仅允许音视频逻辑路径。批量保存保留第一处出现的次序，排除重复项。 */
+    /** 仅保存严格的本机 ID 或音视频逻辑路径，绝不保存读取地址。混排时按首次出现顺序去重。 */
     private fun paths(values: List<String>): List<String> = values.distinct().also { paths ->
-        require(paths.all { media(it) != null && resourceUrl(it) != null }) { "包含无法保存的作品" }
+        require(paths.all { isDeviceId(it) || media(it) != null && resourceUrl(it) != null }) { "包含无法保存的作品" }
     }
 
     private fun Playlist.encode() = JsonArray().apply { add(name); paths.forEach { add(it) } }.toString()

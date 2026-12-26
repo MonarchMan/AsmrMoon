@@ -10,6 +10,9 @@ import androidx.core.net.toUri
 import dev.asmrmoon.data.local.entity.DeviceFolder
 import dev.asmrmoon.data.local.entity.DeviceMedia
 import dev.asmrmoon.model.newDeviceId
+import java.io.FileNotFoundException
+import java.io.IOException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 
@@ -56,16 +59,24 @@ internal suspend fun ContentResolver.scanDeviceTree(uri: Uri, known: List<Device
                 }
             }
             check(!row.extras.getBoolean(DocumentsContract.EXTRA_LOADING))
+            check(row.extras.getString(DocumentsContract.EXTRA_ERROR).isNullOrBlank())
         }
     }
 
     // 2、每次只打开一个游标。以已发现的目录作为队列，防止深目录递归溢出或循环引用。
     read(DocumentsContract.buildDocumentUriUsingTree(uri, root), null)
+    if (folders.isEmpty()) throw FileNotFoundException()
     require(folders.size == 1)
     var next = 0
     while (next < folders.size) {
         val folder = folders[next++]
-        read(DocumentsContract.buildChildDocumentsUriUsingTree(uri, folder.documentId), folder)
+        try {
+            read(DocumentsContract.buildChildDocumentsUriUsingTree(uri, folder.documentId), folder)
+        } catch (error: Exception) {
+            if (error is CancellationException) throw error
+            // 子目录被移走或暂不可读不能说明整棵树已经失效，交由刷新保留原索引。
+            throw IOException("目录读取不完整")
+        }
     }
     return DeviceTree(folders, files)
 }

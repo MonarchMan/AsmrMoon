@@ -3,9 +3,14 @@ package dev.asmrmoon
 import android.net.Uri
 import androidx.media3.common.C
 import androidx.media3.session.MediaController
+import dev.asmrmoon.data.repository.FavoriteRepository
+import dev.asmrmoon.data.repository.HistoryRepository
+import dev.asmrmoon.data.repository.PlaylistRepository
 import dev.asmrmoon.model.MediaType
+import dev.asmrmoon.model.isDeviceId
 import dev.asmrmoon.model.title
 import dev.asmrmoon.playback.queueItem
+import dev.asmrmoon.util.media
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
 import okhttp3.Request
@@ -15,7 +20,8 @@ import okio.Buffer
 internal fun Request.containsDeviceReference(): Boolean {
     val buffer = Buffer()
     body?.takeUnless { it.isOneShot() || it.isDuplex() }?.writeTo(buffer)
-    val text = Uri.decode(url.toString() + "\n" + buffer.readUtf8()).orEmpty()
+    // 路径参数可能先编码后再作为查询串传出。除了请求体也检查请求头，失败时只报告次数。
+    val text = Uri.decode(Uri.decode(url.toString() + "\n" + headers + "\n" + buffer.readUtf8())).orEmpty()
     return listOf("local:", "content:", "moon://device", "Moon-Audio", "Moon-Video").any { text.contains(it, true) }
 }
 
@@ -93,3 +99,48 @@ fun SmokeApp.verifyDevicePlayback(player: MediaController, restoreOnly: Boolean,
         report("本机标识、授权地址和文件名不得传给站点")
         check(deviceRequests.get() == 0)
     }
+
+/**
+ * 承接 local-playback 的真实播放记录。local-library 写入隔离收藏和歌单，
+ * 可再启动 local-library-restore 只读复核。两个阶段均不写历史、媒体文件或播放断点。
+ */
+fun SmokeApp.verifyDeviceLibrary(restoreOnly: Boolean, report: (String) -> Unit) = runBlocking(Dispatchers.IO) {
+    check(packageName == "dev.asmrmoon.uitest" && inspectDeviceRequests)
+    report("核对混合队列产生的播放历史和本机标识")
+    val files = deviceMedia.entries.first()
+    val audio = files.single { it.name == "Moon-Audio.m4a" && it.kind == MediaType.AUDIO }
+    val video = files.single { it.name == "Moon-Video.mp4" && it.kind == MediaType.VIDEO }
+    val online = checkNotNull(media("/samples/online.wav"))
+    val tracks = listOf(audio, online, video)
+    val paths = tracks.map { it.path }
+    val ids = setOf(audio.path, video.path)
+    check(ids.size == 2 && ids.all(::isDeviceId))
+    val recent = listOf(video.path, audio.path, samplePath, online.path)
+    check(history.recent.value.take(4) == recent)
+    check(HistoryRepository(this@verifyDeviceLibrary).recent.value.take(4) == recent)
+    val name = "混合验收 ${audio.path.takeLast(8)} ${video.path.takeLast(8)}"
+    if (!restoreOnly) {
+        // 1、只补充缺失的收藏。重复验收不能借清空或覆盖旧记录通过。
+        report("在隔离包中收藏站点作品与两份本机样本")
+        val existing = favorites.favorites.first().mapTo(hashSetOf()) { it.path }
+        tracks.filterNot { it.path in existing }.forEach { favorites.setFavorite(it, true) }
+        // 2、分别覆盖建单和追加，混入重复项确认原顺序不变。
+        report("创建混合歌单并追加本机视频")
+        val found = playlists.items.first().singleOrNull { it.name == name }
+        val id = found?.id ?: playlists.create(name, paths.take(2))
+        check(playlists.add(id, paths) == if (found != null && video.path in found.paths) 0 else 1)
+    }
+    // 3、重新从持久层构造仓库，不依赖当前页面或内存中已经解析过的标题。
+    report("核对重新读取的本地收藏、歌单及媒体类型")
+    val storedFavorites = FavoriteRepository(library).favorites.first()
+    check(tracks.all { track -> storedFavorites.singleOrNull { it.path == track.path }?.kind == track.kind })
+    val list = PlaylistRepository(this@verifyDeviceLibrary).items.first().single { it.name == name }
+    check(list.paths == paths)
+    val index = checkNotNull(withTimeout(10_000) { deviceIndex.first { it != null && it.keys.containsAll(ids) } })
+    check(index[audio.path]?.title == audio.title && index[video.path]?.title == video.title)
+    report("收藏、歌单、历史和会话不得保存系统授权地址或将标识传给站点")
+    val stored = getSharedPreferences("queue", android.content.Context.MODE_PRIVATE).all
+    check(stored.none { (key, value) -> key.contains("content:", true) || value.toString().contains("content:", true) })
+    check(storedFavorites.none { it.path.contains("content:", true) })
+    check(deviceRequests.get() == 0)
+}

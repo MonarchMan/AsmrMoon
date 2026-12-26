@@ -60,6 +60,23 @@ internal class OpenedSources {
 
     @Synchronized fun unchanged(path: String, uri: String?) =
         if (path in revisions) revisions[path] == uri else uri == null
+
+    /** 只比较已打开的本机文件。索引异步更新，迟到的旧快照不得使刚打开的新版本失效。 */
+    @Synchronized fun invalidateStaleDevices(index: Map<String, MediaEntry>): Set<String> {
+        val stale = mutableSetOf<String>()
+        for ((id, version) in revisions) {
+            if (!isDeviceId(id)) continue
+            val entry = index[id] ?: continue
+            val actual = version?.toLongOrNull() ?: continue
+            val latest = entry.device?.revision ?: continue
+            if (actual < latest || (actual == latest && entry.unavailable)) stale.add(id)
+        }
+        if (stale.isNotEmpty()) {
+            revisions.keys.removeAll(stale)
+            sources.value = revisions.mapValues { it.value != null }
+        }
+        return stale
+    }
 }
 
 /** 仅站点路径需要记忆下载入口的限制。本机媒体本身只能从设备读取。 */

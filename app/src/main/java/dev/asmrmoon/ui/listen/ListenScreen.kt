@@ -27,6 +27,7 @@ import dev.asmrmoon.domain.authorOf
 import dev.asmrmoon.domain.ResourceHierarchy
 import dev.asmrmoon.ui.components.ResourceGroups
 import dev.asmrmoon.model.MediaEntry
+import dev.asmrmoon.model.isDeviceId
 import dev.asmrmoon.model.title
 import dev.asmrmoon.ui.components.Glyph
 import dev.asmrmoon.ui.components.Header
@@ -40,19 +41,26 @@ import dev.asmrmoon.ui.components.TrackRow
 import dev.asmrmoon.ui.navigation.Panel
 import dev.asmrmoon.ui.navigation.Shell
 import dev.asmrmoon.util.clock
-import dev.asmrmoon.util.media
+
+/** 首帧不能用仅含站点作品的半份历史替换原队列。无历史时同样等待本机队列预览。 */
+internal fun pendingListenIndex(history: List<String>, queue: List<String>, device: Map<String, MediaEntry>?) =
+    device == null && (history.any(::isDeviceId) || history.isEmpty() && queue.any(::isDeviceId))
 
 @Composable
 internal fun ListenScreen(shell: Shell, favorites: List<MediaEntry>, explore: () -> Unit) {
     val vm = shell.vm
     val history by vm.library.recent.collectAsStateWithLifecycle()
-    val recent = remember(history) { history.mapNotNull(::media) }
+    // 最近播放只给出可以直接收听的作品，已移除和失效的记录仍可在历史中管理。
+    val pending = pendingListenIndex(history, shell.playback.queue, shell.device)
+    val recent = remember(history, shell.device, pending) {
+        if (pending) emptyList() else history.mapNotNull(shell::resolve).filterNot { it.unavailable }
+    }
     val hierarchy = remember(favorites) { ResourceHierarchy(favorites) }
     val roots = hierarchy.childrenOf()
     val groups = ResourceGroups(hierarchy) { folder ->
         shell.nav.navigate("library/local/" + android.net.Uri.encode(folder.path))
     }
-    val active = shell.playback.path?.let(::media)
+    val active = shell.playback.path?.let(shell::resolve)?.takeUnless { it.unavailable }
     val authors = remember(recent, active) {
         (recent + listOfNotNull(active)).mapNotNull(::authorOf).distinctBy { it.path }
     }
@@ -70,7 +78,8 @@ internal fun ListenScreen(shell: Shell, favorites: List<MediaEntry>, explore: ()
             }
         }
         LazyColumn(state = list, contentPadding = PaddingValues(bottom = 24.dp)) {
-            if (authors.isNotEmpty()) item("authors") {
+            if (pending) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+            if (!pending && authors.isNotEmpty()) item("authors") {
                 val title = if (recent.isEmpty()) "当前作者" else "最近听过的作者"
                 if (short) Text(title, Modifier.padding(vertical = 6.dp), fontWeight = FontWeight.SemiBold)
                 else Section(title)
@@ -91,9 +100,9 @@ internal fun ListenScreen(shell: Shell, favorites: List<MediaEntry>, explore: ()
                     }
                 }
             }
-            val queuePreview = recent.isEmpty() && shell.playback.queue.size > 1
+            val queuePreview = !pending && recent.isEmpty() && shell.playback.queue.size > 1
             val tiles = if (queuePreview) shell.playback.queue.asSequence().filter { it != active?.path }
-                .mapNotNull(::media).take(5).toList() else recent.take(5)
+                .mapNotNull(shell::resolve).filterNot { it.unavailable }.take(5).toList() else recent.take(5)
             if (tiles.isNotEmpty()) item {
                 Section(if (queuePreview) "播放队列" else "最近播放") {
                     TextButton({
@@ -117,7 +126,7 @@ internal fun ListenScreen(shell: Shell, favorites: List<MediaEntry>, explore: ()
                             }
                             val info: @Composable () -> Unit = {
                                 NameText(entry.title, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                                Label(authorOf(entry)?.name ?: entry.name.substringAfterLast('.'))
+                                Label(entry.device?.let { it.artist ?: "本地媒体" } ?: authorOf(entry)?.name ?: entry.name.substringAfterLast('.'))
                                 val ms = vm.library.resumeAt(entry.path)
                                 if (ms > 0) Label("已听 " + clock(ms))
                             }
@@ -135,7 +144,7 @@ internal fun ListenScreen(shell: Shell, favorites: List<MediaEntry>, explore: ()
                     }
                 }
             }
-            if (active == null && recent.isEmpty()) item {
+            if (!pending && active == null && recent.isEmpty() && tiles.isEmpty()) item {
                 Box(Modifier.fillMaxWidth().height(196.dp).clip(RoundedCornerShape(22.dp))) {
                     MoonArt(null, Modifier.matchParentSize())
                     Column(Modifier.align(Alignment.BottomStart).padding(18.dp)) {
@@ -149,7 +158,8 @@ internal fun ListenScreen(shell: Shell, favorites: List<MediaEntry>, explore: ()
                 item { Section("本地收藏") { TextButton({ shell.nav.navigate("library/local") }) { Text("全部 ›") } } }
                 itemsIndexed(roots.take(3), key = { _, item -> item.path }) { index, item ->
                     CompositionLocalProvider(LocalLibrarySection provides LibrarySection.FAVORITES) {
-                        TrackRow(item, shell, roots, groupIndex = index, preview = true, groups = groups)
+                        TrackRow(item, shell, roots, subtitle = item.device?.let { it.artist ?: "本地媒体" },
+                            groupIndex = index, preview = true, groups = groups)
                     }
                 }
             }

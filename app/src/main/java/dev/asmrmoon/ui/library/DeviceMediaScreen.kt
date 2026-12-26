@@ -23,6 +23,7 @@ import dev.asmrmoon.model.MediaEntry
 import dev.asmrmoon.model.MediaType
 import dev.asmrmoon.ui.components.*
 import dev.asmrmoon.ui.navigation.Shell
+import dev.asmrmoon.ui.navigation.ShellState
 import dev.asmrmoon.ui.theme.colors
 import dev.asmrmoon.ui.world.BatchFrame
 import dev.asmrmoon.ui.world.BrowseChrome
@@ -34,6 +35,33 @@ import kotlinx.coroutines.withContext
 /** 仅本机目录的菜单有索引管理操作，队列和播放器的菜单不会误移除文件。 */
 internal class DeviceActions(val roots: Set<String>, val remove: (MediaEntry) -> Unit)
 internal val LocalDeviceActions = compositionLocalOf<DeviceActions?> { null }
+
+/** 多个页面共用一个系统选择器。选择期间只保存待修复的 ID，不把授权地址带进导航状态。 */
+@Composable
+internal fun DeviceRelinkPicker(ui: ShellState, state: DeviceMediaState) {
+    var pending by rememberSaveable { mutableStateOf<String?>(null) }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        val id = pending
+        pending = null
+        if (id != null && uri != null) state.relink(id, uri)
+    }
+    val request = ui.relinkRequest
+    LaunchedEffect(request) {
+        if (request == null) return@LaunchedEffect
+        ui.relinkRequest = null
+        if (state.busy.value) {
+            ui.message("本地媒体更新中，请稍后重试")
+            return@LaunchedEffect
+        }
+        pending = request.path
+        try {
+            picker.launch(arrayOf(if (request.kind == MediaType.VIDEO) "video/*" else "audio/*"))
+        } catch (_: ActivityNotFoundException) {
+            pending = null
+            ui.message("未找到系统文件选择器")
+        }
+    }
+}
 
 /** 每一层独立保存搜索、排序与滚动位置。文件夹始终从系统选择，不能由站点路径打开。 */
 @Composable
@@ -89,7 +117,9 @@ internal fun DeviceMediaScreen(shell: Shell, parent: String? = null) {
             else -> "仅从本地媒体移除，保留手机中的原文件。"
         }
         FormDialog({ removing = null }, title = { Text("移除「${item.name}」？", maxLines = 2,
-            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) }, text = { Text(message) },
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) }, text = {
+            Text(message + "移除后，收藏、歌单和历史中的相关记录将保留为不可用。")
+        },
             confirmButton = { TextButton({ removing = null; state.remove(item) }, enabled = !busy) { Text("移除") } },
             dismissButton = { TextButton({ removing = null }) { Text("取消") } })
     }
@@ -118,37 +148,38 @@ internal fun DeviceMediaScreen(shell: Shell, parent: String? = null) {
                         filter = it; list.requestScrollToItem(0)
                     }, null, hint = if (parent == null) "搜索本地媒体" else "搜索此文件夹") {}
             }
-            if (rows == null || busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             BatchFrame(shell, first, tracks, emptySet(), { first = null }, device = true) { selection ->
-                CompositionLocalProvider(LocalDeviceActions provides actions) {
-                    LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = 20.dp)) {
-                        if (items.isEmpty() && rows != null && !busy) item {
-                            Column(Modifier.fillMaxWidth().padding(top = 28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                                Icon(Icons.Rounded.LibraryMusic, null, Modifier.size(46.dp), tint = colors.primary)
-                                Text(when {
-                                    empty -> "还没有本地媒体"
-                                    constrained -> "没有匹配的媒体"
-                                    else -> "文件夹中没有音视频"
-                                }, Modifier.padding(top = 12.dp), style = MaterialTheme.typography.titleMedium)
-                                if (empty) {
-                                    Label("只记录文件位置，保留原文件", Modifier.padding(vertical = 8.dp))
-                                    FilledTonalButton({ choose(false) }, Modifier.heightIn(min = 48.dp)) { Text("选择音视频") }
-                                    TextButton({ choose(true) }) { Text("添加文件夹") }
-                                } else if (constrained) TextButton({
-                                    query = ""; filter = LibraryMedia.ALL; focus.clearFocus()
-                                }) { Text("显示全部") }
-                            }
-                        }
-                        resources(items, shell, columns, grouped = true, selection = selection,
-                            onSelect = { entry ->
-                                if (entry.kind != MediaType.FOLDER && !entry.unavailable) {
-                                    focus.clearFocus()
-                                    first = entry.path
+                RefreshArea(rows == null || busy, state::refresh) {
+                    CompositionLocalProvider(LocalDeviceActions provides actions) {
+                        LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = 20.dp)) {
+                            if (items.isEmpty() && rows != null && !busy) item {
+                                Column(Modifier.fillMaxWidth().padding(top = 28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Icon(Icons.Rounded.LibraryMusic, null, Modifier.size(46.dp), tint = colors.primary)
+                                    Text(when {
+                                        empty -> "还没有本地媒体"
+                                        constrained -> "没有匹配的媒体"
+                                        else -> "文件夹中没有音视频"
+                                    }, Modifier.padding(top = 12.dp), style = MaterialTheme.typography.titleMedium)
+                                    if (empty) {
+                                        Label("只记录文件位置，保留原文件", Modifier.padding(vertical = 8.dp))
+                                        FilledTonalButton({ choose(false) }, Modifier.heightIn(min = 48.dp)) { Text("选择音视频") }
+                                        TextButton({ choose(true) }) { Text("添加文件夹") }
+                                    } else if (constrained) TextButton({
+                                        query = ""; filter = LibraryMedia.ALL; focus.clearFocus()
+                                    }) { Text("显示全部") }
                                 }
-                            }) { entry ->
-                            val info = entry.device
-                            listOfNotNull(info?.artist?.takeIf { columns == 1 }, info?.durationMs?.let(::clock))
-                                .joinToString(" · ").ifEmpty { null }
+                            }
+                            resources(items, shell, columns, grouped = true, selection = selection,
+                                onSelect = { entry ->
+                                    if (entry.kind != MediaType.FOLDER && !entry.unavailable) {
+                                        focus.clearFocus()
+                                        first = entry.path
+                                    }
+                                }) { entry ->
+                                val info = entry.device
+                                listOfNotNull(info?.artist?.takeIf { columns == 1 }, info?.durationMs?.let(::clock))
+                                    .joinToString(" · ").ifEmpty { null }
+                            }
                         }
                     }
                 }

@@ -40,7 +40,6 @@ import dev.asmrmoon.ui.navigation.Panel
 import dev.asmrmoon.ui.navigation.Shell
 import dev.asmrmoon.ui.settings.CachePanel
 import dev.asmrmoon.ui.theme.colors
-import dev.asmrmoon.model.isDeviceId
 
 /** 全屏快捷菜单和常规倍速面板共用同一组选项。 */
 internal val playbackSpeeds = listOf(.5f, .75f, 1f, 1.25f, 1.5f, 2f, 3f, 4f)
@@ -95,7 +94,7 @@ internal fun PlayerSheet(shell: Shell, panel: Panel) {
     // 保存点击瞬间的队列，旋转切换标题布局时继续保留歌单选择框。
     var selection by remember(panel) { mutableStateOf<List<String>?>(null) }
     val saveQueue: @Composable () -> Unit = {
-        if (state.queue.isNotEmpty() && state.queue.none(::isDeviceId)) Glyph(Icons.Rounded.LibraryAdd, "保存到歌单") { selection = state.queue }
+        if (state.queue.isNotEmpty()) Glyph(Icons.Rounded.LibraryAdd, "保存到歌单") { selection = state.queue }
     }
     fun close() { shell.ui.panel = null }
     fun setTimer(value: SleepTimer, label: String) {

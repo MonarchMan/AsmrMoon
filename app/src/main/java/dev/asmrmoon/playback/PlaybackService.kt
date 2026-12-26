@@ -58,6 +58,28 @@ class PlaybackService : MediaSessionService(), Player.Listener {
     private val sleepFade = SleepFade()
     private val playing = MutableStateFlow(false)
 
+    /** 失效或重定位时丢弃旧文件缓冲，保留稳定 ID 和断点。仅预读项变化时不能中断当前作品。 */
+    private fun discardStaleDeviceBuffers() {
+        val index = app.deviceIndex.value ?: return
+        val stale = memory.opened.invalidateStaleDevices(index)
+        if (stale.isEmpty()) return
+        for (slot in 0 until player.mediaItemCount) {
+            val item = player.getMediaItemAt(slot)
+            if (item.mediaId !in stale) continue
+            val entry = index.getValue(item.mediaId)
+            val position = if (slot == player.currentMediaItemIndex) {
+                memory.save(player)
+                player.pause()
+                player.stop()
+                memory.position(item.mediaId)
+            } else null
+            // Media3 允许相同 URI 仅更新标题。版本键变化才会重建该条目的读取器及已解析的时间线。
+            val key = "device:${entry.device?.revision}:${entry.unavailable}"
+            player.replaceMediaItem(slot, item.buildUpon().setCustomCacheKey(key).setMediaMetadata(deviceMetadata(entry)).build())
+            if (position != null) player.seekTo(slot, position)
+        }
+    }
+
     /** 冷启动先恢复时间线。索引到达或换曲时仅补齐当前项的锁屏元数据，不重建媒体源。 */
     private fun updateDeviceMetadata() {
         val current = player.currentMediaItem ?: return
@@ -137,7 +159,12 @@ class PlaybackService : MediaSessionService(), Player.Listener {
                 if (player.isPlaying) { memory.save(player); sample() }
             }
         }
-        scope.launch { memory.opened.local.collect { updatePressure() } }
+        scope.launch {
+            memory.opened.local.collect {
+                discardStaleDeviceBuffers()
+                updatePressure()
+            }
+        }
         scope.launch {
             memory.removedDeviceItems.collect { ids ->
                 if (ids.isNotEmpty()) {
@@ -154,6 +181,7 @@ class PlaybackService : MediaSessionService(), Player.Listener {
                     memory.removeDeviceItems(player, restored.filterNotTo(hashSetOf(), index::containsKey))
                     restored = emptyList()
                 }
+                discardStaleDeviceBuffers()
                 updateDeviceMetadata()
                 updateEndPolicy()
             }

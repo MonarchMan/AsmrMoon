@@ -15,6 +15,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.asmrmoon.model.MediaEntry
+import dev.asmrmoon.model.isDeviceId
 import dev.asmrmoon.ui.components.Label
 import dev.asmrmoon.ui.components.LibrarySection
 import dev.asmrmoon.ui.components.LocalLibrarySection
@@ -30,7 +31,6 @@ import dev.asmrmoon.ui.components.columnsFor
 import dev.asmrmoon.ui.components.resources
 import dev.asmrmoon.ui.navigation.Shell
 import dev.asmrmoon.util.clock
-import dev.asmrmoon.util.media
 import dev.asmrmoon.data.remote.dto.FavoriteAuthor
 import dev.asmrmoon.ui.components.SegmentedPicker
 import dev.asmrmoon.ui.components.compactSearch
@@ -57,7 +57,12 @@ private fun LibraryContent(shell: Shell, type: String, favorites: List<MediaEntr
     val user by vm.account.username.collectAsStateWithLifecycle()
     val history by vm.library.recent.collectAsStateWithLifecycle()
     val site by vm.library.site.list.collectAsStateWithLifecycle()
-    val localHistory = remember(history) { history.mapNotNull(::media) }
+    // 历史保留失效记录供清理，索引首帧前不展示残缺的混合队列。
+    if (type == "history" && shell.device == null && history.any(::isDeviceId)) {
+        LinearProgressIndicator(Modifier.fillMaxWidth())
+        return
+    }
+    val localHistory = remember(history, shell.device) { history.mapNotNull(shell::resolve) }
     // 游客登录成功后同一栈条目的来源会从 local 变为 site。只重置来源标签，保留本地搜索和排序。
     var online by key(type) { rememberSaveable { mutableStateOf(type == "site") } }
     var confirm by remember { mutableStateOf(false) }
@@ -86,7 +91,7 @@ private fun LibraryContent(shell: Shell, type: String, favorites: List<MediaEntr
     val local = remember(favorites, sort) {
         when (sort) {
             1 -> orderDirectory(favorites, DirectoryOrder.NAME, false)
-            2 -> favorites.sortedBy { authorOf(it)?.name.orEmpty().lowercase() }
+            2 -> favorites.sortedBy { (it.device?.artist ?: authorOf(it)?.name).orEmpty().lowercase() }
             else -> favorites
         }
     }
@@ -234,7 +239,8 @@ private fun LibraryContent(shell: Shell, type: String, favorites: List<MediaEntr
                 else resources(rows, shell, columns, cloud, showAuthor = type != "history", groups = groups,
                     rowModifier = Modifier.graphicsLayer { alpha = opacity.value }) { row ->
                     if (type == "history") vm.library.resumeAt(row.path).takeIf { it > 0 }?.let { "已听 " + clock(it) }
-                    else if (cloud && row.kind == dev.asmrmoon.model.MediaType.FOLDER) "系列" else null
+                    else if (cloud && row.kind == dev.asmrmoon.model.MediaType.FOLDER) "系列"
+                    else row.device?.let { it.artist ?: "本地媒体" }
                 }
                 item {
                     when {

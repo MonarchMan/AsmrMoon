@@ -104,14 +104,14 @@ internal fun ResourceMenu(shell: Shell, item: MediaEntry, rows: List<MediaEntry>
                         else -> "已设为下一首"
                     }) }
                 }
-                if (item.origin == MediaOrigin.SITE) ActionItem(Icons.Rounded.LibraryAdd, "加入歌单") {
+                ActionItem(Icons.Rounded.LibraryAdd, "加入歌单") {
                     close()
                     shell.access(item) { adding = true }
                 }
             }
             val section = LocalLibrarySection.current
             if (section == LibrarySection.HISTORY) {
-                ActionItem(Icons.Rounded.Replay, "从头播放") {
+                if (!item.unavailable) ActionItem(Icons.Rounded.Replay, "从头播放") {
                     close()
                     shell.start(item, rows, fromStart = true)
                 }
@@ -125,19 +125,26 @@ internal fun ResourceMenu(shell: Shell, item: MediaEntry, rows: List<MediaEntry>
                 close()
                 if (player) ui.selectPlayerTab(0) else shell.details(item, rows, section, localOnly)
             }
-            if (item.origin == MediaOrigin.DEVICE) {
+            val device = item.origin == MediaOrigin.DEVICE
+            val target = if (device) FavoriteDestination.LOCAL else section?.destination
+            val liked = favoriteChecked(shell, item, cloud, target)
+            if (!device || !item.unavailable || liked) {
+                val label = if (liked) "取消${target?.title ?: "收藏"}" else "收藏"
+                ActionItem(if (liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, label) {
+                    close()
+                    shell.favorite(item, cloud, target)
+                }
+            }
+            // 失效但仍在索引中的文档才有原件可重新定位。已主动移除的记录只允许清理。
+            if (device) {
+                if (item.unavailable && shell.device?.containsKey(item.path) == true) {
+                    ActionItem(Icons.Rounded.FindInPage, "重新定位") { close(); ui.relinkRequest = item }
+                }
                 if (deviceActions != null) ActionItem(Icons.Rounded.RemoveCircleOutline, "从媒体库移除") {
                     close()
                     deviceActions.remove(item)
                 }
                 return@MoonMenu
-            }
-            val target = section?.destination
-            val liked = favoriteChecked(shell, item, cloud, target)
-            val label = if (liked) "取消${target?.title ?: "收藏"}" else "收藏"
-            ActionItem(if (liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, label) {
-                close()
-                shell.favorite(item, cloud, target)
             }
             if (saved != null) ActionItem(Icons.Rounded.DeleteOutline, "删除下载") {
                 close(); deleting = true

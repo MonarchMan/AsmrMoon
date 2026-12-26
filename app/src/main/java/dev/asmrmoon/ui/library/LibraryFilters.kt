@@ -11,6 +11,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import dev.asmrmoon.domain.filterEntries
+import dev.asmrmoon.domain.matchesLibrary
+import dev.asmrmoon.model.DeviceReference
 import dev.asmrmoon.model.MediaEntry
 import dev.asmrmoon.ui.components.Glyph
 import dev.asmrmoon.ui.components.ChoiceMenu
@@ -30,9 +32,11 @@ internal enum class LibraryMedia(val label: String, private val filter: Int) {
 
     /** 搜索与类型取交集，保留原有顺序，展示和创建队列使用同一份结果。 */
     fun applyTo(source: List<MediaEntry>, query: String): List<MediaEntry> {
+        // 只剩标识的历史记录没有可靠类型，保留在“全部”中供单项清理。
         val rows = if (this == ALL) source else filterEntries(source, filter)
+            .filterNot { it.device?.reference == DeviceReference.REMOVED }
         val keyword = query.trim()
-        return if (keyword.isEmpty()) rows else rows.filter { it.path.contains(keyword, ignoreCase = true) }
+        return if (keyword.isEmpty()) rows else rows.filter { it.matchesLibrary(keyword) }
     }
 }
 

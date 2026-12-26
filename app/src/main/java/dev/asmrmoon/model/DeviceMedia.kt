@@ -13,6 +13,9 @@ internal fun newDeviceId(): String = "local:${UUID.randomUUID()}"
 /** 严格匹配完整 ID，外部 URI 和站点路径不能通过本地入口。 */
 internal fun isDeviceId(path: String): Boolean = devicePattern.matches(path)
 
+/** 授权暂时失效仍属于已索引。主动移除后，只有收藏能从原记录确认音视频类型。 */
+enum class DeviceReference { INDEXED, REMOVED, REMOVED_WITH_TYPE }
+
 /** 可用于展示的本机索引快照。真实的读取授权始终留在数据层。 */
 data class DeviceMetadata(
     val fileName: String,
@@ -24,4 +27,5 @@ data class DeviceMetadata(
     val revision: Long = 0,
     val width: Int? = null,
     val height: Int? = null,
+    val reference: DeviceReference = DeviceReference.INDEXED,
 )

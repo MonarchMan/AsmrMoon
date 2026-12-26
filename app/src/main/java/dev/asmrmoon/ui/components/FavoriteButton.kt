@@ -9,6 +9,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.asmrmoon.model.FavoriteDestination
 import dev.asmrmoon.model.MediaEntry
 import dev.asmrmoon.model.MediaOrigin
+import dev.asmrmoon.model.MediaType
 import dev.asmrmoon.ui.navigation.Shell
 import dev.asmrmoon.ui.theme.roseTint
 
@@ -31,7 +32,9 @@ internal fun favoriteChecked(shell: Shell, item: MediaEntry, knownSite: Boolean,
 @Composable
 internal fun FavoriteButton(shell: Shell, item: MediaEntry, knownSite: Boolean = false,
     target: FavoriteDestination? = LocalLibrarySection.current?.destination) {
-    if (item.origin == MediaOrigin.DEVICE) return
+    // 本机只收藏文件。失效记录允许取消收藏，不新建失效收藏。
+    if (item.origin == MediaOrigin.DEVICE &&
+        (item.kind == MediaType.FOLDER || item.unavailable && item.path !in shell.liked)) return
     val saved = favoriteChecked(shell, item, knownSite, target)
     CompositionLocalProvider(LocalContentColor provides if (saved) roseTint else LocalContentColor.current) {
         Glyph(if (saved) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,

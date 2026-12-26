@@ -44,6 +44,7 @@ import dev.asmrmoon.model.FavoriteDestination
 import dev.asmrmoon.model.MediaEntry
 import dev.asmrmoon.model.MediaOrigin
 import dev.asmrmoon.model.DeviceMetadata
+import dev.asmrmoon.model.DeviceReference
 import dev.asmrmoon.model.isDeviceId
 import dev.asmrmoon.model.MediaType
 import dev.asmrmoon.playback.PlaybackState
@@ -91,11 +92,14 @@ internal data class DetailSource(val entry: MediaEntry, val rows: List<MediaEntr
     val localOnly: Boolean) {
     val cloud get() = section?.destination == FavoriteDestination.SITE
 }
-/** 索引尚未就绪时等待。原件移除后仍留出队列位置，允许用户逐项清理。 */
-private fun resolveMedia(path: String, device: Map<String, MediaEntry>?): MediaEntry? {
+/** 索引尚未就绪时等待。移除后仅收藏保留类型，历史和歌单的占位不能作为音频参与筛选。 */
+internal fun resolveMedia(path: String, device: Map<String, MediaEntry>?, savedKind: MediaType? = null): MediaEntry? {
     if (!isDeviceId(path)) return media(path)
     if (device == null) return null
-    return device[path] ?: MediaEntry(path, MediaType.AUDIO, unavailable = true, device = DeviceMetadata("本地文件已移除"))
+    device[path]?.let { return it }
+    val reference = if (savedKind == null) DeviceReference.REMOVED else DeviceReference.REMOVED_WITH_TYPE
+    return MediaEntry(path, savedKind ?: MediaType.AUDIO, unavailable = true,
+        device = DeviceMetadata("本地文件已移除", reference = reference))
 }
 
 internal class Shell(val vm: MoonViewModel, val nav: NavHostController, val playback: PlaybackState,
@@ -103,9 +107,16 @@ internal class Shell(val vm: MoonViewModel, val nav: NavHostController, val play
                      val device: Map<String, MediaEntry>?) {
     /** 列表与播放界面始终读取同一版可见元数据。 */
     fun resolve(path: String) = resolveMedia(path, device)
+    /** 已主动移除的索引和暂时失效的文件提供不同的恢复提示。 */
+    fun unavailable(entry: MediaEntry) = ui.message(when {
+        entry.origin != MediaOrigin.DEVICE -> "资源已失效，请刷新收藏"
+        entry.path !in device.orEmpty() -> "文件已从本地媒体移除"
+        else -> "文件不可用，请刷新本地媒体或重新定位"
+    })
+
     /** 需要密码时只挂起本次操作。验证通过后继续，取消不改变导航栈。 */
     fun access(entry: MediaEntry, proceed: () -> Unit) {
-        if (entry.unavailable) { ui.message("资源已失效，请刷新收藏"); return }
+        if (entry.unavailable) return unavailable(entry)
         val lock = entry.restriction
         if (lock == null || (lock.reason == "password" && entry.path in vm.unlocked.value)) proceed()
         else ui.accessRequest = AccessRequest(entry, proceed)
@@ -164,6 +175,7 @@ internal class Shell(val vm: MoonViewModel, val nav: NavHostController, val play
 
 internal class ShellState(val playerTabs: PagerState, val selectPlayerTab: (Int) -> Unit, val message: (String) -> Unit) {
     var accessRequest by mutableStateOf<AccessRequest?>(null)
+    var relinkRequest by mutableStateOf<MediaEntry?>(null)
     var actions by mutableStateOf<Any?>(null)
     var fullscreenVideo by mutableStateOf(false)
     var searchFocused by mutableStateOf(false)
@@ -270,6 +282,7 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, inboxRequest: B
     }
     LaunchedEffect(vm) { vm.downloadNotices.collect { ui.message(it) } }
     LaunchedEffect(vm) { vm.device.messages.collect { ui.message(it) } }
+    dev.asmrmoon.ui.library.DeviceRelinkPicker(ui, vm.device)
     LaunchedEffect(vm) { vm.account.accountMessage.collect { ui.message(it) } }
     val link by vm.link.collectAsStateWithLifecycle()
     LaunchedEffect(link, tab, entry, authBusy) {

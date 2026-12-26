@@ -4,6 +4,7 @@ import android.net.Uri
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.BaseDataSource
 import androidx.media3.datasource.ContentDataSource
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
@@ -16,6 +17,7 @@ import dev.asmrmoon.model.isDeviceId
 import dev.asmrmoon.model.title
 import java.io.IOException
 import java.io.InterruptedIOException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 
 /** 会话内只用标识寻址，真实文档地址不出数据源。 */
@@ -33,6 +35,15 @@ internal fun MoonApp.deviceRevision(id: String) = deviceIndex.value?.get(id)?.de
 /** 提供方异常可能携带隐私路径，向播放器仅报告不可读取。 */
 internal class DeviceUnavailable : IOException()
 
+/** 提供方可能在多层 I/O 异常内附带文件地址。保留取消语义，但不转交消息、原始 cause 或附带的异常。 */
+internal fun deviceReadError(error: Exception): IOException {
+    val interrupted = generateSequence<Throwable>(error) { it.cause }.take(12).any {
+        it is InterruptedException || it is InterruptedIOException || it is CancellationException ||
+            it is java.nio.channels.ClosedByInterruptException
+    }
+    return if (interrupted) InterruptedIOException() else DeviceUnavailable()
+}
+
 /** 仅支持直接读取的单个文件。独立的渐进式媒体源不解析外部清单，没有网络回退或授权丢失重试。 */
 @androidx.annotation.OptIn(UnstableApi::class)
 internal fun MoonApp.deviceSource(item: MediaItem): MediaSource {
@@ -48,27 +59,54 @@ internal fun MoonApp.deviceSource(item: MediaItem): MediaSource {
 private class DeviceSource(
     private val app: MoonApp, private val id: String,
     private val reader: ContentDataSource = ContentDataSource(app),
-) : DataSource by reader {
+) : BaseDataSource(false) {
     private val expected = devicePlaybackUri(id)
+    private var revision: Long? = null
+    private var opened = false
 
-    override fun getUri(): Uri? = expected.takeIf { reader.uri != null }
+    override fun getUri(): Uri? = expected.takeIf { opened }
+
+    /** 取消预读、切歌与拖动都可能中断加载，不能因此将文件误判为不可读。 */
+    private inline fun <T> guarded(operation: () -> T): T = try {
+        operation()
+    } catch (error: Exception) {
+        val failure = deviceReadError(error)
+        if (failure is DeviceUnavailable) app.memory.opened.invalidate(id)
+        throw failure
+    }
 
     override fun open(dataSpec: DataSpec): Long {
         if (dataSpec.uri != expected) throw DeviceUnavailable()
-        val revision = app.deviceRevision(id)
+        // 1、只向外层监听器发送逻辑地址。真实授权地址仅交给内部文档读取器。
+        transferInitializing(dataSpec)
+        val length = guarded {
+            val (document, version) = runBlocking { app.deviceMedia.playbackFile(id) } ?: throw DeviceUnavailable()
+            // 2、同一播放周期内拖动会重开文件。重定位后不允许把新文件中段拼接到旧缓冲。
+            if (document.scheme != "content" || revision?.let { it != version } == true) throw DeviceUnavailable()
+            reader.open(dataSpec.withUri(document)).also {
+                revision = version
+                app.memory.opened.opened(id, version.toString())
+            }
+        }
+        opened = true
+        transferStarted(dataSpec)
+        return length
+    }
+
+    override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+        val count = guarded { reader.read(buffer, offset, length) }
+        if (count > 0) bytesTransferred(count)
+        return count
+    }
+
+    override fun close() {
         try {
-            // 1、每次打开重新确认文档仍在索引中，且该应用仍有持久读取权限。
-            val document = runBlocking { app.deviceMedia.uriFor(id) }
-                ?.takeIf { it.scheme == "content" } ?: throw DeviceUnavailable()
-            // 2、保留 seek 的范围参数，成功打开后才向界面报告来源。
-            val length = reader.open(dataSpec.withUri(document))
-            app.memory.opened.opened(id, revision)
-            return length
-        } catch (_: InterruptedException) {
-            throw InterruptedIOException()
-        } catch (_: Exception) {
-            app.memory.opened.invalidate(id)
-            throw DeviceUnavailable()
+            guarded { reader.close() }
+        } finally {
+            if (opened) {
+                opened = false
+                transferEnded()
+            }
         }
     }
 }
