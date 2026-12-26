@@ -24,11 +24,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.asmrmoon.domain.authorOf
+import dev.asmrmoon.domain.ResourceHierarchy
+import dev.asmrmoon.ui.components.ResourceGroups
 import dev.asmrmoon.model.MediaEntry
 import dev.asmrmoon.model.title
 import dev.asmrmoon.ui.components.Glyph
 import dev.asmrmoon.ui.components.Header
 import dev.asmrmoon.ui.components.Label
+import dev.asmrmoon.ui.components.LibrarySection
+import dev.asmrmoon.ui.components.LocalLibrarySection
 import dev.asmrmoon.ui.components.MoonArt
 import dev.asmrmoon.ui.components.NameText
 import dev.asmrmoon.ui.components.Section
@@ -43,6 +47,11 @@ internal fun ListenScreen(shell: Shell, favorites: List<MediaEntry>, explore: ()
     val vm = shell.vm
     val history by vm.library.recent.collectAsStateWithLifecycle()
     val recent = remember(history) { history.mapNotNull(::media) }
+    val hierarchy = remember(favorites) { ResourceHierarchy(favorites) }
+    val roots = hierarchy.childrenOf()
+    val groups = ResourceGroups(hierarchy) { folder ->
+        shell.nav.navigate("library/local/" + android.net.Uri.encode(folder.path))
+    }
     val active = shell.playback.path?.let(::media)
     val authors = remember(recent, active) {
         (recent + listOfNotNull(active)).mapNotNull(::authorOf).distinctBy { it.path }
@@ -136,10 +145,12 @@ internal fun ListenScreen(shell: Shell, favorites: List<MediaEntry>, explore: ()
                     }
                 }
             }
-            if (favorites.isNotEmpty()) {
+            if (roots.isNotEmpty()) {
                 item { Section("本地收藏") { TextButton({ shell.nav.navigate("library/local") }) { Text("全部 ›") } } }
-                itemsIndexed(favorites.take(3), key = { _, item -> item.path }) { index, item ->
-                    TrackRow(item, shell, favorites, groupIndex = index, preview = true)
+                itemsIndexed(roots.take(3), key = { _, item -> item.path }) { index, item ->
+                    CompositionLocalProvider(LocalLibrarySection provides LibrarySection.FAVORITES) {
+                        TrackRow(item, shell, roots, groupIndex = index, preview = true, groups = groups)
+                    }
                 }
             }
         }

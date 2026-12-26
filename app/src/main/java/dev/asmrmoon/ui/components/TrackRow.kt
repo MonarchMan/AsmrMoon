@@ -14,6 +14,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.asmrmoon.domain.authorOf
+import dev.asmrmoon.domain.ResourceHierarchy
 import dev.asmrmoon.model.MediaEntry
 import dev.asmrmoon.model.MediaType
 import dev.asmrmoon.model.title
@@ -24,9 +25,18 @@ import dev.asmrmoon.util.modifiedDate
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.*
 
+/** 列表、网格与听听共用分组入口。只有实际收录了子项的目录才在收藏内打开。 */
+internal class ResourceGroups(private val tree: ResourceHierarchy, val enter: (MediaEntry) -> Unit) {
+    fun contains(entry: MediaEntry) = tree.childrenOf(entry.path).isNotEmpty()
+    fun label(entry: MediaEntry): String? = tree.childrenOf(entry.path).size.takeIf { it > 0 }?.let { "$it 项收藏" }
+}
+
 /** 收藏点击校验归属当前页面。离开列表即取消，不会在其他页面突然播放。 */
 @Composable
-internal fun resourceOpen(entry: MediaEntry, shell: Shell, rows: List<MediaEntry>, cloud: Boolean): () -> Unit {
+internal fun resourceOpen(entry: MediaEntry, shell: Shell, rows: List<MediaEntry>, cloud: Boolean,
+    groups: ResourceGroups? = null): () -> Unit {
+    // 查看已有收藏不依赖父目录的可用性。访问原目录仍走下方站点校验。
+    if (groups != null && groups.contains(entry)) return { groups.enter(entry) }
     val scope = rememberCoroutineScope()
     var pending by remember(entry.path) { mutableStateOf(false) }
     return {
@@ -70,11 +80,11 @@ internal fun ResourceMeta(entry: MediaEntry, shell: Shell, previewOnHold: Boolea
 @Composable
 internal fun TrackRow(entry: MediaEntry, shell: Shell, source: List<MediaEntry>, modifier: Modifier = Modifier, subtitle: String? = null,
     cloud: Boolean = false, showAuthor: Boolean = true, groupIndex: Int? = null, preview: Boolean = false,
-    selection: ResourceSelection? = null, select: (() -> Unit)? = null) {
+    selection: ResourceSelection? = null, select: (() -> Unit)? = null, groups: ResourceGroups? = null) {
     val folder = entry.kind == MediaType.FOLDER
     val active = selection?.checked?.contains(entry.path) ?: (shell.playback.path == entry.path)
     val author = authorOf(entry)
-    val open = resourceOpen(entry, shell, source, cloud)
+    val open = resourceOpen(entry, shell, source, cloud, groups)
     val grouped = groupIndex != null
     val coverSize = if (grouped) 46.dp else 52.dp
     val container = if (groupIndex == null) Modifier.clip(RoundedCornerShape(14.dp))
@@ -94,9 +104,9 @@ internal fun TrackRow(entry: MediaEntry, shell: Shell, source: List<MediaEntry>,
             val previewOnHold = selection != null || select == null
             NameText(entry.title, fontWeight = FontWeight.Medium, previewOnHold = previewOnHold,
                 color = if (active) colors.primary else colors.onSurface)
-            val description = subtitle ?: if (folder || !showAuthor) null else author?.name ?: entry.name.substringAfterLast('.').uppercase()
+            val description = groups?.label(entry) ?: subtitle ?: if (folder || !showAuthor) null else author?.name ?: entry.name.substringAfterLast('.').uppercase()
             if (!description.isNullOrBlank()) {
-                if (selection == null && showAuthor && author != null && author.path != entry.path) {
+                if (!folder && selection == null && showAuthor && author != null && author.path != entry.path) {
                     NameText(description, Modifier.resourceTarget(entry.path, null, select) { shell.folder(author) },
                         previewOnHold = previewOnHold,
                         color = colors.onSurfaceVariant, fontSize = MaterialTheme.typography.bodySmall.fontSize)

@@ -20,6 +20,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.core.net.toUri
 import dev.asmrmoon.data.local.entity.Offline
 import dev.asmrmoon.domain.authorOf
+import dev.asmrmoon.model.FavoriteDestination
 import dev.asmrmoon.model.MediaEntry
 import dev.asmrmoon.model.MediaType
 import dev.asmrmoon.ui.navigation.Shell
@@ -28,8 +29,10 @@ import dev.asmrmoon.ui.theme.colors
 /** 资料库作者头像只提供长按锚点，作品角标与常规列表按钮共用菜单。 */
 internal enum class MenuPlacement { BUTTON, CORNER, LONG_PRESS }
 
-/** 仅在对应资料库页面显示专属操作，避免从本地收藏误删站点收藏。 */
-internal enum class LibrarySection { HISTORY, FAVORITES, SITE_UNFILTERED }
+/** 收藏入口固定操作所属来源。历史与未指定的入口沿用全局收藏偏好。 */
+internal enum class LibrarySection(val destination: FavoriteDestination? = null) {
+    HISTORY, FAVORITES(FavoriteDestination.LOCAL), SITE(FavoriteDestination.SITE), SITE_UNFILTERED(FavoriteDestination.SITE)
+}
 internal val LocalLibrarySection = staticCompositionLocalOf<LibrarySection?> { null }
 
 /** 每个条目持有独立锚点。同一作品出现在多个列表时，仅展开被操作的菜单。 */
@@ -108,15 +111,14 @@ internal fun ResourceMenu(shell: Shell, item: MediaEntry, rows: List<MediaEntry>
             }
             ActionItem(Icons.Rounded.Info, "详情") {
                 close()
-                if (player) ui.selectPlayerTab(0) else shell.details(item, rows, cloud, localOnly,
-                    allowFavoriteOrder = section == LibrarySection.SITE_UNFILTERED)
+                if (player) ui.selectPlayerTab(0) else shell.details(item, rows, section, localOnly)
             }
-            val liked = favoriteChecked(shell, item, cloud)
-            if (section == LibrarySection.FAVORITES) ActionItem(Icons.Rounded.Favorite, "取消本地收藏") {
+            val target = section?.destination
+            val liked = favoriteChecked(shell, item, cloud, target)
+            val label = if (liked) "取消${target?.title ?: "收藏"}" else "收藏"
+            ActionItem(if (liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, label) {
                 close()
-                shell.vm.library.favorite(item, false)
-            } else ActionItem(if (liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, if (liked) "取消收藏" else "收藏") {
-                close(); shell.favorite(item, cloud)
+                shell.favorite(item, cloud, target)
             }
             if (saved != null) ActionItem(Icons.Rounded.DeleteOutline, "删除下载") {
                 close(); deleting = true

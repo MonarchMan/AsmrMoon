@@ -17,6 +17,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.asmrmoon.data.remote.dto.RemoteFile
 import dev.asmrmoon.domain.authorOf
+import dev.asmrmoon.model.FavoriteDestination
 import dev.asmrmoon.model.MediaEntry
 import dev.asmrmoon.model.MediaType
 import dev.asmrmoon.model.title
@@ -47,6 +48,7 @@ internal fun Details(
     item: MediaEntry, shell: Shell, close: () -> Unit, open: (MediaEntry) -> Unit,
     play: () -> Unit, favorite: () -> Unit, comments: () -> Unit,
     move: ((Int) -> Unit)?, above: Boolean, below: Boolean, localOnly: Boolean,
+    favoriteTarget: FavoriteDestination?, knownSite: Boolean,
 ) {
     val folder = item.kind == MediaType.FOLDER
     val title = when {
@@ -56,7 +58,7 @@ internal fun Details(
     }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val split = !folder && useSplitDetail(maxWidth, maxHeight)
-        FullPage(close, title, actions = { FavoriteButton(shell, item) }) {
+        FullPage(close, title, actions = { FavoriteButton(shell, item, knownSite, favoriteTarget) }) {
             DetailContent(item, shell, open, comments, landscape = split, localOnly = localOnly) { checked ->
                 Button(onClick = { shell.access(checked) { if (folder) open(checked) else play() } },
                     enabled = !checked.unavailable, modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp)) {

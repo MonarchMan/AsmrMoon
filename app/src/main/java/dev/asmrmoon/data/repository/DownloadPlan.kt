@@ -5,6 +5,7 @@ import dev.asmrmoon.data.local.entity.Transfer
 import dev.asmrmoon.data.local.entity.downloadRoot
 import dev.asmrmoon.data.local.validatePlaylist
 import dev.asmrmoon.model.MediaType
+import dev.asmrmoon.util.ancestorFolder
 import java.io.File
 import java.io.IOException
 
@@ -19,14 +20,8 @@ internal class DownloadFolders(rows: Collection<Offline>, task: Transfer? = null
     fun include(row: Offline) { row.downloadRoot()?.let(roots::add) }
 
     fun group(path: String, active: Collection<String> = emptyList()): String {
-        val parent = path.substringBeforeLast('/')
-        var end = path.indexOf('/', 1)
-        while (end >= 0) {
-            val prefix = path.substring(0, end)
-            if (prefix in roots || prefix in active) return parent.removePrefix(prefix.substringBeforeLast('/') + "/")
-            end = path.indexOf('/', end + 1)
-        }
-        return ""
+        val root = ancestorFolder(path, outermost = true) { it in roots || it in active } ?: return ""
+        return path.substringBeforeLast('/').removePrefix(root.substringBeforeLast('/') + "/")
     }
 }
 

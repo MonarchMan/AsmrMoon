@@ -135,13 +135,13 @@ internal fun Modifier.resourceTarget(path: String, selection: ResourceSelection?
 internal fun LazyListScope.resources(
     rows: List<MediaEntry>, shell: Shell, columns: Int, cloud: Boolean = false, showAuthor: Boolean = true,
     grouped: Boolean = false, selection: ResourceSelection? = null, onSelect: ((MediaEntry) -> Unit)? = null,
-    rowModifier: Modifier = Modifier,
+    rowModifier: Modifier = Modifier, groups: ResourceGroups? = null,
     subtitle: (MediaEntry) -> String? = { null },
 ) {
     if (columns == 1) {
         itemsIndexed(rows, key = { _, row -> row.path }) { index, row ->
             TrackRow(row, shell, rows, rowModifier, subtitle(row), cloud, showAuthor, groupIndex = index.takeIf { grouped },
-                selection = selection, select = onSelect?.let { start -> { start(row) } })
+                selection = selection, select = onSelect?.let { start -> { start(row) } }, groups = groups)
         }
         return
     }
@@ -153,7 +153,7 @@ internal fun LazyListScope.resources(
                     val anchor = remember(entry.path) { Any() }
                     val folder = entry.kind == MediaType.FOLDER
                     val author = folder && authorOf(entry)?.path == entry.path
-                    val open = resourceOpen(entry, shell, rows, cloud)
+                    val open = resourceOpen(entry, shell, rows, cloud, groups)
                     val select = onSelect?.let { start -> { start(entry) } }
                     val active = selection?.checked?.contains(entry.path) ?: (entry.path == shell.playback.path)
                     Column(Modifier.weight(1f).clip(RoundedCornerShape(12.dp))
@@ -177,7 +177,7 @@ internal fun LazyListScope.resources(
                             previewOnHold = selection != null || select == null,
                             textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                             color = if (active) colors.primary else colors.onSurface)
-                        subtitle(entry)?.takeIf { it.isNotBlank() }?.let { Label(it) }
+                        (groups?.label(entry) ?: subtitle(entry))?.takeIf { it.isNotBlank() }?.let { Label(it) }
                         ResourceMeta(entry, shell, previewOnHold = selection != null || select == null)
                     }
                 }

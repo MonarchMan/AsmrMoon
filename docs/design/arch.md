@@ -16,6 +16,8 @@
 
 `BrowseViewModel` 按导航条目管理目录、搜索与分页。领域层用逻辑路径识别作者、筛选作品和选择封面。`LibraryState` 管理历史与收藏，`PlaylistState` 管理本机歌单，批量操作按显示顺序处理。公开分享与普通目录独立校验，附件按需读取。
 
+[ResourceHierarchy](../../app/src/main/java/dev/asmrmoon/domain/ResourceHierarchy.kt) 按完整路径段组织同一来源的资源。收藏按层浏览，批量下载选取最外层条目。收藏只在展示时归组，下载归档仍由离线仓库负责。
+
 ### 1.3 [音视频播放](playback.md)
 
 `PlaybackService` 持有唯一的 ExoPlayer 和 MediaSession。界面与系统控件共享同一队列。取流优先检查离线索引，需要联网时再解析地址。服务负责顺序、失败恢复、听音统计和睡眠渐弱。分享预览临时接管会话，退出后恢复原队列。字幕跟随当前作品与播放位置。

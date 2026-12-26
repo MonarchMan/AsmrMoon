@@ -19,6 +19,9 @@ import dev.asmrmoon.ui.components.Label
 import dev.asmrmoon.ui.components.LibrarySection
 import dev.asmrmoon.ui.components.LocalLibrarySection
 import dev.asmrmoon.domain.DirectoryOrder
+import dev.asmrmoon.domain.ResourceHierarchy
+import dev.asmrmoon.ui.components.ResourceGroups
+import dev.asmrmoon.ui.components.resourceOpen
 import dev.asmrmoon.domain.orderDirectory
 import dev.asmrmoon.domain.authorOf
 import dev.asmrmoon.ui.components.PageList
@@ -38,15 +41,19 @@ import kotlinx.coroutines.CancellationException
 
 /** 用外壳实际分配的宽度分列，横屏开孔和分屏都会缩小这个宽度。 */
 @Composable
-internal fun LibraryScreen(shell: Shell, type: String, favorites: List<MediaEntry>) {
+internal fun LibraryScreen(shell: Shell, type: String, favorites: List<MediaEntry>?, initialGroup: String? = null) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        LibraryContent(shell, type, favorites, (maxWidth - 32.dp).value.toInt())
+        if (type == "local" && favorites == null) {
+            LinearProgressIndicator(Modifier.fillMaxWidth())
+            return@BoxWithConstraints
+        }
+        LibraryContent(shell, type, favorites.orEmpty(), (maxWidth - 32.dp).value.toInt(), initialGroup)
     }
 }
 
 /** 收藏和历史复用搜索与网格，切换列数保留第一个可见作品。 */
 @Composable
-private fun LibraryContent(shell: Shell, type: String, favorites: List<MediaEntry>, width: Int) {
+private fun LibraryContent(shell: Shell, type: String, favorites: List<MediaEntry>, width: Int, initialGroup: String?) {
     val vm = shell.vm
     val user by vm.account.username.collectAsStateWithLifecycle()
     val history by vm.library.recent.collectAsStateWithLifecycle()
@@ -63,7 +70,6 @@ private fun LibraryContent(shell: Shell, type: String, favorites: List<MediaEntr
     val media = if (online) siteMedia else localMedia
     fun select(value: LibraryMedia) { if (online) siteMedia = value else localMedia = value }
     val unfiltered = media == LibraryMedia.ALL
-    val canOrder = media.canOrderSite(cloud, authors, vm.library.site.author)
     var ordering by remember(cloud, authors, vm.library.site.author, media) { mutableStateOf(false) }
     var people by remember(user) { mutableStateOf<List<FavoriteAuthor>?>(null) }
     var loadingPeople by remember { mutableStateOf(false) }
@@ -89,8 +95,35 @@ private fun LibraryContent(shell: Shell, type: String, favorites: List<MediaEntr
     val focus = LocalFocusManager.current
     val source = when { type == "history" -> localHistory; cloud -> site.entries; online -> emptyList(); else -> local }
     val keyword = if (online) "" else query
-    val rows = remember(source, media, keyword) { media.applyTo(source, keyword) }
-    LaunchedEffect(cloud, user) { if (cloud) vm.library.site.enter() }
+    // 1、两种来源只共享归组规则，绝不共享路径集合。站点分页追加时重新计算最近上级。
+    val tree = remember(source, type) { if (type == "history") null else ResourceHierarchy(source) }
+    var localPath by rememberSaveable { mutableStateOf(initialGroup) }
+    var sitePath by rememberSaveable(user, vm.library.site.author) { mutableStateOf<String?>(null) }
+    val path = if (online) sitePath else localPath
+    fun showGroup(folder: MediaEntry?) {
+        focus.clearFocus()
+        if (online) sitePath = folder?.path else localPath = folder?.path
+    }
+    val resolved = tree?.groupFor(path)
+    // 2、切换筛选或搜索不丢失原层级。真实移除父目录或最后一个子项后才修正路径。
+    LaunchedEffect(path, resolved?.path, online, cloud, site.cursor, site.loading, site.error) {
+        if (path != null && path != resolved?.path && (!online || cloud && !site.loading && site.error == null)) {
+            // 恢复导航栈时可能只有首屏。尚未加载的分组不能被当作用户已取消的收藏。
+            if (online && site.cursor != null) {
+                vm.library.site.load(group = path)
+                return@LaunchedEffect
+            }
+            if (online) sitePath = resolved?.path else localPath = resolved?.path
+        }
+    }
+    val grouped = tree != null && !authors && unfiltered && keyword.isBlank() && !ordering
+    val folder = resolved.takeIf { grouped }
+    val canOrder = media.canOrderSite(cloud, authors, vm.library.site.author) && folder == null
+    // 3、搜索、媒体筛选和站点拖动排序始终从完整快照取数。播放则只交付屏幕上的同级条目。
+    val rows = remember(source, media, keyword, grouped, folder) {
+        if (grouped) checkNotNull(tree).childrenOf(folder?.path) else media.applyTo(source, keyword)
+    }
+    LaunchedEffect(cloud, user) { if (cloud) vm.library.site.enter(sitePath) }
     if (confirm) AlertDialog(onDismissRequest = { confirm = false }, title = { Text("清空本机播放历史？") },
         text = { Text("仅移除本机播放记录，保留收藏和断点。") },
         confirmButton = { TextButton({ vm.library.clearRecent(); confirm = false }) { Text("清空") } },
@@ -100,7 +133,8 @@ private fun LibraryContent(shell: Shell, type: String, favorites: List<MediaEntr
     val drag = remember(ordering, rows) { FavoriteDrag() }
     FollowDrag(drag, list)
     if (!authors) RememberGridAnchor(list, columns, if (online || type == "history") 1 else 2, rows.size)
-    val selection = "$online/$authors/$sort/$media/${vm.library.site.author}"
+    val groups = if (tree != null && grouped) ResourceGroups(tree, ::showGroup) else null
+    val selection = "$online/$authors/$sort/$media/${vm.library.site.author}/$ordering/${folder?.path}"
     val opacity = remember { Animatable(1f) }
     var previous by rememberSaveable { mutableStateOf(selection) }
     LaunchedEffect(selection) {
@@ -111,22 +145,36 @@ private fun LibraryContent(shell: Shell, type: String, favorites: List<MediaEntr
             opacity.animateTo(1f, tween(160))
         }
     }
-    androidx.activity.compose.BackHandler(ordering) { ordering = false }
+    // 4、标题和系统返回共用路径。听听直接进入的收藏分组返回原首页。
+    val nested = folder != null && (online || folder.path != initialGroup)
+    fun back() {
+        when {
+            ordering -> ordering = false
+            nested -> showGroup(tree?.parentOf(checkNotNull(folder).path))
+            else -> shell.back()
+        }
+    }
+    androidx.activity.compose.BackHandler(ordering || nested) { back() }
     val section = when {
         type == "history" -> LibrarySection.HISTORY
         !online -> LibrarySection.FAVORITES
-        canOrder -> LibrarySection.SITE_UNFILTERED
+        canOrder && rows.size == source.size -> LibrarySection.SITE_UNFILTERED
+        cloud -> LibrarySection.SITE
         else -> null
     }
     CompositionLocalProvider(LocalLibrarySection provides section) {
-        PageList(shell, if (type == "history") "播放历史" else "我的收藏", true, {
+        PageList(shell, folder?.name ?: if (type == "history") "播放历史" else "我的收藏", true, {
             if (type == "history" && unfiltered && rows.isNotEmpty() && query.isBlank()) TextButton({ confirm = true }) { Text("清空") }
-            if (canOrder && (ordering || rows.size > 1))
+            if (folder != null) {
+                val open = resourceOpen(folder, shell, source, cloud)
+                TextButton(open) { Text("查看目录") }
+            }
+            if (canOrder && (ordering || source.size > 1))
                 TextButton({ ordering = !ordering }, enabled = !site.loading) { Text(if (ordering) "完成" else "排序") }
-        }, list = list, refreshing = cloud && (if (authors) loadingPeople else site.loading && !site.paging), refresh = when {
+        }, list = list, onBack = ::back, refreshing = cloud && (if (authors) loadingPeople else site.loading && !site.paging), refresh = when {
             !cloud || ordering -> null
             authors -> ({ updatePeople++ })
-            else -> ({ vm.library.site.load(true) })
+            else -> ({ vm.library.site.load(true, sitePath) })
         }) {
             if (type != "history") item {
                 // 保留表头位置，输入时不让上一个标签的残边压在键盘与搜索框之间。
@@ -169,7 +217,7 @@ private fun LibraryContent(shell: Shell, type: String, favorites: List<MediaEntr
             } else {
                 if (ordering) orderRows(rows, list, vm.library.site, drag)
                 // 历史只显示有效断点。没有断点时也关闭列表行默认的作者副标题。
-                else resources(rows, shell, columns, cloud, showAuthor = type != "history",
+                else resources(rows, shell, columns, cloud, showAuthor = type != "history", groups = groups,
                     rowModifier = Modifier.graphicsLayer { alpha = opacity.value }) { row ->
                     if (type == "history") vm.library.resumeAt(row.path).takeIf { it > 0 }?.let { "已听 " + clock(it) }
                     else if (cloud && row.kind == dev.asmrmoon.model.MediaType.FOLDER) "系列" else null

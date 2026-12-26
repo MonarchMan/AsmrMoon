@@ -14,6 +14,7 @@ data class SiteList(
     val entries: List<MediaEntry> = emptyList(), val cursor: Long? = 0,
     val loading: Boolean = false, val error: String? = null,
     val paging: Boolean = false,
+    val pages: Int = 0,
 ) {
     /** 详情打开后可能翻页或刷新。只接受与当前站点路径顺序一致的快照，允许封面等元数据更新。 */
     internal fun canReorder(visible: List<MediaEntry>, author: String?) =
@@ -31,13 +32,16 @@ data class SiteAction(val item: MediaEntry, val saved: Boolean? = null,
 class SiteState(private val scope: CoroutineScope, private val library: SiteFavoriteRepository,
     private val setLocal: suspend (MediaEntry, Boolean) -> Unit) {
     val membership = MutableStateFlow<Map<String, Boolean>>(emptyMap())
-    private val checked = mutableMapOf<String, Long>()
+    // 同一毫秒内可能先发起查询、后完成用户操作。用请求次序决定覆盖权，时间只判断过期。
+    private data class Check(val time: Long, val revision: Long)
+    private val checked = linkedMapOf<String, Check>()
+    private var revision = 0L
     private val pending = linkedSetOf<String>()
     private var lookup: Job? = null
 
     /** 1、合并同一帧出现的行。2、只回填发起请求后未被用户操作过的状态。 */
     fun observe(path: String) {
-        if (System.currentTimeMillis() - (checked[path] ?: 0L) < 5 * MINUTE) return
+        if (System.currentTimeMillis() - (checked[path]?.time ?: 0L) in 0 until 5 * MINUTE) return
         pending.add(path)
         if (lookup?.isActive == true) return
         lookup = scope.launch {
@@ -45,23 +49,32 @@ class SiteState(private val scope: CoroutineScope, private val library: SiteFavo
             while (pending.isNotEmpty()) {
                 val paths = pending.take(40)
                 pending.removeAll(paths.toSet())
-                val start = System.currentTimeMillis()
+                val start = ++revision
                 try {
                     val saved = library.savedPaths(paths)
                     ensureActive()
-                    paths.filter { (checked[it] ?: 0L) < start }.forEach { record(it, it in saved) }
+                    recordAll(paths.associateWith { it in saved }, start)
                 } catch (e: Exception) { ensureActive() }
             }
         }
     }
 
-    private fun record(path: String, value: Boolean) {
-        checked[path] = System.currentTimeMillis()
-        var next = membership.value + (path to value)
-        if (next.size > 512) {
-            val oldest = checked.minBy { it.value }.key
-            checked.remove(oldest)
-            next = next - oldest
+    private fun record(path: String, value: Boolean) = recordAll(mapOf(path to value), ++revision)
+
+    /** 每批只通知界面一次。分页只确认出现的路径，完整无筛选快照才能确认其他路径已被移除。 */
+    private fun recordAll(values: Map<String, Boolean>, start: Long) {
+        val now = Check(System.currentTimeMillis(), start)
+        val next = membership.value.toMutableMap()
+        for ((path, value) in values) {
+            if ((checked[path]?.revision ?: 0) > start) continue
+            checked.remove(path)
+            checked[path] = now
+            next[path] = value
+            if (checked.size > 512) {
+                val oldest = checked.keys.first()
+                checked.remove(oldest)
+                next.remove(oldest)
+            }
         }
         membership.value = next
     }
@@ -82,8 +95,8 @@ class SiteState(private val scope: CoroutineScope, private val library: SiteFavo
         record(entry.path, true)
         expire()
     }
-    fun enter() {
-        if (!list.value.loading && System.currentTimeMillis() - saved !in 0 until 5 * MINUTE) load(true)
+    fun enter(group: String? = null) {
+        if (!list.value.loading && System.currentTimeMillis() - saved !in 0 until 5 * MINUTE) load(true, group)
     }
     fun filter(name: String?) {
         listing?.cancel()
@@ -143,19 +156,43 @@ class SiteState(private val scope: CoroutineScope, private val library: SiteFavo
         list.value = SiteList()
     }
 
-    fun load(refresh: Boolean = false) {
+    /** 1、刷新保留屏幕上的完整快照，沿新游标重新获取原有页数。分组被挤到更后页时继续找回。 */
+    fun load(refresh: Boolean = false, group: String? = null) {
         val previous = list.value
         if (previous.loading) return
         val before = if (refresh) SiteList() else previous
         val cursor = before.cursor ?: return
-        if (before.loading) return
+        val filter = author
+        val start = ++revision
         list.value = previous.copy(loading = true, error = null, paging = cursor != 0L)
         listing = scope.launch {
             try {
-                val page = library.page(cursor, author)
-                ensureActive()
+                val rows = before.entries.associateByTo(linkedMapOf()) { it.path }
+                val visited = hashSetOf<Long>()
+                val added = linkedMapOf<String, Boolean>()
+                var next: Long? = cursor
+                var pages = before.pages
+                var foundChild = group == null || rows.keys.any { it.startsWith("$group/") }
+                do {
+                    val request = checkNotNull(next)
+                    if (!visited.add(request)) throw java.io.IOException("站点收藏分页重复")
+                    val page = library.page(request, filter)
+                    ensureActive()
+                    for (item in page.entries) {
+                        rows.putIfAbsent(item.path, item)
+                        added[item.path] = true
+                        if (group != null && item.path.startsWith("$group/")) foundChild = true
+                    }
+                    pages++
+                    next = page.next
+                } while (next != null && (pages < previous.pages || group != null && (group !in rows || !foundChild)))
+                // 2、全量核对已缓存的爱心，局部响应不能据缺席推断取消。旧请求不能覆盖后来的用户操作。
+                if (filter == null && next == null) {
+                    for (path in checked.keys) if (path !in rows) added[path] = false
+                }
+                recordAll(added, start)
                 if (cursor == 0L) saved = System.currentTimeMillis()
-                list.value = SiteList((before.entries + page.entries).distinctBy { it.path }, page.next)
+                list.value = SiteList(rows.values.toList(), next, pages = pages)
             } catch (e: Exception) {
                 ensureActive()
                 list.value = previous.copy(error = describe(e))

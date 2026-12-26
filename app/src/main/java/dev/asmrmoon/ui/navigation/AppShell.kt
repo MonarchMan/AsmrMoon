@@ -40,6 +40,7 @@ import kotlinx.coroutines.delay
 import dev.asmrmoon.ui.community.InboxScreen
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.*
+import dev.asmrmoon.model.FavoriteDestination
 import dev.asmrmoon.model.MediaEntry
 import dev.asmrmoon.model.MediaType
 import dev.asmrmoon.playback.PlaybackState
@@ -55,6 +56,7 @@ import dev.asmrmoon.ui.library.SiteConfirmation
 import dev.asmrmoon.ui.listen.ListenScreen
 import dev.asmrmoon.ui.mine.MineScreen
 import dev.asmrmoon.ui.player.FullPlayer
+import dev.asmrmoon.ui.components.LibrarySection
 import dev.asmrmoon.ui.components.isShortLandscape
 import dev.asmrmoon.ui.player.PlayerSheet
 import dev.asmrmoon.ui.player.CoverMotion
@@ -80,8 +82,11 @@ internal enum class Panel(val title: String) {
     Cache("缓存管理"), Help("网络帮助"), About("关于")
 }
 
-internal data class DetailSource(val entry: MediaEntry, val rows: List<MediaEntry>, val cloud: Boolean,
-    val localOnly: Boolean, val allowFavoriteOrder: Boolean)
+/** 详情在独立图层展开。保留入口及原始顺序，收藏状态仍由实时列表提供。 */
+internal data class DetailSource(val entry: MediaEntry, val rows: List<MediaEntry>, val section: LibrarySection?,
+    val localOnly: Boolean) {
+    val cloud get() = section?.destination == FavoriteDestination.SITE
+}
 internal class Shell(val vm: MoonViewModel, val nav: NavHostController, val playback: PlaybackState,
                      val liked: Set<String>, val ui: ShellState, private val world: Boolean) {
     /** 需要密码时只挂起本次操作。验证通过后继续，取消不改变导航栈。 */
@@ -101,19 +106,18 @@ internal class Shell(val vm: MoonViewModel, val nav: NavHostController, val play
         val route = if (world && path == "/") "root" else "folder/" + Uri.encode(path)
         if (!nav.popBackStack(route, false)) folder(MediaEntry(path, MediaType.FOLDER))
     }
-    /** 通用收藏按偏好选择目标；站点写入沿用账号确认流程。 */
-    fun favorite(entry: MediaEntry, knownSite: Boolean = false) {
+    /** 1、收藏入口优先使用原来源，通用入口读取偏好。2、站点写入沿用账号确认流程。 */
+    fun favorite(entry: MediaEntry, knownSite: Boolean, target: FavoriteDestination?) {
         val local = entry.path in liked
-        when (vm.settings.destination.value) {
-            dev.asmrmoon.model.FavoriteDestination.LOCAL -> vm.library.favorite(entry, !local)
+        when (val destination = target ?: vm.settings.destination.value) {
+            FavoriteDestination.LOCAL -> vm.library.favorite(entry, !local)
             else -> if (vm.account.username.value == null) { ui.detail = null; account() }
                 else vm.library.site.inspect(entry, knownSite,
-                    local.takeIf { vm.settings.destination.value == dev.asmrmoon.model.FavoriteDestination.BOTH })
+                    local.takeIf { destination == FavoriteDestination.BOTH })
         }
     }
-    fun details(entry: MediaEntry, rows: List<MediaEntry>, cloud: Boolean = false, localOnly: Boolean = false,
-        allowFavoriteOrder: Boolean = false) {
-        ui.detail = DetailSource(entry, rows, cloud, localOnly, allowFavoriteOrder)
+    fun details(entry: MediaEntry, rows: List<MediaEntry>, section: LibrarySection? = null, localOnly: Boolean = false) {
+        ui.detail = DetailSource(entry, rows, section, localOnly)
     }
     fun start(entry: MediaEntry, rows: List<MediaEntry>, fromStart: Boolean = false) = access(entry) {
         if (playback.controller == null) { ui.message("正在连接播放服务"); return@access }
@@ -167,7 +171,8 @@ internal class ShellState(val playerTabs: PagerState, val selectPlayerTab: (Int)
 @Composable
 internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, inboxRequest: Boolean, consumed: () -> Unit) {
     val live by vm.player.playback.collectAsStateWithLifecycle()
-    val favorites by vm.library.favorites.collectAsStateWithLifecycle()
+    val favoriteSnapshot by vm.library.favorites.collectAsStateWithLifecycle()
+    val favorites = favoriteSnapshot.orEmpty()
     val username by vm.account.username.collectAsStateWithLifecycle()
     val authBusy by vm.account.authBusy.collectAsStateWithLifecycle()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -234,7 +239,7 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, inboxRequest: B
     val liked = remember(favorites) { favorites.mapTo(hashSetOf()) { it.path } }
     val shell = remember(vm, nav, playback, liked, ui) { Shell(vm, nav, playback, liked, ui, world = tab == 1) }
     val latest by rememberUpdatedState(shell)
-    val latestFavorites by rememberUpdatedState(favorites)
+    val latestFavorites by rememberUpdatedState(favoriteSnapshot)
     fun switch(index: Int) {
         focus.clearFocus()
         if (tab != index) {
@@ -392,7 +397,7 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, inboxRequest: B
                                 ) {
                                     moonPage(nav, "root") {
                                         when (tab) {
-                                            0 -> ListenScreen(latest, latestFavorites) { switch(1) }
+                                            0 -> ListenScreen(latest, latestFavorites.orEmpty()) { switch(1) }
                                             1 -> BrowseScreen(latest, Location())
                                             else -> MineScreen(latest)
                                         }
@@ -424,6 +429,9 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, inboxRequest: B
                                     }
                                     moonPage(nav, "library/{type}") { e ->
                                         LibraryScreen(latest, e.arguments?.getString("type").orEmpty(), latestFavorites)
+                                    }
+                                    moonPage(nav, "library/local/{group}") { e ->
+                                        LibraryScreen(latest, "local", latestFavorites, e.arguments?.getString("group"))
                                     }
                                 }
                             }
@@ -532,18 +540,23 @@ private fun OverlayContent(page: Overlay, shell: Shell, username: String?) {
         }
         is Overlay.Library -> LibraryPanel(page.target, shell) { ui.libraryPanel = null }
         is Overlay.Detail -> {
-            val (item, rows, cloud, localOnly) = page.source
+            val (item, rows, section, localOnly) = page.source
             val site by vm.library.site.list.collectAsStateWithLifecycle()
+            // 取消收藏后详情仍打开。只有当前站点列表中的路径可跳过状态复核。
+            val knownSite = page.source.cloud && remember(site.entries, item.path) {
+                site.entries.any { it.path == item.path }
+            }
             fun close() { ui.detail = null }
             Details(item, shell, ::close, { close(); shell.folder(it) }, {
                 close()
                 if (localOnly) shell.local(item, rows) else shell.start(item, rows)
-            }, { close(); if (username == null) shell.account() else vm.library.site.inspect(item, cloud) },
+            }, { close(); if (username == null) shell.account() else vm.library.site.inspect(item, knownSite) },
                 { close(); ui.discussion = item.path },
-                if (cloud && page.source.allowFavoriteOrder && site.canReorder(rows, vm.library.site.author)) ({ step ->
+                if (section == LibrarySection.SITE_UNFILTERED && site.canReorder(rows, vm.library.site.author)) ({ step ->
                     close(); vm.library.site.move(item, step, rows)
                 }) else null, rows.firstOrNull() != item,
-                rows.lastOrNull() != item && !(site.cursor != null && rows.getOrNull(rows.lastIndex - 1) == item), localOnly)
+                rows.lastOrNull() != item && !(site.cursor != null && rows.getOrNull(rows.lastIndex - 1) == item), localOnly,
+                section?.destination, knownSite)
         }
     }
 }

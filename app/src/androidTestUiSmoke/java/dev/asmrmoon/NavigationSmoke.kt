@@ -75,6 +75,7 @@ class NavigationSmoke : Instrumentation() {
                     verifyJobScheduling()
                 }
                 "6-search" -> landscapeSearch()
+                "favorites" -> favoriteGroups(app)
                 else -> error("未知验收阶段")
             }
             sendStatus(0, report)
@@ -265,6 +266,161 @@ class NavigationSmoke : Instrumentation() {
         return checkNotNull(search(checkNotNull(automation.rootInActiveWindow)))
     }
 
+    /** 同步核对可见路径与真实写入，防止把视觉上的合并误做成删除收藏。 */
+    private fun favoriteGroups(app: SmokeApp) {
+        fun hidden(vararg titles: String) {
+            if (android.os.Build.VERSION.SDK_INT >= 34) automation.clearCache()
+            val root = checkNotNull(automation.rootInActiveWindow)
+            for (title in titles) {
+                step = "确认没有重复显示「$title」"
+                check(find(root, title) { true } == null)
+            }
+        }
+        step = "准备两种来源的隔离收藏"
+        app.seedFavoriteGroups()
+        try {
+            kotlinx.coroutines.runBlocking { app.account.login("fixture", "fixture", "") }
+            val original = app.siteFavoritePaths()
+            val remaining = original - "/回归目录"
+            launchFixture()
+            // 1、听听和资料库均只展示顶层。子项分组内保留打开原站目录的入口。
+            expect("2 项收藏")
+            tap("回归目录")
+            expect("查看目录")
+            expect("专辑")
+            tap("查看目录")
+            expect("细雨")
+            back("查看目录")
+            back("睡眠定时")
+            tap("我的")
+            tap("我的收藏")
+            expect("独立")
+            hidden("专辑", "日光", "夜风")
+            tap("回归目录")
+            expect("日光")
+            tap("站点收藏")
+            expect("加载更多")
+            tap("本地收藏")
+            expect("查看目录")
+            tap("专辑")
+            expect("夜风", "本地列表进入专辑")
+            back("日光")
+            tap("返回")
+            expect("我的收藏")
+            // 2、筛选与关键词都能看见折叠项。网格点按与列表进入同一层级。
+            tap("音频")
+            expect("夜风", "本地音频跨层筛选")
+            expect("独立")
+            tap("视频")
+            expect("日光")
+            tap("全部")
+            step = "搜索被合并的本地收藏"
+            val editor = awaitNode("搜索本地收藏") { it.isEditable && it.isEnabled }
+            check(editor.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply {
+                putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, "夜")
+            }))
+            expect("清空关键词")
+            expect("夜风", "本地关键词跨层查找")
+            tap("清空关键词")
+            expect("2 项收藏")
+            app.favoriteGrid(true)
+            idle()
+            tap("回归目录")
+            tap("专辑")
+            expect("夜风", "本地网格进入专辑")
+            back("日光")
+            back("独立")
+            app.favoriteGrid(false)
+            idle()
+            tap("更多操作")
+            tap("取消本地收藏")
+            expect("专辑")
+            expect("日光")
+            check(app.localFavoritePaths().intersect(original) == remaining && app.siteFavoritePaths() == original)
+            // 3、晚到的上级在第二页合并。排序看完整快照，退出后只移除站点母目录。
+            tap("站点收藏")
+            expect("专辑")
+            tap("加载更多")
+            expect("2 项收藏")
+            expect("独立")
+            hidden("专辑", "日光", "夜风")
+            tap("回归目录")
+            expect("查看目录")
+            // 3.a、第一屏没有父目录。真实下拉后需重新读取两页并留在原分组。
+            val loaded = app.favoritePageCursors.size
+            pullFavorites()
+            awaitPlayer("等待刷新补齐第二页父目录") { app.favoritePageCursors.size >= loaded + 2 }
+            check(app.favoritePageCursors.drop(loaded) == listOf("0", "3"))
+            expect("查看目录", "刷新后保留站点分组")
+            expect("日光")
+            hidden("独立", "加载更多")
+            tap("专辑")
+            expect("夜风", "站点收藏进入专辑")
+            back("日光")
+            back("独立")
+            tap("音频")
+            expect("夜风", "站点音频跨层筛选")
+            tap("全部")
+            tap("排序")
+            expect("专辑")
+            expect("夜风.mp3", "站点排序平铺文件名")
+            tap("完成")
+            expect("2 项收藏")
+            tap("更多操作")
+            tap("取消站点收藏")
+            tap("移除")
+            expect("专辑")
+            expect("日光")
+            check(app.removedSitePaths == listOf("/回归目录") && app.siteFavoritePaths() == remaining)
+            check(app.reorderBody.isEmpty() && app.localFavoritePaths().intersect(original) == remaining)
+            // 4、同一作品在两侧都存在。由详情移除站点收藏后，留在详情并同步爱心，保留本地记录。
+            tap("专辑")
+            expect("夜风")
+            tap("更多操作")
+            tap("详情")
+            expect("作品详情")
+            check(detailHeart("取消收藏").performAction(AccessibilityNodeInfo.ACTION_CLICK))
+            expect("从站点收藏移除？")
+            expect("夜风.mp3")
+            tap("移除")
+            detailHeart("收藏")
+            step = "详情爱心只移除当前站点作品"
+            val track = "/回归目录/专辑/夜风.mp3"
+            check(app.removedSitePaths == listOf("/回归目录", track))
+            check(app.siteFavoritePaths() == remaining - track && app.localFavoritePaths().intersect(original) == remaining)
+        } finally {
+            app.clearFavoriteGroups()
+            kotlinx.coroutines.runBlocking { app.account.logout() }
+        }
+    }
+
+    /** 从首行所在高度下拉，避开系统栏和固定标题。请求计数单独断言，避免手势未生效也能通过。 */
+    private fun pullFavorites() {
+        step = "在站点收藏分组下拉刷新"
+        val row = android.graphics.Rect()
+        awaitNode("专辑") { it.isVisibleToUser }.getBoundsInScreen(row)
+        val window = android.graphics.Rect()
+        checkNotNull(automation.rootInActiveWindow).getBoundsInScreen(window)
+        val x = window.centerX()
+        val end = window.bottom - window.height() / 8
+        check(end > row.centerY())
+        val command = automation.executeShellCommand("input swipe $x ${row.centerY()} $x $end 500")
+        android.os.ParcelFileDescriptor.AutoCloseInputStream(command).use { it.readBytes() }
+        idle()
+    }
+
+    /** 只匹配标题栏的爱心，不能让覆盖层下的列表行或迷你播放器代替详情响应点击。 */
+    private fun detailHeart(label: String): AccessibilityNodeInfo {
+        step = "作品详情标题栏应显示「$label」"
+        val title = android.graphics.Rect()
+        awaitNode("作品详情") { true }.getBoundsInScreen(title)
+        val button = android.graphics.Rect()
+        return awaitNode(label) {
+            it.getBoundsInScreen(button)
+            it.isEnabled && it.isClickable && title.centerY() in button.top..button.bottom
+        }
+    }
+
     /** 在横屏、系统软键盘启用的设备验证收起后仍显示原关键字、筛选和结果。 */
     private fun landscapeSearch() {
         launchFixture()
@@ -437,6 +593,7 @@ class NavigationSmoke : Instrumentation() {
     }
 
     /** 4、在隔离包内建立暂停的两曲队列，验证预览的访问边界、真实播放及无损恢复。 */
+    @Suppress("DEPRECATION") // 兼容低于 API 36 的设备读取单选状态。
     private fun exerciseShare() {
         step = "连接播放服务"
         val app = targetContext.applicationContext as SmokeApp
@@ -572,8 +729,8 @@ class NavigationSmoke : Instrumentation() {
         return null
     }
 
-    private fun expect(label: String) {
-        step = "等待「$label」"
+    private fun expect(label: String, context: String = "等待") {
+        step = "$context「$label」"
         awaitNode(label) { true }
         idle()
     }

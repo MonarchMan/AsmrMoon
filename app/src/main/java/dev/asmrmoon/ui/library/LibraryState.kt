@@ -7,7 +7,8 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 
 internal class LibraryState(private val app: MoonApp, private val scope: CoroutineScope) {
-    val favorites = app.favorites.favorites.stateIn(scope, SharingStarted.Eagerly, emptyList())
+    // null 表示 Room 尚未返回首帧，不能据此清除重建前的收藏分组。
+    val favorites = app.favorites.favorites.stateIn(scope, SharingStarted.Eagerly, null)
 
     val recent = app.history.recent
     fun clearRecent() = app.history.clearRecent()

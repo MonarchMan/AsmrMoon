@@ -13,6 +13,8 @@ import dev.asmrmoon.ui.library.LibraryState
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import retrofit2.HttpException
 
 /** 已确认的批次由 ViewModel 持有。离开结果页不取消已经开始的请求，也不保留页面引用。 */
@@ -41,7 +43,7 @@ internal class BatchRequests(
         fun sameOwner() = owner == app.account.username.value && !switching() &&
             (!site || owner != null && owner != "已保存的账号")
         val rows = entries
-        val localPaths = library.favorites.value.mapTo(hashSetOf()) { it.path }
+        val localPaths = library.favorites.filterNotNull().first().mapTo(hashSetOf()) { it.path }
         val pending = rows.mapTo(linkedSetOf()) { it.path }
         var changed = 0
         var issue: String? = null

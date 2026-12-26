@@ -3,16 +3,22 @@ package dev.asmrmoon
 import dev.asmrmoon.data.remote.NetworkClient
 import android.graphics.Bitmap
 import java.io.ByteArrayOutputStream
+import dev.asmrmoon.data.local.entity.Favorite
 import dev.asmrmoon.playback.parseSubtitles
 import dev.asmrmoon.model.BufferDuration
+import dev.asmrmoon.model.FavoriteDestination
+import dev.asmrmoon.model.MediaType
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Protocol
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import okio.Buffer
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 
 /** UI 验收使用确定的访客目录。即便新增接口也不会透传到外网。 */
@@ -44,6 +50,79 @@ class SmokeApp : MoonApp() {
     val pageAttempts = AtomicInteger()
     @Volatile var replies = false
     @Volatile var reorderBody = ""
+
+    /** 两页模拟收藏使用固定编号。首屏先出现子树，第二页才返回父目录和同前缀的独立作品。 */
+    private class FavoriteGroups(val original: List<Favorite>, val grid: Boolean,
+        val destination: FavoriteDestination, now: Long) {
+        val parent = Favorite("/回归目录", MediaType.FOLDER, now)
+        val rows = listOf(
+            Favorite("/回归目录/专辑", MediaType.FOLDER, now - 1),
+            Favorite("/回归目录/专辑/夜风.mp3", MediaType.AUDIO, now - 2),
+            Favorite("/回归目录/日光.mp4", MediaType.VIDEO, now - 3),
+            parent,
+            Favorite("/回归目录外/独立.mp3", MediaType.AUDIO, now - 4),
+        )
+        val removed = CopyOnWriteArrayList<String>()
+        val cursors = CopyOnWriteArrayList<String>()
+
+        /** 按请求游标分页。刷新时只扣除明确移除的路径，禁止父目录删除影响子项。 */
+        fun page(cursor: String?): String {
+            val range = when (cursor) {
+                "0" -> 0..2
+                "3" -> 3..4
+                else -> throw IOException("未预置的收藏游标")
+            }
+            val items = JSONArray()
+            for (index in range) {
+                val item = rows[index]
+                if (item.path in removed) continue
+                val type = when (item.kind) {
+                    MediaType.FOLDER -> 1
+                    MediaType.AUDIO -> 3
+                    else -> 2
+                }
+                items.put(JSONObject().put("id", index + 1).put("path", item.path).put("type", type))
+            }
+            cursors.add(checkNotNull(cursor))
+            return JSONObject().put("content", items).put("has_more", cursor == "0").toString()
+        }
+    }
+
+    @Volatile private var favoriteGroups: FavoriteGroups? = null
+    val removedSitePaths: List<String> get() = checkNotNull(favoriteGroups).removed.toList()
+    val favoritePageCursors: List<String> get() = checkNotNull(favoriteGroups).cursors.toList()
+    fun siteFavoritePaths() = checkNotNull(favoriteGroups).run { rows.map { it.path }.toSet() - removed.toSet() }
+    fun localFavoritePaths() = runBlocking { library.favorites().observe().first().map { it.path }.toSet() }
+    fun favoriteGrid(enabled: Boolean) = runBlocking { preferences.setGrid(enabled) }
+
+    /** 临时固定为本地收藏，确保从站点列表打开的详情不会误用全局默认值。 */
+    fun seedFavoriteGroups() = runBlocking {
+        check(packageName == "dev.asmrmoon.uitest" && favoriteGroups == null)
+        val dao = library.favorites()
+        val fixture = FavoriteGroups(dao.observe().first(), preferences.grid.first(),
+            preferences.destination.first(), System.currentTimeMillis())
+        favoriteGroups = fixture
+        preferences.setGrid(false)
+        preferences.setDestination(FavoriteDestination.LOCAL)
+        // 常规回归也会在这个测试目录中收藏单曲，暂存它们，保证用例按任意顺序运行。
+        fixture.original.filter { it.path.startsWith("/回归目录/") }.forEach { dao.remove(it.path) }
+        for (row in fixture.rows) {
+            dao.remove(row.path)
+            dao.add(row)
+        }
+    }
+
+    /** 仅恢复样本覆盖的路径，即使和前一项验收同名也保留原始收藏时间。 */
+    fun clearFavoriteGroups() = runBlocking {
+        val fixture = favoriteGroups ?: return@runBlocking
+        favoriteGroups = null
+        val dao = library.favorites()
+        for (row in fixture.rows) dao.remove(row.path)
+        fixture.original.forEach { dao.add(it) }
+        preferences.setGrid(fixture.grid)
+        preferences.setDestination(fixture.destination)
+    }
+
     override val http by lazy {
         NetworkClient.publicClient().newBuilder().addInterceptor { chain ->
             val request = chain.request()
@@ -96,7 +175,15 @@ class SmokeApp : MoonApp() {
                         throw IOException("第二页临时失败")
                     """{"items":[{"id":"b","read":true,"kind":"mention"}]}"""
                 }
-                "/api/favorite/list" -> """{"content":[{"id":101,"path":"/a.mp4","type":2},{"id":102,"path":"/b.mp3","type":3},{"id":103,"path":"/c.mp4","type":2}],"has_more":false}"""
+                "/api/favorite/list" -> favoriteGroups?.page(url.queryParameter("cursor"))
+                    ?: """{"content":[{"id":101,"path":"/a.mp4","type":2},{"id":102,"path":"/b.mp3","type":3},{"id":103,"path":"/c.mp4","type":2}],"has_more":false}"""
+                "/api/favorite/remove" -> {
+                    val fixture = favoriteGroups ?: throw IOException("未启用收藏样本")
+                    val body = Buffer()
+                    request.body?.writeTo(body)
+                    fixture.removed.add(JSONObject(body.readUtf8()).getString("path"))
+                    "{}"
+                }
                 "/api/favorite/reorder" -> {
                     val body = Buffer()
                     request.body?.writeTo(body)
