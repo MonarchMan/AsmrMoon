@@ -104,7 +104,7 @@ class MoonViewModel(application: android.app.Application) : AndroidViewModel(app
     internal val player = PlayerState(app, viewModelScope)
     internal val attachments = dev.asmrmoon.ui.detail.AttachmentState(app, player.playback, viewModelScope)
     internal val library = LibraryState(app, viewModelScope)
-    internal val device = dev.asmrmoon.ui.library.DeviceMediaState(app, viewModelScope)
+    internal val device = dev.asmrmoon.ui.library.DeviceMediaState(app, viewModelScope, player::removeDeviceItems)
     internal val playlists = dev.asmrmoon.ui.library.PlaylistState(app, viewModelScope)
     internal val account = AccountState(app, viewModelScope) {
         // stop 可能保留旧的播放意图，退出账号后必须由用户主动恢复播放。
@@ -214,6 +214,7 @@ class MoonViewModel(application: android.app.Application) : AndroidViewModel(app
             if (group == null || group == CacheGroup.FRAMES) app.frames.clear()
             if (group == null || group == CacheGroup.MEDIA) app.mediaBlocks.clear()
             if (group == null || group == CacheGroup.IMAGES) {
+                app.deviceMetadata.clearMemory()
                 app.resourcesCache.missingImages.clear()
                 app.imageLoader.memoryCache?.clear()
                 app.imageLoader.diskCache?.clear()

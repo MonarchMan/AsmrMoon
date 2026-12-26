@@ -221,7 +221,7 @@ internal fun MiniPlayer(shell: Shell, item: MediaEntry, compact: Boolean = false
             Row(Modifier.weight(1f).clickable { shell.ui.expanded = true }.padding(vertical = if (compact) 5.dp else 9.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Crossfade(item, Modifier.size(if (compact) 40.dp else 44.dp).coverAnchor(mini = true), animationSpec = tween(180), label = "迷你封面") {
-                    MoonArt(it.takeUnless { track -> track.kind == MediaType.AUDIO }, Modifier.fillMaxSize(),
+                    MoonArt(it.takeUnless { track -> track.kind == MediaType.AUDIO && track.device == null }, Modifier.fillMaxSize(),
                         cachedOnly = shell.vm.player.localOnly(it.path))
                 }
                 Column(Modifier.weight(1f)) {

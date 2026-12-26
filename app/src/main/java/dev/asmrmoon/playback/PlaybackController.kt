@@ -157,6 +157,14 @@ class PlaybackController(private val app: MoonApp) : Player.Listener {
 
     private var removed: MediaItem? = null
 
+    /** 撤销不能找回已从本机索引主动移除的文件，批量删减交给服务处理。 */
+    internal fun removeDeviceItems(ids: Set<String>) {
+        if (ids.isEmpty()) return
+        if (removed?.mediaId?.let(ids::contains) == true) removed = null
+        val pending = app.memory.removedDeviceItems
+        pending.value = pending.value + ids
+    }
+
     /** 撤销只针对本轮最后移出的条目。 */
     fun remove(path: String) {
         val player = state.value.controller ?: return

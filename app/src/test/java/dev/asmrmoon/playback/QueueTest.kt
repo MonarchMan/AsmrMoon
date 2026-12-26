@@ -14,6 +14,32 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class QueueTest {
+    /** 移除前后散落的设备文件时保留当前项，不能误删同一请求中出现的站点路径。 */
+    @Test fun removingDeviceFilesRetainsOtherSourcesAndCurrentItem() {
+        val first = newDeviceId()
+        val active = newDeviceId()
+        val last = newDeviceId()
+        val order = listOf(first, "/下载.wav", active, "/在线.wav", last)
+        val kept = remainingQueue(order, active, setOf(first, last, "/下载.wav", "/在线.wav"))
+        assertEquals(listOf("/下载.wav", active, "/在线.wav"), kept.paths)
+        assertEquals(active, kept.current)
+        assertEquals(1, kept.index)
+    }
+
+    /** 预览和普通播放都优先选下一条；移除末尾则回到上一条，全空不保留旧位置。 */
+    @Test fun removedCurrentSelectsNeighbourOrClearsQueue() {
+        val current = newDeviceId()
+        val adjacent = newDeviceId()
+        val removed = setOf(current, adjacent)
+        val order = listOf("/前.wav", current, adjacent, "/后.wav")
+        assertEquals("/后.wav", remainingQueue(order, current, removed).current)
+        assertEquals("/前.wav", remainingQueue(order.dropLast(1), current, removed).current)
+        val empty = remainingQueue(listOf(current, adjacent), current, removed)
+        assertTrue(empty.paths.isEmpty())
+        assertEquals(-1, empty.index)
+        assertEquals(null, empty.current)
+    }
+
     /** 冷启动先恢复稳定标识，文件名相同的不同来源互不合并。 */
     @Test fun mixedQueueRestoresOrderBeforeTheIndexIsReady() {
         val device = MediaEntry(newDeviceId(), MediaType.VIDEO, device = DeviceMetadata("同名.mp4"))

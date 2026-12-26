@@ -74,6 +74,17 @@ internal fun ResourceMenu(shell: Shell, item: MediaEntry, rows: List<MediaEntry>
             MenuPlacement.LONG_PRESS -> Unit
         }
         MoonMenu("更多操作", ui.actions === anchor, ::close) {
+            val deviceActions = dev.asmrmoon.ui.library.LocalDeviceActions.current
+            if (item.origin == MediaOrigin.DEVICE && item.kind == MediaType.FOLDER) {
+                ActionItem(Icons.Rounded.FolderOpen, "打开文件夹") {
+                    close()
+                    shell.nav.navigate("device/${item.path}") { launchSingleTop = true }
+                }
+                if (deviceActions != null && item.path in deviceActions.roots) {
+                    ActionItem(Icons.Rounded.RemoveCircleOutline, "移除文件夹") { close(); deviceActions.remove(item) }
+                }
+                return@MoonMenu
+            }
             if (item.kind != MediaType.FOLDER && !item.unavailable) {
                 ActionItem(Icons.AutoMirrored.Rounded.PlaylistAdd, "加入队列") {
                     close()
@@ -114,7 +125,13 @@ internal fun ResourceMenu(shell: Shell, item: MediaEntry, rows: List<MediaEntry>
                 close()
                 if (player) ui.selectPlayerTab(0) else shell.details(item, rows, section, localOnly)
             }
-            if (item.origin == MediaOrigin.DEVICE) return@MoonMenu
+            if (item.origin == MediaOrigin.DEVICE) {
+                if (deviceActions != null) ActionItem(Icons.Rounded.RemoveCircleOutline, "从媒体库移除") {
+                    close()
+                    deviceActions.remove(item)
+                }
+                return@MoonMenu
+            }
             val target = section?.destination
             val liked = favoriteChecked(shell, item, cloud, target)
             val label = if (liked) "取消${target?.title ?: "收藏"}" else "收藏"

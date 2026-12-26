@@ -80,7 +80,7 @@ private fun BatchHeader(count: Int, all: Boolean, enabled: Boolean, done: () -> 
 /** 当前筛选范围内的多选。选择按路径保存，执行顺序始终来自最新显示顺序。 */
 @Composable
 internal fun BatchFrame(shell: Shell, firstSelection: String?, rows: List<MediaEntry>, unlocked: Set<String>,
-    done: () -> Unit, content: @Composable (ResourceSelection?) -> Unit) {
+    done: () -> Unit, device: Boolean = false, content: @Composable (ResourceSelection?) -> Unit) {
     val selecting = firstSelection != null
     val transition = updateTransition(selecting, label = "多选模式")
     val progress = transition.animateFloat({ tween(180) }, label = "勾选框") { if (it) 1f else 0f }
@@ -152,7 +152,7 @@ internal fun BatchFrame(shell: Shell, firstSelection: String?, rows: List<MediaE
                         shell.ui.message(if (count == 0) "所选作品已在队列中" else "已加入队列 $count 首")
                         done()
                     }
-                    BatchButton(Icons.Rounded.FavoriteBorder, "收藏", canEdit) {
+                    if (!device) BatchButton(Icons.Rounded.FavoriteBorder, "收藏", canEdit) {
                         val batch = PendingBatch(chosen, owner, destination)
                         when {
                             destination == FavoriteDestination.LOCAL -> submit(batch)
@@ -161,7 +161,7 @@ internal fun BatchFrame(shell: Shell, firstSelection: String?, rows: List<MediaE
                             else -> confirm = batch
                         }
                     }
-                    BatchButton(Icons.Rounded.Download, "下载", canEdit) {
+                    if (!device) BatchButton(Icons.Rounded.Download, "下载", canEdit) {
                         val batch = PendingBatch(chosen, owner, null)
                         if (tracks.size == chosen.size) submit(batch) else confirm = batch
                     }

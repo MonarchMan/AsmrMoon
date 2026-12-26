@@ -25,7 +25,7 @@ class DeviceMediaImportTest {
     }
 
     @Test fun sameDocumentInFolderRetainsBothGrantsAndDisplayInformation() {
-        val original = file.copy(title = "第一集", metadataRead = true, unavailable = true,
+        val original = file.copy(title = "第一集", metadataRead = true,
             width = 640, height = 360, revision = 3)
         val tree = file.copy(id = newDeviceId(), directUri = null, treeUri = "content://sample/tree/a",
             folderId = newDeviceId(), addedAt = 40, fileName = "新名字.mp4")

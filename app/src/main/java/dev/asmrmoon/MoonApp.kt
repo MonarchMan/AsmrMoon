@@ -37,10 +37,13 @@ open class MoonApp : Application(), ImageLoaderFactory {
     internal val downloads by lazy { dev.asmrmoon.data.repository.OfflineLibrary(this, library.offline()) }
     /** 用户授权的原件单独索引，不参与下载清理。 */
     internal val deviceMedia by lazy { dev.asmrmoon.data.repository.DeviceMediaRepository(this, library) }
+    private val mediaScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    internal val deviceMetadata by lazy { dev.asmrmoon.data.repository.DeviceMetadataReader(this, library, deviceMedia) }
     /** 会话和界面共享进程级元数据，恢复队列时不在主线程逐项查库。 */
     internal val deviceIndex by lazy {
+        mediaScope.launch { deviceMetadata.observe() }
         deviceMedia.entries.map { rows -> rows.associateBy { it.path } }
-            .stateIn(CoroutineScope(SupervisorJob() + Dispatchers.Default), SharingStarted.Eagerly, null)
+            .stateIn(mediaScope, SharingStarted.Eagerly, null)
     }
     /** 离线 UI 验收可替换公开客户端，保留真实的仓库、导航、偏好和服务。 */
     open val http by lazy { NetworkClient.publicClient() }

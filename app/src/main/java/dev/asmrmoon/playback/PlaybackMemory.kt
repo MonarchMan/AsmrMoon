@@ -30,6 +30,22 @@ fun queueItem(path: String, localOnly: Boolean = false, device: MediaEntry? = nu
     return item.build()
 }
 
+/** 被移走当前项时优先停在下一条，后面没有作品时选上一条。空队列不再保留当前位置。 */
+internal data class RemainingQueue(val paths: List<String>, val index: Int) {
+    val current: String? get() = paths.getOrNull(index)
+}
+
+/** 只接受主动移除的本机 ID，不依据权限或暂时不可读的状态推断删除。 */
+internal fun remainingQueue(paths: List<String>, current: String, removed: Set<String>): RemainingQueue {
+    val keep = ArrayList<String>()
+    var index = 0
+    for (path in paths) {
+        if (path == current) index = keep.size
+        if (path !in removed || !isDeviceId(path)) keep.add(path)
+    }
+    return RemainingQueue(keep, index.coerceAtMost(keep.lastIndex))
+}
+
 class PlaybackMemory(context: Context) {
     /** 页面持有的临时预览指令只在本进程流转，退出时恢复原会话。 */
     internal val preview = MutableStateFlow<dev.asmrmoon.data.repository.SharedPreview?>(null)
@@ -51,7 +67,9 @@ class PlaybackMemory(context: Context) {
     internal val opened = OpenedSources()
     private var original = storedStrings(prefs.getString("originalOrder", null))?.mediaPaths()
     private data class Order(val paths: List<String>, val offline: Set<String>, val original: List<String>?)
-    private data class Snapshot(val order: Order, val path: String)
+    private data class Snapshot(val order: Order, val path: String?)
+    /** 服务尚未连接时暂存本次移除。时间线只能由持有播放器的服务在主线程上修改。 */
+    internal val removedDeviceItems = MutableStateFlow<Set<String>>(emptySet())
     @Volatile private var latest: Snapshot? = null
     private val snapshots = Channel<Snapshot>(Channel.CONFLATED)
     init {
@@ -77,6 +95,54 @@ class PlaybackMemory(context: Context) {
     internal fun matches(paths: List<String>, live: List<String>, localOnly: Boolean) =
         sameQueue(paths, live, original) && sameConstraints(paths, offlinePaths(), localOnly)
     internal fun localOnly(path: String) = isDeviceId(path) || path in offlinePaths()
+
+    /** 预览期间普通队列由快照持有，退出时仅恢复仍保留的媒体。 */
+    internal fun savedQueue() = latest?.let { snapshot ->
+        RemainingQueue(snapshot.order.paths, snapshot.path?.let(snapshot.order.paths::indexOf) ?: -1)
+    } ?: RemainingQueue(emptyList(), -1)
+
+    /** 1、保存实际断点。2、只修改受影响的队列。3、持久化空队列，避免旧条目在下次启动复活。 */
+    internal fun removeDeviceItems(player: Player, ids: Set<String>) {
+        val removed = ids.filterTo(hashSetOf(), ::isDeviceId)
+        if (removed.isEmpty()) return
+        val previewing = player.currentMediaItem?.mediaId == PREVIEW_ID
+        if (!previewing) {
+            if (player.currentMediaItem == null) return
+            save(player, queueChanged = true)
+        }
+        val before = latest ?: return
+        val current = before.path ?: return
+        val remaining = remainingQueue(before.order.paths, current, removed)
+        original = original?.filterNot(removed::contains)
+        if (remaining.paths.size == before.order.paths.size && original == before.order.original) return
+        if (current in removed) timer.compareAndSet(SleepTimer.EndOfTrack, SleepTimer.Off)
+        if (!previewing) {
+            if (current in removed) {
+                // 不再读取已移除的文件，暂停并保留下一个作品自己的断点和离线约束。
+                val items = List(player.mediaItemCount) { player.getMediaItemAt(it) }.filterNot { it.mediaId in removed }
+                val next = remaining.current
+                player.pause()
+                player.stop()
+                if (next == null) player.clearMediaItems()
+                else player.setMediaItems(items, remaining.index, position(next))
+                error = null
+            } else {
+                // 按倒序移除连续区间，不重建正在播放的条目及其缓冲。
+                val paths = before.order.paths
+                var end = paths.size
+                while (end > 0) {
+                    var start = end
+                    while (start > 0 && paths[start - 1] in removed) start--
+                    if (start < end) player.removeMediaItems(start, end)
+                    end = start - 1
+                }
+            }
+        }
+        val order = Order(remaining.paths, before.order.offline - removed, original)
+        val snapshot = Snapshot(order, remaining.current)
+        latest = snapshot
+        snapshots.trySend(snapshot)
+    }
 
     /** 新队列替换旧队列时记录来源顺序，避免操作当前队列影响原始目录。 */
     internal fun newOrder(paths: List<String>, current: String): List<String> {

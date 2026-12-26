@@ -5,6 +5,7 @@ import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import dev.asmrmoon.data.local.dao.DeviceMediaDao
+import dev.asmrmoon.data.local.dao.DeviceMetadataDao
 import dev.asmrmoon.data.local.dao.FavoriteDao
 import dev.asmrmoon.data.local.dao.OfflineDao
 import dev.asmrmoon.data.local.entity.DeviceFolder
@@ -23,6 +24,7 @@ abstract class LibraryDatabase : RoomDatabase() {
     abstract fun favorites(): FavoriteDao
     abstract fun offline(): OfflineDao
     abstract fun deviceMedia(): DeviceMediaDao
+    abstract fun deviceMetadata(): DeviceMetadataDao
 
     companion object {
         /** 只新增本地文档索引，站点下载的所有权与系统文件授权分开处理。 */

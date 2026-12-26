@@ -31,10 +31,11 @@ import dev.asmrmoon.domain.DirectorySort
 
 /** 单击原位切换，读屏同时播报当前顺序和下一步。图形保持固定字号，按钮保留完整触控区域。 */
 @Composable
-internal fun DirectorySortButton(sort: DirectorySort, onClick: () -> Unit) {
+internal fun DirectorySortButton(sort: DirectorySort, original: String = DirectorySort.ORIGINAL.label, onClick: () -> Unit) {
+    fun label(mode: DirectorySort) = if (mode == DirectorySort.ORIGINAL) original else mode.label
     IconButton(onClick, Modifier.size(48.dp).semantics {
         contentDescription = "目录排序"
-        stateDescription = "${sort.label}，点击切换为${sort.next().label}"
+        stateDescription = "${label(sort)}，点击切换为${label(sort.next())}"
     }) {
         AnimatedContent(sort, transitionSpec = { fadeIn(tween(160)) togetherWith fadeOut(tween(120)) },
             label = "目录排序") { mode ->

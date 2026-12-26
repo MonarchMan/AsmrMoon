@@ -39,13 +39,14 @@ internal enum class LibraryMedia(val label: String, private val filter: Int) {
 /** 横屏空间充足时搜索和筛选同行。软键盘展开只改变布局，保留输入节点和光标。 */
 @Composable
 internal fun LibraryFilters(shell: Shell, width: Int, history: Boolean, query: String, update: (String) -> Unit,
-    media: LibraryMedia, select: (LibraryMedia) -> Unit, sort: Int?, changeSort: (Int) -> Unit) {
+    media: LibraryMedia, select: (LibraryMedia) -> Unit, sort: Int?,
+    hint: String = if (history) "搜索播放历史" else "搜索本地收藏", changeSort: (Int) -> Unit) {
     val editing = compactSearch(shell.ui.searchFocused)
     val inline = !editing && isShortLandscape() && width >= 540 * LocalDensity.current.fontScale
     FlowRow(Modifier.fillMaxWidth(), maxItemsInEachRow = if (inline) 2 else 1,
         horizontalArrangement = Arrangement.spacedBy(12.dp), itemVerticalAlignment = Alignment.CenterVertically) {
         Box(if (inline) Modifier.width((width * .52f).dp) else Modifier.fillMaxWidth()) {
-            LocalSearch(shell, query, if (history) "搜索播放历史" else "搜索本地收藏", update)
+            LocalSearch(shell, query, hint, update)
         }
         if (!editing) Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween) {

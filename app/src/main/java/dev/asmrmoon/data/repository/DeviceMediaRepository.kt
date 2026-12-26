@@ -6,7 +6,9 @@ import android.net.Uri
 import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
 import androidx.core.net.toUri
+import androidx.room.withTransaction
 import dev.asmrmoon.data.local.database.LibraryDatabase
+import dev.asmrmoon.data.local.entity.DeviceFolder
 import dev.asmrmoon.data.local.entity.DeviceMedia
 import dev.asmrmoon.model.DeviceMetadata
 import dev.asmrmoon.model.MediaEntry
@@ -49,7 +51,7 @@ internal fun deviceKind(name: String, mime: String?): MediaType? {
 /** 同一文档从另一入口加入时保留原有授权与位置。版本发生变化才撤销已缓存的媒体信息。 */
 internal fun DeviceMedia.mergeDocument(incoming: DeviceMedia): DeviceMedia {
     require(authority == incoming.authority && documentId == incoming.documentId)
-    val changed = size != incoming.size || modified != incoming.modified || kind != incoming.kind
+    val changed = unavailable || size != incoming.size || modified != incoming.modified || kind != incoming.kind
     val source = if (changed) incoming else this
     return source.copy(
         id = id, addedAt = addedAt, fileName = incoming.fileName,
@@ -68,7 +70,7 @@ internal fun DeviceMedia.asEntry(): MediaEntry {
 }
 
 /** 只持有用户选中的系统文档引用。所有授权与提供方调用都在后台、数据库事务之外进行。 */
-internal class DeviceMediaRepository(context: Context, database: LibraryDatabase) {
+internal class DeviceMediaRepository(context: Context, private val database: LibraryDatabase) {
     private val app = context.applicationContext
     private val resolver = app.contentResolver
     private val dao = database.deviceMedia()
@@ -76,6 +78,101 @@ internal class DeviceMediaRepository(context: Context, database: LibraryDatabase
 
     val entries: Flow<List<MediaEntry>> = dao.observe().map { rows -> rows.map { it.asEntry() } }
         .flowOn(Dispatchers.IO)
+    val folders: Flow<List<DeviceFolder>> = dao.observeFolders()
+
+    /** 1、完整读取授权树，再以一次数据库提交发布目录和所有文件。相同文档沿用原播放标识。 */
+    suspend fun addFolder(uri: Uri): ImportResult = withContext(Dispatchers.IO) {
+        gate.withLock {
+            val tree = resolver.scanDeviceTree(uri, dao.folders())
+            val files = dao.files()
+            val byDocument = files.associateBy { it.authority to it.documentId }
+            val direct = files.filter { it.treeUri == null }.groupBy { it.fileName to it.size }
+            val changes = mutableListOf<DeviceMedia>()
+            val claimed = hashSetOf<String>()
+            var added = 0
+            for (item in tree.files) {
+                currentCoroutineContext().ensureActive()
+                // 1.a、跨提供方时凭真实文件身份合并，保留单选授权供以后移除目录时恢复。
+                val old = byDocument[item.authority to item.documentId]
+                    ?: direct[item.fileName to item.size]?.firstOrNull {
+                        it.id !in claimed && resolver.sameLocalFile(it, item)
+                    }
+                if (old == null) added++ else claimed.add(old.id)
+                val merged = old?.copy(authority = item.authority, documentId = item.documentId)
+                    ?.mergeDocument(item) ?: item
+                if (merged != old) changes += merged
+            }
+            // 1.b、解析提供方和授予权限在事务外完成。媒体信息读取与文件夹归组可能并发。
+            withReadGrant(uri, readGrants().toMutableSet()) {
+                database.withTransaction {
+                    dao.saveFolders(tree.folders)
+                    saveChanges(changes)
+                }
+            }
+            ImportResult(added, tree.files.size - added, 0)
+        }
+    }
+
+    /** 2、移除单个文件的索引，授权目录继续保留。只返回确实移除的 ID 供播放队列同步。 */
+    suspend fun removeFile(id: String): Set<String> = withContext(Dispatchers.IO) {
+        gate.withLock {
+            val file = dao.find(id) ?: return@withLock emptySet()
+            withContext(NonCancellable) {
+                dao.removeFiles(listOf(file))
+                file.directUri?.let { releaseReadGrant(it.toUri()) }
+            }
+            setOf(id)
+        }
+    }
+
+    /** 3、移除文件夹仅撤销该目录的授权。保留单选项、独立子树及仍被上级目录覆盖的文件。 */
+    suspend fun removeFolder(id: String): Set<String> = withContext(Dispatchers.IO) {
+        gate.withLock {
+            val removed = dao.folder(id)?.treeUri ?: return@withLock emptySet()
+            val all = dao.folders()
+            val keep = retainedFolders(all, id)
+            val owners = keep.entries.associate { it.key.id to it.value }
+            val changes = mutableListOf<DeviceMedia>()
+            val deleted = mutableListOf<DeviceMedia>()
+            for (file in dao.files()) {
+                val folder = file.folderId ?: continue
+                val tree = owners[folder]
+                when {
+                    tree != null -> if (file.treeUri != tree) changes += file.copy(treeUri = tree)
+                    file.directUri == null -> deleted += file
+                    else -> {
+                        val uri = file.directUri.toUri()
+                        changes += file.copy(authority = requireNotNull(uri.authority),
+                            documentId = DocumentsContract.getDocumentId(uri), folderId = null, treeUri = null)
+                    }
+                }
+            }
+            currentCoroutineContext().ensureActive()
+            withContext(NonCancellable) {
+                database.withTransaction {
+                    dao.removeFiles(deleted)
+                    dao.removeFolders(all.filterNot { it.id in owners })
+                    dao.saveFolders(keep.keys.toList())
+                    saveChanges(changes)
+                }
+                releaseReadGrant(removed.toUri())
+            }
+            deleted.mapTo(hashSetOf()) { it.id }
+        }
+    }
+
+    /** 在事务内保留相同版本、扫描过程中刚刚提取完的媒体信息。 */
+    private suspend fun saveChanges(changes: List<DeviceMedia>) {
+        if (changes.isEmpty()) return
+        val latest = dao.files().associateBy { it.id }
+        dao.saveFiles(changes.map { row ->
+            val old = latest[row.id]
+            if (old != null && old.revision == row.revision && old.metadataRead && !row.metadataRead) {
+                row.copy(metadataRead = true, title = old.title, artist = old.artist, durationMs = old.durationMs,
+                    width = old.width, height = old.height)
+            } else row
+        })
+    }
 
     /** 每个文档单独提交，中途取消不会丢失已导入的记录，也不让一个损坏文件阻断整批。 */
     suspend fun importFiles(uris: List<Uri>): ImportResult = withContext(Dispatchers.IO) {
@@ -89,20 +186,24 @@ internal class DeviceMediaRepository(context: Context, database: LibraryDatabase
                 try {
                     // 1、先验证类型、读取能力和文档身份。相同文件名并不意味着是同一个文件。
                     val item = readFile(uri)
-                    val previous = dao.byDocument(item.authority, item.documentId)
-                    val merged = previous?.mergeDocument(item) ?: item
-                    // 2、仅在确认可读后申请持久授权。授权与索引间不留取消窗口。
-                    currentCoroutineContext().ensureActive()
-                    withContext(NonCancellable) {
-                        if (uri !in grants) resolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                        try {
-                            if (merged != previous) dao.save(merged)
-                        } catch (error: Exception) {
-                            // 2.a、只回收本次新增且尚未写入索引的授权，保留已存在的授权。
-                            if (uri !in grants) releaseReadGrant(uri)
-                            throw error
+                    val previous = dao.byDocument(item.authority, item.documentId) ?: dao.byDirectUri(uri.toString())
+                        ?: item.size?.let { size ->
+                            dao.candidates(item.fileName, size, item.authority)
+                                .firstOrNull { resolver.sameLocalFile(it, item) }
                         }
-                        grants += uri
+                    val merged = when {
+                        previous == null -> item
+                        previous.authority != item.authority && previous.treeUri != null ->
+                            previous.mergeDocument(item.copy(authority = previous.authority, documentId = previous.documentId))
+                        else -> previous.copy(authority = item.authority, documentId = item.documentId).mergeDocument(item)
+                    }
+                    // 2、仅在确认可读后申请持久授权。授权与索引间不留取消窗口。
+                    withReadGrant(uri, grants) {
+                        if (merged != previous) dao.save(merged)
+                        previous?.directUri?.takeIf { it != merged.directUri }?.toUri()?.let {
+                            releaseReadGrant(it)
+                            grants.remove(it)
+                        }
                     }
                     if (previous == null) added++ else skipped++
                 } catch (cancelled: CancellationException) {
@@ -116,18 +217,14 @@ internal class DeviceMediaRepository(context: Context, database: LibraryDatabase
         }
     }
 
-    /** 只允许通过已有的本机标识访问持久授权；单文件授权失效时可使用同一文档的目录授权。 */
+    /** 只允许通过已有的本机标识访问持久授权。目录授权失效时优先保留单文件播放。 */
     suspend fun uriFor(path: String): Uri? = withContext(Dispatchers.IO) {
         if (!isDeviceId(path)) return@withContext null
         val file = dao.find(path)?.takeUnless { it.unavailable } ?: return@withContext null
         val grants = readGrants()
-        fun granted(raw: String?) = raw?.toUri()?.takeIf {
-            it.scheme == "content" && it.authority == file.authority && it in grants
-        }
-        granted(file.directUri)?.takeIf { DocumentsContract.getDocumentId(it) == file.documentId }
-            ?: granted(file.treeUri)?.takeIf(DocumentsContract::isTreeUri)?.let {
-                DocumentsContract.buildDocumentUriUsingTree(it, file.documentId)
-            }
+        val direct = file.directUri?.toUri()?.takeIf { it.scheme == "content" && it in grants }
+        val tree = file.treeUri?.toUri()?.takeIf { it in grants }?.let { file.treeDocument() }
+        tree ?: direct
     }
 
     /** 只接受系统选择器返回的单文档，拒绝网络地址、目录、空文件和无法打开的文档。 */
@@ -156,12 +253,28 @@ internal class DeviceMediaRepository(context: Context, database: LibraryDatabase
     private fun readGrants(): Set<Uri> = resolver.persistedUriPermissions
         .filter { it.isReadPermission }.mapTo(hashSetOf()) { it.uri }
 
+    /** 授权与索引间不留取消窗口。提交失败仅回收刚申请的权限，绝不影响原有授权。 */
+    private suspend fun withReadGrant(uri: Uri, grants: MutableSet<Uri>, save: suspend () -> Unit) {
+        currentCoroutineContext().ensureActive()
+        withContext(NonCancellable) {
+            val fresh = uri !in grants
+            if (fresh) resolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            try {
+                save()
+                grants.add(uri)
+            } catch (error: Exception) {
+                if (fresh) releaseReadGrant(uri)
+                throw error
+            }
+        }
+    }
+
     /** 只撤销读权限。提供方已经撤销时无需再处理。 */
     private fun releaseReadGrant(uri: Uri) {
         try {
             resolver.releasePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        } catch (_: SecurityException) {
-            // 文档在保存失败前已被移走。
+        } catch (_: RuntimeException) {
+            // 提供方可能已被移除，不让旧授权的清理失败回滚已经提交的新索引。
         }
     }
 }

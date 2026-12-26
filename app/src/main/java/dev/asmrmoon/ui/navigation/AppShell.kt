@@ -433,6 +433,9 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, inboxRequest: B
                                     }
                                     moonPage(nav, "settings") { SettingsScreen(latest) }
                                     moonPage(nav, "device") { dev.asmrmoon.ui.library.DeviceMediaScreen(latest) }
+                                    moonPage(nav, "device/{folder}") { e ->
+                                        dev.asmrmoon.ui.library.DeviceMediaScreen(latest, e.arguments?.getString("folder"))
+                                    }
                                     moonPage(nav, "downloads") { dev.asmrmoon.ui.mine.DownloadsScreen(latest) }
                                     moonPage(nav, "downloadSettings") { dev.asmrmoon.ui.settings.DownloadSettings(latest) }
                                     moonPage(nav, "subscriptions") { dev.asmrmoon.ui.settings.SubscriptionScreen(latest) }

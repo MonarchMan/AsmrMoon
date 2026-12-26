@@ -77,6 +77,8 @@ internal class PlayerState(private val app: MoonApp, private val scope: Coroutin
     fun playNext(entry: MediaEntry, localOnly: Boolean) = connection.playNext(entry, localOnly)
     fun move(from: Int, to: Int) = connection.move(from, to)
     fun remove(path: String) = connection.remove(path)
+    /** 仅在主动移除索引成功后调用，刷新发现暂时失效的文件仍保留在队列中。 */
+    fun removeDeviceItems(ids: Set<String>) = connection.removeDeviceItems(ids)
     fun restore(path: String, index: Int) = connection.restore(path, index)
     fun jump(index: Int) = connection.jump(index)
 

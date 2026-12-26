@@ -139,7 +139,21 @@ class PlaybackService : MediaSessionService(), Player.Listener {
         }
         scope.launch { memory.opened.local.collect { updatePressure() } }
         scope.launch {
-            app.deviceIndex.collect {
+            memory.removedDeviceItems.collect { ids ->
+                if (ids.isNotEmpty()) {
+                    memory.removeDeviceItems(player, ids)
+                    memory.removedDeviceItems.compareAndSet(ids, emptySet())
+                }
+            }
+        }
+        scope.launch {
+            // 进程若在索引提交和队列保存之间退出，只校验本次冷恢复的 ID。失效但仍在索引里的文件保留。
+            var restored = memory.savedQueue().paths.filter(::isDeviceId)
+            app.deviceIndex.collect { index ->
+                if (index != null && restored.isNotEmpty()) {
+                    memory.removeDeviceItems(player, restored.filterNotTo(hashSetOf(), index::containsKey))
+                    restored = emptyList()
+                }
                 updateDeviceMetadata()
                 updateEndPolicy()
             }

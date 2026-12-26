@@ -1,5 +1,6 @@
 package dev.asmrmoon.ui.components
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -13,6 +14,7 @@ import dev.asmrmoon.MoonApp
 import dev.asmrmoon.data.cache.DAY
 import dev.asmrmoon.data.cache.MINUTE
 import dev.asmrmoon.data.cache.Timed
+import dev.asmrmoon.data.cache.deviceCoverKey
 import dev.asmrmoon.domain.artworkUrls
 import dev.asmrmoon.model.Artwork
 import dev.asmrmoon.model.MediaEntry
@@ -27,7 +29,11 @@ val LocalArtwork = compositionLocalOf<Artwork?> { null }
 @Composable
 fun Cover(item: MediaEntry, modifier: Modifier, contentScale: ContentScale = ContentScale.Crop,
           cachedOnly: Boolean = false) {
-    if (item.origin == MediaOrigin.DEVICE || item.kind == MediaType.AUDIO || item.unavailable) return
+    if (item.origin == MediaOrigin.DEVICE) {
+        DeviceCover(item, modifier, contentScale)
+        return
+    }
+    if (item.kind == MediaType.AUDIO || item.unavailable) return
     val config = LocalArtwork.current
     val app = LocalContext.current.applicationContext as MoonApp
     val files by app.downloads.files.collectAsStateWithLifecycle()
@@ -63,6 +69,23 @@ fun Cover(item: MediaEntry, modifier: Modifier, contentScale: ContentScale = Con
             }
         }
     } else RemoteCover(item, modifier, app, config, contentScale)
+}
+
+/** 本机音频使用落日占位，视频沿用原有视频占位。版本变化时先撤下旧图，再读取当前封面。 */
+@Composable
+private fun DeviceCover(item: MediaEntry, modifier: Modifier, contentScale: ContentScale) {
+    if (item.kind == MediaType.AUDIO) Canvas(modifier) { drawSunset() }
+    if (item.device == null || item.unavailable || item.kind == MediaType.FOLDER) return
+    val app = LocalContext.current.applicationContext as MoonApp
+    val cacheKey = deviceCoverKey(item)
+    key(cacheKey) {
+        val request by produceState<ImageRequest?>(null) {
+            val bytes = app.deviceMetadata.cover(item) ?: return@produceState
+            value = ImageRequest.Builder(app).data(bytes).memoryCacheKey(cacheKey)
+                .networkCachePolicy(CachePolicy.DISABLED).diskCachePolicy(CachePolicy.DISABLED).build()
+        }
+        request?.let { AsyncImage(it, null, modifier, contentScale = contentScale) }
+    }
 }
 
 /** 按顺序显示该资源自己的图片。仅缓存明确的 404，网络错误仍允许下一次加载。 */

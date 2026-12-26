@@ -1,48 +1,158 @@
 package dev.asmrmoon.ui.library
 
 import android.content.ActivityNotFoundException
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.asmrmoon.domain.DirectorySort
+import dev.asmrmoon.domain.deviceRows
+import dev.asmrmoon.model.MediaEntry
+import dev.asmrmoon.model.MediaType
 import dev.asmrmoon.ui.components.*
 import dev.asmrmoon.ui.navigation.Shell
 import dev.asmrmoon.ui.theme.colors
+import dev.asmrmoon.ui.world.BatchFrame
+import dev.asmrmoon.ui.world.BrowseChrome
+import dev.asmrmoon.ui.world.DirectorySortButton
+import dev.asmrmoon.util.clock
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
-/** 系统选择器只返回用户选中的音视频，授权与索引由仓库管理。 */
+/** 仅本机目录的菜单有索引管理操作，队列和播放器的菜单不会误移除文件。 */
+internal class DeviceActions(val roots: Set<String>, val remove: (MediaEntry) -> Unit)
+internal val LocalDeviceActions = compositionLocalOf<DeviceActions?> { null }
+
+/** 每一层独立保存搜索、排序与滚动位置。文件夹始终从系统选择，不能由站点路径打开。 */
 @Composable
-internal fun DeviceMediaScreen(shell: Shell) {
+internal fun DeviceMediaScreen(shell: Shell, parent: String? = null) {
     val state = shell.vm.device
     val index by state.index.collectAsStateWithLifecycle()
+    val folders by state.folders.collectAsStateWithLifecycle()
     val busy by state.busy.collectAsStateWithLifecycle()
+    val scope = folders?.find { it.id == parent }
+    val list = rememberLazyListState()
+    val focus = LocalFocusManager.current
+    var query by rememberSaveable { mutableStateOf("") }
+    var filter by rememberSaveable { mutableStateOf(LibraryMedia.ALL) }
+    var sort by rememberSaveable { mutableStateOf(DirectorySort.ORIGINAL) }
+    var first by remember { mutableStateOf<String?>(null) }
+    var menu by remember { mutableStateOf(false) }
+    var removing by remember { mutableStateOf<MediaEntry?>(null) }
+    val selecting = first != null
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments(), state::importFiles)
-    fun choose() {
-        try { picker.launch(arrayOf("audio/*", "video/*")) }
-        catch (_: ActivityNotFoundException) { shell.ui.message("未找到系统文件选择器") }
+    val tree = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree(), state::addFolder)
+    fun choose(folder: Boolean) {
+        menu = false
+        try {
+            if (folder) tree.launch(null) else picker.launch(arrayOf("audio/*", "video/*"))
+        } catch (_: ActivityNotFoundException) { shell.ui.message("未找到系统文件选择器") }
     }
-    val rows = remember(index) { index?.values.orEmpty().toList() }
-    PageList(shell, "本地媒体", back = true, actions = {
-        Glyph(Icons.Rounded.Add, "导入文件", !busy, ::choose)
-    }) {
-        if (index == null || busy) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
-        if (index != null && rows.isEmpty() && !busy) item {
-            Column(Modifier.fillMaxWidth().padding(top = 48.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Icon(Icons.Rounded.LibraryMusic, null, Modifier.size(46.dp), tint = colors.primary)
-                Text("还没有本地媒体", Modifier.padding(top = 16.dp), style = MaterialTheme.typography.titleMedium)
-                Label("只记录文件位置，保留原文件", Modifier.padding(vertical = 8.dp))
-                FilledTonalButton(::choose, Modifier.heightIn(min = 48.dp)) { Text("选择音视频") }
-            }
+    // 1、过滤与自然排序在后台执行。导入或回填封面时保留原来的列表和滚动锚点。
+    val rows by produceState<List<MediaEntry>?>(null, folders, index, query, filter, sort, parent) {
+        val files = index ?: return@produceState
+        val dirs = folders ?: return@produceState
+        val kind = when (filter) {
+            LibraryMedia.AUDIO -> MediaType.AUDIO
+            LibraryMedia.VIDEO -> MediaType.VIDEO
+            LibraryMedia.ALL -> null
         }
-        itemsIndexed(rows, key = { _, entry -> entry.path }) { i, entry ->
-            TrackRow(entry, shell, rows, groupIndex = i)
+        value = withContext(Dispatchers.Default) { deviceRows(dirs, files.values, parent, query, kind, sort) }
+    }
+    val items = rows.orEmpty()
+    val roots = remember(folders) { folders.orEmpty().filter { it.root }.mapTo(hashSetOf()) { it.id } }
+    val actions = remember(roots) { DeviceActions(roots) { removing = it } }
+    val empty = folders?.isEmpty() == true && index?.isEmpty() == true
+    val constrained = query.isNotBlank() || filter != LibraryMedia.ALL
+    LaunchedEffect(list) { shell.ui.scrollToTop.collect { list.animateScrollToItem(0) } }
+    if (selecting) DisposableEffect(shell.ui) {
+        shell.ui.selectingResources = true
+        onDispose { shell.ui.selectingResources = false }
+    }
+    BackHandler(selecting) { first = null }
+    removing?.let { item ->
+        val message = when {
+            item.kind == MediaType.FOLDER -> "只移除该目录的索引，保留原文件、单独导入的文件和独立添加的子目录。"
+            item.device?.folderId != null -> "保留原文件。刷新所属文件夹时会重新收录。"
+            else -> "仅从本地媒体移除，保留手机中的原文件。"
+        }
+        FormDialog({ removing = null }, title = { Text("移除「${item.name}」？", maxLines = 2,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) }, text = { Text(message) },
+            confirmButton = { TextButton({ removing = null; state.remove(item) }, enabled = !busy) { Text("移除") } },
+            dismissButton = { TextButton({ removing = null }) { Text("取消") } })
+    }
+    // 2、复用资料库的搜索、网格与两秒多选，批量操作仅接收当前可见的可读媒体。
+    BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+        val width = maxWidth.value.toInt()
+        val columns = columnsFor(shell, width)
+        val tracks = remember(items) { items.filter { it.kind != MediaType.FOLDER } }
+        RememberGridAnchor(list, columns, 0, items.size)
+        Column {
+            BrowseChrome(!selecting) {
+                if (!compactSearch(shell.ui.searchFocused)) Header(scope?.name ?: "本地媒体", shell::back) {
+                    if (!empty) DirectorySortButton(sort, "导入顺序") { sort = sort.next(); list.requestScrollToItem(0) }
+                    if (parent == null) Box {
+                        Glyph(Icons.Rounded.Add, "添加媒体", !busy) { menu = true }
+                        MoonMenu("添加媒体", menu, { menu = false }) {
+                            DropdownMenuItem(text = { Text("导入文件") }, leadingIcon = { Icon(Icons.Rounded.AudioFile, null) },
+                                onClick = { choose(false) })
+                            DropdownMenuItem(text = { Text("添加文件夹") }, leadingIcon = { Icon(Icons.Rounded.CreateNewFolder, null) },
+                                onClick = { choose(true) })
+                        }
+                    }
+                }
+                if (!empty) LibraryFilters(shell, width, false, query,
+                    { query = it; list.requestScrollToItem(0) }, filter, {
+                        filter = it; list.requestScrollToItem(0)
+                    }, null, hint = if (parent == null) "搜索本地媒体" else "搜索此文件夹") {}
+            }
+            if (rows == null || busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+            BatchFrame(shell, first, tracks, emptySet(), { first = null }, device = true) { selection ->
+                CompositionLocalProvider(LocalDeviceActions provides actions) {
+                    LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = 20.dp)) {
+                        if (items.isEmpty() && rows != null && !busy) item {
+                            Column(Modifier.fillMaxWidth().padding(top = 28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                                Icon(Icons.Rounded.LibraryMusic, null, Modifier.size(46.dp), tint = colors.primary)
+                                Text(when {
+                                    empty -> "还没有本地媒体"
+                                    constrained -> "没有匹配的媒体"
+                                    else -> "文件夹中没有音视频"
+                                }, Modifier.padding(top = 12.dp), style = MaterialTheme.typography.titleMedium)
+                                if (empty) {
+                                    Label("只记录文件位置，保留原文件", Modifier.padding(vertical = 8.dp))
+                                    FilledTonalButton({ choose(false) }, Modifier.heightIn(min = 48.dp)) { Text("选择音视频") }
+                                    TextButton({ choose(true) }) { Text("添加文件夹") }
+                                } else if (constrained) TextButton({
+                                    query = ""; filter = LibraryMedia.ALL; focus.clearFocus()
+                                }) { Text("显示全部") }
+                            }
+                        }
+                        resources(items, shell, columns, grouped = true, selection = selection,
+                            onSelect = { entry ->
+                                if (entry.kind != MediaType.FOLDER && !entry.unavailable) {
+                                    focus.clearFocus()
+                                    first = entry.path
+                                }
+                            }) { entry ->
+                            val info = entry.device
+                            listOfNotNull(info?.artist?.takeIf { columns == 1 }, info?.durationMs?.let(::clock))
+                                .joinToString(" · ").ifEmpty { null }
+                        }
+                    }
+                }
+            }
         }
     }
 }

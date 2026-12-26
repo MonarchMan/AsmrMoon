@@ -56,14 +56,22 @@ internal suspend fun observePreview(player: ExoPlayer, memory: PlaybackMemory, h
             }
             val expired = previous.timer is SleepTimer.Deadline &&
                 previous.timer.remaining(android.os.SystemClock.elapsedRealtime()) == 0L
-            val resume = previous.resume && player.playWhenReady && !expired && previous.timer == memory.timer.value &&
+            // 预览期间可以移除本机索引。只恢复仍在普通队列中的原始条目，移走当前项不自动播放下一首。
+            val retained = memory.savedQueue()
+            val byId = previous.items.associateBy { it.mediaId }
+            val items = retained.paths.mapNotNull(byId::get)
+            val current = previous.items.getOrNull(previous.index)?.mediaId
+            val index = items.indexOfFirst { it.mediaId == current }
+            val resume = index >= 0 && previous.resume && player.playWhenReady && !expired && previous.timer == memory.timer.value &&
                 player.playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE
             player.pause()
             player.stop()
             player.repeatMode = previous.repeat
             memory.error = null
-            if (previous.items.isEmpty()) player.clearMediaItems() else {
-                player.setMediaItems(previous.items, previous.index, previous.position)
+            if (items.isEmpty()) player.clearMediaItems() else {
+                val target = if (index >= 0) index else retained.index.coerceIn(items.indices)
+                val position = if (index >= 0) previous.position else memory.position(items[target].mediaId)
+                player.setMediaItems(items, target, position)
                 if (resume) {
                     player.prepare()
                     player.play()

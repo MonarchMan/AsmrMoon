@@ -45,6 +45,8 @@ internal fun rememberVideoPresentation(
     player: PlayerState, live: PlaybackState, item: MediaEntry?, owner: String?, visible: Boolean,
 ): PlaybackState {
     if (item == null || (item.kind != MediaType.VIDEO && item.kind != MediaType.HLS)) return live
+    // 本机文件重新定位可沿用 ID，画幅随本机版本更新，不读取或回填站点的帧索引。
+    if (item.device != null) return if (live.videoAspect != null) live else live.copy(videoAspect = item.device.aspect)
     val revision by remember(item.path, owner) { player.videoRevision(item.path) }.collectAsState(null)
     var known by remember(item.path, owner, revision) { mutableStateOf<Float?>(null) }
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle

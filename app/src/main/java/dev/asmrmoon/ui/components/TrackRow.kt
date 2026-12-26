@@ -35,6 +35,9 @@ internal class ResourceGroups(private val tree: ResourceHierarchy, val enter: (M
 @Composable
 internal fun resourceOpen(entry: MediaEntry, shell: Shell, rows: List<MediaEntry>, cloud: Boolean,
     groups: ResourceGroups? = null): () -> Unit {
+    if (entry.device != null && entry.kind == MediaType.FOLDER) return {
+        shell.nav.navigate("device/${entry.path}") { launchSingleTop = true }
+    }
     // 查看已有收藏不依赖父目录的可用性。访问原目录仍走下方站点校验。
     if (groups != null && groups.contains(entry)) return { groups.enter(entry) }
     val scope = rememberCoroutineScope()
