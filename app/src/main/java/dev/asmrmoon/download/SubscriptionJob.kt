@@ -42,15 +42,46 @@ internal fun MoonApp.awaitSubscriptionWifi() {
     catch (_: IllegalStateException) { /* 系统调度额度不足时保留周期检查。 */ }
 }
 
-/** 2、冷启动先核验站点会话，再扫描当前身份的规则。系统收回执行窗口时留下已提交的任务及断点。 */
+/** 每个系统任务编号独立持有一次执行。登记、停止和完成都在服务主线程串行，耗时工作切到 IO。 */
+internal class SubscriptionRuns(private val scope: CoroutineScope) {
+    private val running = mutableMapOf<Int, Job>()
+
+    /** 1、先登记再启动。同编号重新派发时，上一轮退出不能移除或完成新一轮。 */
+    fun start(id: Int, finished: () -> Unit, work: suspend CoroutineScope.() -> Unit): Job {
+        val job = scope.launch(start = CoroutineStart.LAZY) {
+            try {
+                withContext(Dispatchers.IO, work)
+            } finally {
+                if (running[id] === coroutineContext.job) {
+                    running.remove(id)
+                    if (isActive) finished()
+                }
+            }
+        }
+        running.put(id, job)?.cancel()
+        job.start()
+        return job
+    }
+
+    /** 2、系统已收回执行窗口，不再发送完成回调。只为尚未完成的任务请求重调度。 */
+    fun stop(id: Int): Boolean {
+        val job = running.remove(id) ?: return false
+        job.cancel()
+        return true
+    }
+}
+
+/** 冷启动先核验站点会话，再扫描当前身份的规则。系统收回执行窗口时留下已提交的任务及断点。 */
 class SubscriptionJob : JobService() {
-    private var work: Job? = null
+    private val scope = MainScope()
+    private val runs = SubscriptionRuns(scope)
+
     override fun onStartJob(params: JobParameters): Boolean {
         val app = application as MoonApp
-        work = CoroutineScope(Dispatchers.IO).launch {
+        runs.start(params.jobId, { jobFinished(params, false) }) {
             try {
                 if (app.account.username.value == null || app.account.username.value == "已保存的账号") app.account.restore()
-                if (app.account.username.value == "已保存的账号") return@launch
+                if (app.account.username.value == "已保存的账号") return@start
                 val library = app.downloads
                 val rules = if (params.jobId == WIFI_TRANSFER) emptyList()
                     else library.subscriptions.rules.first().filter { it.enabled }
@@ -62,13 +93,15 @@ class SubscriptionJob : JobService() {
             } catch (e: Exception) {
                 ensureActive()
                 // 网络或存储暂不可用时等下一次系统调度，禁止向日志泄露地址。
-            } finally { if (isActive) jobFinished(params, false) }
+            }
         }
         return true
     }
 
-    override fun onStopJob(params: JobParameters): Boolean {
-        work?.cancel()
-        return true
+    override fun onStopJob(params: JobParameters): Boolean = runs.stop(params.jobId)
+
+    override fun onDestroy() {
+        scope.cancel()
+        super.onDestroy()
     }
 }

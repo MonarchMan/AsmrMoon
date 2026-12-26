@@ -61,6 +61,11 @@ class NavigationSmoke : Instrumentation() {
                     verifyAccountRecovery()
                 }
                 "5" -> community(app)
+                "6" -> {
+                    step = "验证周期订阅与等待 Wi-Fi 的独立取消"
+                    verifyJobScheduling()
+                }
+                "6-search" -> landscapeSearch()
                 else -> error("未知验收阶段")
             }
             sendStatus(0, report)
@@ -249,6 +254,33 @@ class NavigationSmoke : Instrumentation() {
         idle()
         if (android.os.Build.VERSION.SDK_INT >= 34) automation.clearCache()
         return checkNotNull(search(checkNotNull(automation.rootInActiveWindow)))
+    }
+
+    /** 在横屏、系统软键盘启用的设备验证收起后仍显示原关键字、筛选和结果。 */
+    private fun landscapeSearch() {
+        launchFixture()
+        step = "切换验收窗口到横屏"
+        check(automation.setRotation(UiAutomation.ROTATION_FREEZE_90))
+        awaitPlayer("等待横屏布局") {
+            targetContext.resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+        }
+        idle()
+        tap("世界")
+        tap("搜索作品或作者")
+        expect("收起键盘，保留搜索")
+        step = "输入横屏搜索词"
+        val editor = checkNotNull(automation.rootInActiveWindow.findFocus(AccessibilityNodeInfo.FOCUS_INPUT))
+        check(editor.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply {
+            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, "moon")
+        }))
+        expect("清空关键词")
+        tap("收起键盘，保留搜索")
+        expect("提交搜索")
+        expect("moon")
+        expect("全站")
+        expect("moonlight")
+        back("搜索作品或作者")
+        // UiAutomation 在测试进程退出时自动还原接管前的旋转策略。
     }
 
     /** 验证退出清理转按天清理，即使统计为空也必须先确认。 */

@@ -115,6 +115,7 @@ class SmokeApp : MoonApp() {
                     val ext = JSONObject(buffer.readUtf8()).getString("path").substringAfterLast('.')
                     """{"raw_url":"https://asmrmoon.com/sample.$ext"}"""
                 }
+                "/api/fs/search" -> """{"content":[{"name":"moonlight.wav","parent":"/回归目录"}],"total":1}"""
                 "/api/fs/list" -> {
                     val buffer = Buffer()
                     request.body?.writeTo(buffer)

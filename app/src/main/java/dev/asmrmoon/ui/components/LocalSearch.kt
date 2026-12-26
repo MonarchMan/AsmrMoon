@@ -10,6 +10,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.KeyboardHide
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -49,7 +50,10 @@ internal fun LocalSearch(shell: Shell, value: String, hint: String, update: (Str
     }
     OutlinedTextField(value, update, Modifier.fillMaxWidth().padding(vertical = 6.dp)
         .onFocusChanged { active = it.isFocused }, singleLine = true, shape = RoundedCornerShape(16.dp),
-        leadingIcon = { Icon(Icons.Rounded.Search, null) },
+        leadingIcon = {
+            if (compactSearch(active)) Glyph(Icons.Rounded.KeyboardHide, "收起键盘") { focus.clearFocus() }
+            else Icon(Icons.Rounded.Search, null)
+        },
         placeholder = { Text(hint, maxLines = 1) },
         trailingIcon = if (value.isEmpty()) null else ({ Glyph(Icons.Rounded.Close, "清空关键词") { update("") } }),
         colors = OutlinedTextFieldDefaults.colors(focusedContainerColor = colors.surface,

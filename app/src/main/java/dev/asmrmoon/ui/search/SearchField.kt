@@ -32,7 +32,7 @@ import dev.asmrmoon.ui.components.isShortLandscape
 internal fun SearchField(
     field: TextFieldValue, requester: FocusRequester, siteWide: Boolean, kind: SearchKind,
     update: (TextFieldValue) -> Unit, setScope: (Boolean) -> Unit, setKind: (SearchKind) -> Unit,
-    onFocus: (Boolean) -> Unit, submit: () -> Unit, modifier: Modifier,
+    onFocus: (Boolean) -> Unit, submit: () -> Unit, modifier: Modifier, compactEditing: Boolean,
 ) {
     SearchLine(modifier, filters = {
         SegmentedPicker(listOf("当前目录", "全站"), if (siteWide) 1 else 0) { setScope(it == 1) }
@@ -48,8 +48,11 @@ internal fun SearchField(
                 else Glyph(Icons.AutoMirrored.Rounded.Backspace, "清空关键词") { update(TextFieldValue()) }
             },
             trailingIcon = {
-                FilledIconButton(onClick = submit, enabled = field.text.isNotBlank()) {
-                    Icon(Icons.Rounded.Search, "提交搜索", Modifier.size(20.dp))
+                // 横屏编辑时复用提交键的原位置，给窄窗口保留输入宽度和光标空间。
+                FilledIconButton(onClick = submit, enabled = compactEditing || field.text.isNotBlank(),
+                    modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)) {
+                    if (compactEditing) Icon(Icons.Rounded.KeyboardHide, "收起键盘，保留搜索", Modifier.size(22.dp))
+                    else Icon(Icons.Rounded.Search, "提交搜索", Modifier.size(20.dp))
                 }
             },
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),

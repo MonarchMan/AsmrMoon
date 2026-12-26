@@ -219,7 +219,7 @@ internal fun BrowseScreen(shell: Shell, location: Location, directory: BrowseVie
                             focus.clearFocus()
                             if (search && !busy) results.rememberSearch(user, target)
                             submit()
-                        }, Modifier.onGloballyPositioned { inputLayout = it })
+                        }, Modifier.onGloballyPositioned { inputLayout = it }, compactEditing = compactSearch(focused))
                 }
             }
 
