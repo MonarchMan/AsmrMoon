@@ -46,7 +46,7 @@ internal fun useSplitDetail(width: Dp, height: Dp): Boolean =
 internal fun Details(
     item: MediaEntry, shell: Shell, close: () -> Unit, open: (MediaEntry) -> Unit,
     play: () -> Unit, favorite: () -> Unit, comments: () -> Unit,
-    move: ((Int) -> Unit)?, above: Boolean, below: Boolean,
+    move: ((Int) -> Unit)?, above: Boolean, below: Boolean, localOnly: Boolean,
 ) {
     val folder = item.kind == MediaType.FOLDER
     val title = when {
@@ -57,7 +57,7 @@ internal fun Details(
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val split = !folder && useSplitDetail(maxWidth, maxHeight)
         FullPage(close, title, actions = { FavoriteButton(shell, item) }) {
-            DetailContent(item, shell, open, comments, landscape = split) { checked ->
+            DetailContent(item, shell, open, comments, landscape = split, localOnly = localOnly) { checked ->
                 Button(onClick = { shell.access(checked) { if (folder) open(checked) else play() } },
                     enabled = !checked.unavailable, modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp)) {
                     Text(if (folder) "查看作品" else "播放")
@@ -76,7 +76,7 @@ internal fun Details(
 @Composable
 internal fun DetailContent(
     item: MediaEntry, shell: Shell, open: (MediaEntry) -> Unit, comments: () -> Unit,
-    inPlayer: Boolean = false, landscape: Boolean = false,
+    inPlayer: Boolean = false, landscape: Boolean = false, localOnly: Boolean = inPlayer && shell.vm.player.localOnly(item.path),
     actions: @Composable (MediaEntry) -> Unit = {},
 ) {
     var file by remember(item) { mutableStateOf<RemoteFile?>(null) }
@@ -87,7 +87,9 @@ internal fun DetailContent(
     val granted = item.path in unlocked
     var restriction by remember(item) { mutableStateOf(item.restriction) }
     var refreshing by remember { mutableStateOf(false) }
-    LaunchedEffect(item, attempt, granted) {
+    LaunchedEffect(item, attempt, granted, localOnly) {
+        // 本地作品首次展开只读现有资料。主动下拉刷新时再访问站点。
+        if (localOnly && attempt == 0) return@LaunchedEffect
         refreshing = true
         error = null
         try {

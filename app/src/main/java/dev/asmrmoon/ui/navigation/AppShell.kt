@@ -80,7 +80,7 @@ internal enum class Panel(val title: String) {
     Cache("缓存管理"), Help("网络帮助"), About("关于")
 }
 
-internal data class DetailSource(val entry: MediaEntry, val rows: List<MediaEntry>, val cloud: Boolean)
+internal data class DetailSource(val entry: MediaEntry, val rows: List<MediaEntry>, val cloud: Boolean, val localOnly: Boolean)
 internal class Shell(val vm: MoonViewModel, val nav: NavHostController, val playback: PlaybackState,
                      val liked: Set<String>, val ui: ShellState, private val world: Boolean) {
     /** 需要密码时只挂起本次操作。验证通过后继续，取消不改变导航栈。 */
@@ -110,8 +110,8 @@ internal class Shell(val vm: MoonViewModel, val nav: NavHostController, val play
                     local.takeIf { vm.settings.destination.value == dev.asmrmoon.model.FavoriteDestination.BOTH })
         }
     }
-    fun details(entry: MediaEntry, rows: List<MediaEntry>, cloud: Boolean = false) {
-        ui.detail = DetailSource(entry, rows, cloud)
+    fun details(entry: MediaEntry, rows: List<MediaEntry>, cloud: Boolean = false, localOnly: Boolean = false) {
+        ui.detail = DetailSource(entry, rows, cloud, localOnly)
     }
     fun start(entry: MediaEntry, rows: List<MediaEntry>, fromStart: Boolean = false) = access(entry) {
         if (playback.controller == null) { ui.message("正在连接播放服务"); return@access }
@@ -531,18 +531,18 @@ private fun OverlayContent(page: Overlay, shell: Shell, username: String?) {
         }
         is Overlay.Library -> LibraryPanel(page.target, shell) { ui.libraryPanel = null }
         is Overlay.Detail -> {
-            val (item, rows, cloud) = page.source
+            val (item, rows, cloud, localOnly) = page.source
             val site by vm.library.site.list.collectAsStateWithLifecycle()
             fun close() { ui.detail = null }
             Details(item, shell, ::close, { close(); shell.folder(it) }, {
                 close()
-                shell.start(item, rows)
+                if (localOnly) shell.local(item, rows) else shell.start(item, rows)
             }, { close(); if (username == null) shell.account() else vm.library.site.inspect(item, cloud) },
                 { close(); ui.discussion = item.path },
                 if (cloud && vm.library.site.author == null && !site.loading) ({ step ->
                     close(); vm.library.site.move(item, step)
                 }) else null, rows.firstOrNull() != item,
-                rows.lastOrNull() != item && !(site.cursor != null && rows.getOrNull(rows.lastIndex - 1) == item))
+                rows.lastOrNull() != item && !(site.cursor != null && rows.getOrNull(rows.lastIndex - 1) == item), localOnly)
         }
     }
 }

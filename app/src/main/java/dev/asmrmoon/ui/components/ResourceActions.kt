@@ -36,7 +36,7 @@ internal val LocalLibrarySection = staticCompositionLocalOf<LibrarySection?> { n
 @Composable
 internal fun ResourceMenu(shell: Shell, item: MediaEntry, rows: List<MediaEntry>, cloud: Boolean = false,
     player: Boolean = false, placement: MenuPlacement = MenuPlacement.BUTTON, anchor: Any = remember(item.path) { Any() },
-    onSelect: (() -> Unit)? = null, beforeOpen: () -> Unit = {}) {
+    localOnly: Boolean = false, onSelect: (() -> Unit)? = null, beforeOpen: () -> Unit = {}) {
     val ui = shell.ui
     val files by shell.vm.offline.collectAsStateWithLifecycle()
     val saved = files[item.path]
@@ -75,7 +75,7 @@ internal fun ResourceMenu(shell: Shell, item: MediaEntry, rows: List<MediaEntry>
                     close()
                     shell.access(item) { ui.message(when {
                         shell.playback.controller == null -> "正在连接播放服务"
-                        shell.vm.player.append(item) -> "已添加到播放队列"
+                        shell.vm.player.append(item, localOnly) -> "已添加到播放队列"
                         else -> "已在播放队列中"
                     }) }
                 }
@@ -84,7 +84,7 @@ internal fun ResourceMenu(shell: Shell, item: MediaEntry, rows: List<MediaEntry>
                     close()
                     shell.access(item) { ui.message(when {
                         shell.playback.controller == null -> "正在连接播放服务"
-                        !shell.vm.player.playNext(item) -> "已在播放队列中"
+                        !shell.vm.player.playNext(item, localOnly) -> "已在播放队列中"
                         shell.playback.path == null -> "已添加到播放队列"
                         else -> "已设为下一首"
                     }) }
@@ -108,7 +108,7 @@ internal fun ResourceMenu(shell: Shell, item: MediaEntry, rows: List<MediaEntry>
             }
             ActionItem(Icons.Rounded.Info, "详情") {
                 close()
-                if (player) ui.selectPlayerTab(0) else shell.details(item, rows, cloud)
+                if (player) ui.selectPlayerTab(0) else shell.details(item, rows, cloud, localOnly)
             }
             val liked = favoriteChecked(shell, item, cloud)
             if (section == LibrarySection.FAVORITES) ActionItem(Icons.Rounded.Favorite, "取消本地收藏") {

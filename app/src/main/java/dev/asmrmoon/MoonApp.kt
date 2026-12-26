@@ -25,7 +25,7 @@ open class MoonApp : Application(), ImageLoaderFactory {
     /** 最近任务只需要当前作品显示名。不要把播放地址、画面或会话交给任务入口。 */
     internal val pipTitle = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
     internal val downloadNotices = kotlinx.coroutines.flow.MutableSharedFlow<String>(extraBufferCapacity = 4)
-    private val library by lazy {
+    internal val library by lazy {
         androidx.room.Room.databaseBuilder(this, LibraryDatabase::class.java, "library.db")
             .addMigrations(LibraryDatabase.FROM_2_TO_3, LibraryDatabase.FROM_3_TO_4, LibraryDatabase.FROM_4_TO_5,
                 LibraryDatabase.FROM_5_TO_6)

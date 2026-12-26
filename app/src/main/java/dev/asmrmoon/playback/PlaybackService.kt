@@ -42,7 +42,7 @@ class PlaybackService : MediaSessionService(), Player.Listener {
         app.account.username.value?.takeIf { memory.sync.value && it != "已保存的账号" }
     } }
     private fun sample(seek: Boolean = false) {
-        val id = player.currentMediaItem?.mediaId?.takeUnless { it == PREVIEW_ID || it in app.downloads.files.value }
+        val id = player.currentMediaItem?.mediaId?.takeIf { it != PREVIEW_ID && memory.opened.local.value[it] == false }
         tracker.tick(SystemClock.elapsedRealtime(), id, player.currentPosition, player.duration,
             player.isPlaying, id?.let(app.resolver::signature), memory.randomOrder, seek)
         if (player.playbackState == Player.STATE_ENDED || player.playbackState == Player.STATE_IDLE) tracker.finish()
@@ -66,7 +66,7 @@ class PlaybackService : MediaSessionService(), Player.Listener {
         coverJob?.cancel()
         if (current == null || current.mediaMetadata.artworkData != null) return
         val entry = dev.asmrmoon.util.media(current.mediaId) ?: return
-        if (entry.path in app.downloads.files.value) return
+        if (current.localConfiguration?.uri?.authority == "offline" || entry.path in app.downloads.files.value) return
         if (entry.kind !in setOf(dev.asmrmoon.model.MediaType.VIDEO, dev.asmrmoon.model.MediaType.HLS)) return
         pendingCover = entry.path
         coverJob = scope.launch {
@@ -127,6 +127,7 @@ class PlaybackService : MediaSessionService(), Player.Listener {
                 if (player.isPlaying) { memory.save(player); sample() }
             }
         }
+        scope.launch { memory.opened.local.collect { updatePressure() } }
         scope.launch { memory.videoPreferenceChanges.collect { applyVideoPreference() } }
         scope.launch { memory.videoAutoNext.collect { updateEndPolicy() } }
         // 渐弱随服务运行，切换页面或进入后台不影响倒计时。暂停和缓冲时停止采样。
@@ -310,16 +311,24 @@ class PlaybackService : MediaSessionService(), Player.Listener {
         if (reason == Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED) playlistChanged = true
     }
 
-    override fun onEvents(player: Player, events: Player.Events) {
-        if (events.containsAny(Player.EVENT_MEDIA_ITEM_TRANSITION, Player.EVENT_IS_PLAYING_CHANGED,
-                Player.EVENT_PLAYBACK_PARAMETERS_CHANGED, Player.EVENT_POSITION_DISCONTINUITY)) applySleepVolume()
-        val online = player.currentMediaItem?.mediaId?.let { it !in app.downloads.files.value } == true
+    /** 在线入口打开前先为缓冲让行，实际命中本地文件后立即恢复下载速度。 */
+    private fun updatePressure() {
+        val online = player.currentMediaItem?.let {
+            it.localConfiguration?.uri?.authority != "offline" && memory.opened.local.value[it.mediaId] != true
+        } == true
         app.playbackPressure.value = when {
             !online || !player.playWhenReady -> 0
             player.playbackState == Player.STATE_BUFFERING -> 2
             player.isPlaying -> 1
             else -> 0
         }
+    }
+
+    override fun onEvents(player: Player, events: Player.Events) {
+        if (events.containsAny(Player.EVENT_MEDIA_ITEM_TRANSITION, Player.EVENT_IS_PLAYING_CHANGED,
+                Player.EVENT_PLAYBACK_PARAMETERS_CHANGED, Player.EVENT_POSITION_DISCONTINUITY)) applySleepVolume()
+        if (player.playbackState == Player.STATE_IDLE) memory.opened.invalidate()
+        updatePressure()
         if (events.containsAny(Player.EVENT_TRACKS_CHANGED, Player.EVENT_MEDIA_ITEM_TRANSITION)) applyVideoPreference()
         if (events.containsAny(Player.EVENT_MEDIA_ITEM_TRANSITION, Player.EVENT_REPEAT_MODE_CHANGED)) updateEndPolicy()
         // 服务在后台也能换曲。首帧和分辨率变化时记录真实画幅，空尺寸和纯音频不能抹掉历史结果。
@@ -350,6 +359,7 @@ class PlaybackService : MediaSessionService(), Player.Listener {
         sample()
         tracker.close()
         scope.cancel()
+        memory.opened.invalidate()
         player.removeListener(this)
         sleepFade.restore()?.let { player.volume = it }
         session.release()

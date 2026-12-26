@@ -119,13 +119,14 @@ internal class PlaybackDataSource(
             catch (_: IOException) { upstream.close() }
             catch (_: SecurityException) { upstream.close() }
         }
+        // 旧索引不保证文件仍在。仅在网络源确实打开后才允许上报听音。
+        opened.invalidate(path)
         if (uri.authority == "offline") throw OfflineMissing()
-        opened.opened(path, null)
         val user = owner()
         val cached = link?.takeIf { dataSpec.position > 0 && it.path == path && it.owner == user &&
             SystemClock.elapsedRealtime() - it.created in 0 until 60_000L }
         if (cached != null) {
-            try { return openLink(dataSpec, cached) }
+            try { return openLink(dataSpec, cached).also { opened.opened(path, null) } }
             catch (e: HttpDataSource.InvalidResponseCodeException) {
                 if (e.responseCode != 401 && e.responseCode != 403) throw e
                 close()
@@ -140,12 +141,13 @@ internal class PlaybackDataSource(
         if (owner() != user) throw IOException("账号已变更，请重新播放")
         if (path.endsWith(".m3u8", true) && !protected(path)) {
             dev.asmrmoon.data.cache.mediaVersion(user, path, source)?.let {
-                return playlist(dataSpec.withUri(url.toUri()), user, it)
+                return playlist(dataSpec.withUri(url.toUri()), user, it).also { opened.opened(path, null) }
             }
         }
         val key = if (protected(path)) null else dev.asmrmoon.data.cache.mediaBlockKey(user, path, source)
         val resolved = Link(path, user, url, SystemClock.elapsedRealtime(), key)
         val size = openLink(dataSpec, resolved)
+        opened.opened(path, null)
         link = resolved
         return size
     }

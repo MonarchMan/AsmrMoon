@@ -252,9 +252,9 @@ private fun DownloadsContent(shell: Shell, folder: String, columns: Int) {
                         Column(Modifier.weight(1f).clickable { open() }.padding(vertical = 6.dp),
                             horizontalAlignment = Alignment.CenterHorizontally) {
                             Box(Modifier.fillMaxWidth().aspectRatio(1f), contentAlignment = Alignment.Center) {
-                                MoonArt(entry, Modifier.fillMaxSize())
+                                MoonArt(entry, Modifier.fillMaxSize(), cachedOnly = true)
                                 Box(Modifier.align(Alignment.TopEnd)) {
-                                    ResourceMenu(shell, entry, playable, placement = MenuPlacement.CORNER)
+                                    ResourceMenu(shell, entry, playable, placement = MenuPlacement.CORNER, localOnly = true)
                                 }
                             }
                             NameText(file.name)
@@ -263,13 +263,13 @@ private fun DownloadsContent(shell: Shell, folder: String, columns: Int) {
                     } else {
                         Row(Modifier.weight(1f).clickable { open() }.heightIn(min = 66.dp),
                             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            if (entry == null) MenuIcon(Icons.Rounded.Description, skyTint) else MoonArt(entry, Modifier.size(46.dp))
+                            if (entry == null) MenuIcon(Icons.Rounded.Description, skyTint) else MoonArt(entry, Modifier.size(46.dp), cachedOnly = true)
                             Column(Modifier.weight(1f)) {
                                 NameText(file.name)
                                 Label(size)
                             }
                             if (selecting) Checkbox(file.path in selected, null)
-                            else if (entry != null) ResourceMenu(shell, entry, playable)
+                            else if (entry != null) ResourceMenu(shell, entry, playable, localOnly = true)
                             else Glyph(Icons.Rounded.Share, "分享文件") { shareDownload(context, file) }
                         }
                     }

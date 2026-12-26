@@ -39,11 +39,22 @@ internal fun sameQueue(request: List<String>, live: List<String>, original: List
 /** 在线与纯离线约束不能互换。仅比较实际打开过的目标文件，下载兄弟项不影响当前缓冲。 */
 internal class OpenedSources {
     private val revisions = linkedMapOf<String, String?>()
+    private val sources = kotlinx.coroutines.flow.MutableStateFlow<Map<String, Boolean>>(emptyMap())
+    /** 只公布成功打开的来源。true 为本地，false 为在线，未知或已失效时没有条目。 */
+    val local: kotlinx.coroutines.flow.StateFlow<Map<String, Boolean>> = sources
+
+    @Synchronized fun invalidate(path: String? = null) {
+        if (path == null) revisions.clear()
+        else if (path in revisions) revisions.remove(path)
+        else return
+        sources.value = revisions.mapValues { it.value != null }
+    }
 
     @Synchronized fun opened(path: String, uri: String?) {
         revisions.remove(path)
         revisions[path] = uri
         if (revisions.size > 32) revisions.remove(revisions.keys.first())
+        sources.value = revisions.mapValues { it.value != null }
     }
 
     @Synchronized fun unchanged(path: String, uri: String?) =

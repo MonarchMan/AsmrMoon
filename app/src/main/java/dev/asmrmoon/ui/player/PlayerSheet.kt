@@ -252,7 +252,7 @@ internal fun QueueContent(shell: Shell, compact: Boolean = false, save: (@Compos
                 Row(Modifier.weight(1f).clickable(enabled = drag.active == null) { player.jump(index); close() }
                     .heightIn(min = if (compact) 48.dp else 64.dp).padding(start = 10.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    if (!compact) MoonArt(entry, Modifier.size(44.dp))
+                    if (!compact) MoonArt(entry, Modifier.size(44.dp), cachedOnly = player.localOnly(path))
                     Column(Modifier.weight(1f)) {
                         NameText(entry.title, color = if (current) colors.primary else colors.onSurface,
                             previewOnHold = !moving)

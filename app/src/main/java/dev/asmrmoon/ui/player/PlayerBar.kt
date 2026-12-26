@@ -222,7 +222,8 @@ internal fun MiniPlayer(shell: Shell, item: MediaEntry, compact: Boolean = false
             Row(Modifier.weight(1f).clickable { shell.ui.expanded = true }.padding(vertical = if (compact) 5.dp else 9.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Crossfade(item, Modifier.size(if (compact) 40.dp else 44.dp).coverAnchor(mini = true), animationSpec = tween(180), label = "迷你封面") {
-                    MoonArt(it.takeUnless { track -> track.kind == MediaType.AUDIO }, Modifier.fillMaxSize())
+                    MoonArt(it.takeUnless { track -> track.kind == MediaType.AUDIO }, Modifier.fillMaxSize(),
+                        cachedOnly = shell.vm.player.localOnly(it.path))
                 }
                 Column(Modifier.weight(1f)) {
                     Crossfade(item.title, animationSpec = tween(160), label = "迷你标题") {
@@ -427,8 +428,9 @@ internal fun FullPlayer(shell: Shell, item: MediaEntry, progress: State<Float>, 
                                     fontSize = if (landscape) 18.sp else 24.sp,
                                     lineHeight = if (landscape) 23.sp else 30.sp,
                                     fontWeight = FontWeight.Bold)
-                                val saved by shell.vm.offline.collectAsStateWithLifecycle()
-                                if (item.path in saved) Text("本地播放", style = MaterialTheme.typography.labelSmall, color = colors.primary)
+                                val sources by shell.vm.player.openedSources.collectAsStateWithLifecycle()
+                                if (sources[item.path] == true && state.error == null)
+                                    Text("本地播放", style = MaterialTheme.typography.labelSmall, color = colors.primary)
                                 if (author != null) NameText(author.name + " ›", Modifier.clickable { shell.folder(author) }.padding(vertical = if (landscape) 2.dp else 6.dp),
                                     fontSize = if (landscape) 13.sp else androidx.compose.ui.unit.TextUnit.Unspecified,
                                     lineHeight = if (landscape) 17.sp else androidx.compose.ui.unit.TextUnit.Unspecified,

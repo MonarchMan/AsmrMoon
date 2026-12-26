@@ -13,6 +13,8 @@ internal class PlayerState(private val app: MoonApp, private val scope: Coroutin
     private val connection = PlaybackController(app)
 
     val playback = connection.state
+    val openedSources = app.memory.opened.local
+    fun localOnly(path: String) = app.memory.localOnly(path)
     internal fun videoRevision(path: String) = app.frames.revision(path)
 
     /** 只允许为当前作品补查。用户开始播放后由 Media3 读取数据，避免再开启独立的探测请求。 */
@@ -21,7 +23,7 @@ internal class PlayerState(private val app: MoonApp, private val scope: Coroutin
         if (state.path != item.path || owner != app.account.username.value) return null
         if (probe && (state.controller?.playbackState != androidx.media3.common.Player.STATE_IDLE ||
                 state.error != null || state.wantsPlay)) return null
-        return app.frames.aspect(item, owner, probe && item.path !in app.downloads.files.value)
+        return app.frames.aspect(item, owner, probe && !localOnly(item.path) && item.path !in app.downloads.files.value)
     }
 
     val options = app.preferences.options.stateIn(scope, SharingStarted.Eagerly, Options())
@@ -64,9 +66,9 @@ internal class PlayerState(private val app: MoonApp, private val scope: Coroutin
     fun setSleepFade(enabled: Boolean) = app.memory.setSleepFade(enabled)
     fun audioOnly(path: String) = app.memory.audioOnly(path)
     fun setAudioOnly(path: String, enabled: Boolean) = app.memory.setAudioOnly(path, enabled)
-    fun append(entry: MediaEntry) = connection.append(entry)
+    fun append(entry: MediaEntry, localOnly: Boolean) = connection.append(entry, localOnly)
     fun appendAll(items: List<MediaEntry>) = connection.appendAll(items)
-    fun playNext(entry: MediaEntry) = connection.playNext(entry)
+    fun playNext(entry: MediaEntry, localOnly: Boolean) = connection.playNext(entry, localOnly)
     fun move(from: Int, to: Int) = connection.move(from, to)
     fun remove(path: String) = connection.remove(path)
     fun restore(path: String, index: Int) = connection.restore(path, index)

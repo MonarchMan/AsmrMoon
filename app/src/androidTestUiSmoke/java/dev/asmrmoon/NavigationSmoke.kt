@@ -54,6 +54,7 @@ class NavigationSmoke : Instrumentation() {
                     app.verifyDownloads()
                     if (stage == null) exerciseApp() else retention(app)
                 }
+                "2" -> offlineQueue(app)
                 else -> error("未知验收阶段")
             }
             sendStatus(0, report)
@@ -76,6 +77,64 @@ class NavigationSmoke : Instrumentation() {
             "am start -W -f 0x10008000 -n dev.asmrmoon.uitest/dev.asmrmoon.MainActivity")
         android.os.ParcelFileDescriptor.AutoCloseInputStream(launch).use { it.readBytes() }
         expect("睡眠定时")
+    }
+
+    /** 通过真实会话对比普通入口与离线菜单，避免播放测试改写正常应用队列。 */
+    private fun withController(block: (MediaController) -> Unit) {
+        val token = SessionToken(targetContext, ComponentName(targetContext, PlaybackService::class.java))
+        val controller = MediaController.Builder(targetContext, token)
+            .setApplicationLooper(android.os.Looper.getMainLooper()).buildAsync().get(10, TimeUnit.SECONDS)
+        try { block(controller) } finally {
+            runOnMainSync { controller.pause(); controller.stop(); controller.clearMediaItems(); controller.release() }
+        }
+    }
+
+    /** 1、菜单追加和插队都收紧同路径约束。2、移走文件后仅在线入口允许回退。 */
+    private fun offlineQueue(app: SmokeApp) {
+        launchFixture()
+        withController { player ->
+            runOnMainSync { player.pause(); player.stop(); player.clearMediaItems() }
+            tap("我的")
+            val file = app.localSample()
+            try {
+                tap("本地下载")
+                expect("testSample.wav")
+                tap("更多操作")
+                tap("加入队列")
+                awaitPlayer("追加离线项") { player.mediaItemCount == 1 && app.localQueue() }
+                runOnMainSync {
+                    player.setMediaItems(listOf(queueItem("/samples/a.wav"), queueItem(app.samplePath)), 0, 0L)
+                }
+                awaitPlayer("重置为在线队列") { !app.localQueue() }
+                tap("更多操作")
+                tap("下一首播放")
+                awaitPlayer("同路径插队保留离线约束") { player.mediaItemCount == 2 && app.localQueue() }
+                runOnMainSync { player.removeMediaItem(0); player.prepare(); player.play() }
+                awaitPlayer("打开本机短样本") { player.isPlaying && player.duration == 30000L && app.source() == true && app.pressure() == 0 }
+                runOnMainSync { player.pause(); player.stop() }
+                val before = app.downloadsRead.get()
+                check(file.delete())
+                runOnMainSync { player.prepare(); player.play() }
+                awaitPlayer("离线缺失提示") { player.playerError != null }
+                check(app.downloadsRead.get() == before && app.source() == null)
+                runOnMainSync {
+                    player.setMediaItem(queueItem(app.samplePath))
+                    player.prepare()
+                    player.play()
+                }
+                awaitPlayer("旧索引在线回退并让行") {
+                    player.isPlaying && player.duration == 240000L && app.source() == false && app.pressure() == 1
+                }
+                runOnMainSync { player.pause(); player.stop(); player.clearMediaItems() }
+                app.localSample()
+                tap("更多操作")
+                tap("详情")
+                expect("作品详情")
+                tap("播放")
+                awaitPlayer("详情点播沿用离线入口") { player.isPlaying && player.duration == 30000L && app.localQueue() }
+                expect("本地播放")
+            } finally { file.delete(); app.removeSample() }
+        }
     }
 
     /** 验证退出清理转按天清理，即使统计为空也必须先确认。 */

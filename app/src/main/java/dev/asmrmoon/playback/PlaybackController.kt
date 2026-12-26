@@ -89,8 +89,25 @@ class PlaybackController(private val app: MoonApp) : Player.Listener {
     }
 
     /** 追加逻辑路径，空队列只建立时间线，已有会话保留播放状态与当前位置。 */
-    fun append(entry: MediaEntry): Boolean {
-        return appendAll(listOf(entry)) > 0
+    fun append(entry: MediaEntry, localOnly: Boolean): Boolean {
+        if (!localOnly) return appendAll(listOf(entry)) > 0
+        val player = state.value.controller ?: return false
+        val index = indexOf(player, entry.path)
+        if (index >= 0) {
+            requireOffline(player, index, entry.path)
+            return false
+        }
+        if (player.mediaItemCount == 0) player.pause()
+        player.addMediaItem(queueItem(entry.path, true))
+        return true
+    }
+
+    /** 同路径去重只收紧来源约束。替换正在播放的来源时保留位置和暂停意图。 */
+    private fun requireOffline(player: Player, index: Int, path: String) {
+        if (app.memory.localOnly(path)) return
+        val position = player.currentPosition.takeIf { index == player.currentMediaItemIndex }
+        player.replaceMediaItem(index, queueItem(path, true))
+        if (position != null) player.seekTo(index, position)
     }
 
     /** 依照屏幕顺序一次追加，不重复加入已有条目或改变当前曲目。 */
@@ -105,14 +122,15 @@ class PlaybackController(private val app: MoonApp) : Player.Listener {
     }
 
     /** 移动已有条目或插入新作品，不打断当前播放或丢弃原离线来源。 */
-    fun playNext(entry: MediaEntry): Boolean {
+    fun playNext(entry: MediaEntry, localOnly: Boolean): Boolean {
         val player = state.value.controller ?: return false
-        if (player.mediaItemCount == 0) return append(entry)
+        if (player.mediaItemCount == 0) return append(entry, localOnly)
         val current = player.currentMediaItemIndex
         val from = indexOf(player, entry.path)
+        if (localOnly && from >= 0) requireOffline(player, from, entry.path)
         if (current == from) return false
         val target = nextSlot(current, from)
-        if (from < 0) player.addMediaItem(target, queueItem(entry.path))
+        if (from < 0) player.addMediaItem(target, queueItem(entry.path, localOnly))
         else if (from != target) player.moveMediaItem(from, target)
         return true
     }

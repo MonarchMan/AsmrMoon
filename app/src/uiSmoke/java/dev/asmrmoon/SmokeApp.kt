@@ -17,6 +17,25 @@ import java.util.concurrent.atomic.AtomicInteger
 
 /** UI 验收使用确定的访客目录。即便新增接口也不会透传到外网。 */
 class SmokeApp : MoonApp() {
+    /** 为本地播放验收写入可移走的短音频。站点替身为 240 秒，两者可以独立辨别。 */
+    val samplePath = "/samples/testSample.wav"
+    fun localSample() = runBlocking {
+        check(packageName == "dev.asmrmoon.uitest")
+        val file = java.io.File(filesDir, "offline/testSample.wav")
+        file.parentFile!!.mkdirs()
+        file.writeBytes(silence(30))
+        val uri = androidx.core.content.FileProvider.getUriForFile(this@SmokeApp, "$packageName.downloads", file)
+        library.offline().save(listOf(dev.asmrmoon.data.local.entity.Offline(samplePath, uri.toString(),
+            file.name, file.length(), System.currentTimeMillis(), "", file.absolutePath)))
+        file
+    }
+
+    fun removeSample() = runBlocking {
+        library.offline().find(samplePath)?.let { library.offline().remove(it) }
+    }
+    fun localQueue() = memory.localOnly(samplePath)
+    fun source() = memory.opened.local.value[samplePath]
+    fun pressure() = playbackPressure.value
     /** 仅隔离包使用，验证切换清理触发条件时的取消与二次确认。 */
     fun retention(days: Int) = runBlocking { preferences.changeDownloads { it.copy(retentionDays = days) } }
     val shareRequests = AtomicInteger()
