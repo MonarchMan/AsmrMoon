@@ -5,6 +5,12 @@ import dev.asmrmoon.data.local.SessionStore
 import dev.asmrmoon.data.remote.NetworkClient
 import dev.asmrmoon.data.remote.SiteError
 import dev.asmrmoon.data.remote.dto.FileRequest
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
@@ -213,5 +219,117 @@ class AccountRepositoryTest {
         server.enqueue(MockResponse().setResponseCode(503))
         assertThrows(retrofit2.HttpException::class.java) { runBlocking { session.logout() } }
         assertNull(store.value)
+    }
+
+    /** 冷启动遇到异常 JSON 后可以重试，已核验的身份不会因暂时故障退回占位名。 */
+    @Test fun restoreKeepsCredentialsOnMalformedOrTransientResponses() = runBlocking {
+        store.value = "persisted"
+        enqueue("""{"code":200,"data":[]}""")
+        session.restore()
+        assertEquals("已保存的账号", session.username.value)
+        assertEquals("persisted", store.value)
+        enqueue(me)
+        session.restore()
+        for (raw in listOf("<html>", "null", """{"code":500}""", """{"code":403}""",
+            """{"code":200,"data":{}}""", """{"code":200,"data":{"username":" "}}""")) {
+            enqueue(raw)
+            session.restore()
+            assertEquals("test", session.username.value)
+            assertEquals("persisted", store.value)
+        }
+        server.enqueue(MockResponse().setResponseCode(503))
+        session.restore()
+        assertEquals("test", session.username.value)
+        assertEquals("persisted", store.value)
+    }
+
+    /** 主动登录未核验通过时，即便服务器在核验时轮换了令牌也要回滚。 */
+    @Test fun malformedNewLoginRollsBackRotatedCandidate() {
+        enqueue(ok)
+        server.enqueue(MockResponse().setHeader("x-auth-token", "replacement").setBody("""{"code":200,"data":[]}"""))
+        assertThrows(com.google.gson.JsonParseException::class.java) {
+            runBlocking { session.login("test", "example", "") }
+        }
+        assertNull(store.value)
+        assertNull(session.username.value)
+    }
+
+    /** 明确的身份失效应同时撤销凭据和身份，包括同一响应中的轮换。 */
+    @Test fun definitiveIdentityFailureClearsOnlyTheVerifiedSession() = runBlocking {
+        for (body in listOf("""{"code":401}""", """{"code":403,"message":"session inactive"}""",
+            """{"code":200,"data":{"username":"guest"}}""",
+            """{"code":200,"data":{"username":"test","disabled":true}}""")) {
+            enqueue(ok)
+            enqueue(me)
+            session.login("test", "example", "")
+            server.enqueue(MockResponse().setHeader("x-auth-token", "replacement").setBody(body))
+            session.restore()
+            assertNull(session.username.value)
+            assertNull(store.value)
+        }
+    }
+
+    /** 通过两个闩锁确定先后顺序，分别模拟发出前排队、发出后迟到。 */
+    private suspend fun withDelayedRestore(response: MockResponse?, change: suspend (AccountRepository) -> Unit) =
+        coroutineScope {
+            val ready = CountDownLatch(1)
+            val resume = CountDownLatch(1)
+            val first = AtomicBoolean(true)
+            fun delayFirst() {
+                if (first.compareAndSet(true, false)) {
+                    ready.countDown()
+                    check(resume.await(10, TimeUnit.SECONDS))
+                }
+            }
+            val builder = client.newBuilder()
+            if (response == null) builder.addInterceptor { chain ->
+                delayFirst()
+                chain.proceed(chain.request())
+            } else {
+                server.enqueue(response)
+                builder.addNetworkInterceptor { chain -> chain.proceed(chain.request()).also { delayFirst() } }
+            }
+            store.value = "test-token"
+            val account = AccountRepository(builder.build(), store, server.url("/").toString())
+            val pending = async(Dispatchers.IO) { account.restore() }
+            try {
+                assertTrue(ready.await(10, TimeUnit.SECONDS))
+                change(account)
+            } finally {
+                resume.countDown()
+            }
+            pending.await()
+            account
+        }
+
+    /** 新登录即使碰巧重用了相同令牌，旧身份、轮换头及失效通知也都无效。 */
+    @Test fun delayedRestoreCannotReplaceOrClearNextAccount() = runBlocking {
+        for (response in listOf(null, MockResponse().setBody(me).setHeader("x-auth-token", "stale"),
+            MockResponse().setBody("""{"code":401}"""), MockResponse().setResponseCode(401),
+            MockResponse().setBody("""{"code":200,"data":[]}"""))) {
+            val before = server.requestCount
+            val account = withDelayedRestore(response) {
+                enqueue("""{"code":200}""")
+                it.logout()
+                enqueue(ok)
+                enqueue(me.replace("test", "new"))
+                it.login("new", "example", "")
+            }
+            assertEquals("new", account.username.value)
+            assertEquals("test-token", store.value)
+            assertEquals(before + if (response == null) 3 else 4, server.requestCount)
+        }
+    }
+
+    /** 同一登录期间，先到的轮换已使并发请求携带的旧令牌失去清理权限。 */
+    @Test fun lateInvalidationCannotEraseAlreadyRotatedToken() = runBlocking {
+        for (response in listOf(MockResponse().setBody("""{"code":401}"""), MockResponse().setResponseCode(401))) {
+            val account = withDelayedRestore(response) {
+                server.enqueue(MockResponse().setHeader("x-auth-token", "fresh").setBody(me))
+                it.restore()
+            }
+            assertEquals("test", account.username.value)
+            assertEquals("fresh", store.value)
+        }
     }
 }

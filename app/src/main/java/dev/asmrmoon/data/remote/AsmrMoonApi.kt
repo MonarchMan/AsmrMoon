@@ -40,6 +40,10 @@ import retrofit2.http.Body
 import retrofit2.http.GET
 import retrofit2.http.POST
 import retrofit2.http.Query
+import retrofit2.http.Tag
+
+/** 仅供本地拦截器核对身份。标记不包含令牌，不作为请求头、查询参数或正文发送。 */
+class IdentityCheck internal constructor(internal val generation: Long, internal var revision: Long)
 
 interface AsmrMoonApi {
     @POST("api/moonchat/ticket")
@@ -106,7 +110,7 @@ interface AsmrMoonApi {
         @Query("code") code: String): retrofit2.Response<okhttp3.ResponseBody>
 
     @GET("api/me")
-    suspend fun me(): ResponseBody<Account>
+    suspend fun me(@Tag check: IdentityCheck? = null): ResponseBody<Account>
 
     @GET("api/me/sessions")
     suspend fun sessions(): ResponseBody<List<RemoteSession>>

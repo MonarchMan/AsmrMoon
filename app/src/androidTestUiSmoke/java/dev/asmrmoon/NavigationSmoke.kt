@@ -56,6 +56,10 @@ class NavigationSmoke : Instrumentation() {
                 }
                 "2" -> offlineQueue(app)
                 "3" -> endOfTrack(app)
+                "4" -> {
+                    step = "验证身份恢复异常与跨会话迟到响应"
+                    verifyAccountRecovery()
+                }
                 else -> error("未知验收阶段")
             }
             sendStatus(0, report)
