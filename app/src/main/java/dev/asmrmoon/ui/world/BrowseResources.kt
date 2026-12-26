@@ -56,7 +56,9 @@ internal fun BrowseResources(
         else shell.ui.message(entry.restriction?.message() ?: "资源已失效")
     }
     val root = !search && folder.path == "/"
-    val author = !search && authorOf(folder) == folder
+    // 作者主页和各级子目录都不重复列出作者，只有主页展示头图。搜索结果仍保留来源路径。
+    val directoryAuthor = if (search) null else authorOf(folder)
+    val author = directoryAuthor == folder
     LaunchedEffect(state.page) { if (state.page > 0) shell.vm.fetchArtwork() }
     val filters = remember(state.entries) { mediaFilters(state.entries) }
     LaunchedEffect(model, filters, state.page) {
@@ -123,7 +125,7 @@ internal fun BrowseResources(
                         }
                         if (!inline && filters.isNotEmpty()) picker()
                     } } else if (root && rows.isNotEmpty()) item { BrowseChrome(!selecting) { Section("资源目录") } }
-                    resources(rows, shell, columns, showAuthor = !author, grouped = root,
+                    resources(rows, shell, columns, showAuthor = directoryAuthor == null, grouped = root,
                         selection = selection, onSelect = ::beginSelection) { row ->
                         if (search) row.path.substringBeforeLast('/') else null
                     }

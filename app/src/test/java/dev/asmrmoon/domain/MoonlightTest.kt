@@ -65,6 +65,10 @@ class MoonlightTest {
     }
 
     @Test fun artistUsesCategoryAndAuthorOnly() {
+        // 作者页与深层目录属于同一作者，只有作者页本身与作者路径相等。
+        assertEquals(folder, authorOf(folder))
+        assertEquals(folder, authorOf(MediaEntry("/中文音声/青屿/系列", MediaType.FOLDER)))
+        assertEquals(folder, authorOf(MediaEntry("/中文音声/青屿/系列/第一季", MediaType.FOLDER)))
         assertEquals(folder, authorOf(audio))
         assertEquals(folder, authorOf(MediaEntry("/中文音声/青屿/系列/雨.flac", MediaType.AUDIO)))
         assertNull(authorOf(MediaEntry("/中文音声/雨.flac", MediaType.AUDIO)))

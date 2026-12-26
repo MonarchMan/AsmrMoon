@@ -367,6 +367,10 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, inboxRequest: B
     // NavHost 使用独立的返回分发器。详情可见或正在退场时，禁止下层目录消费同一次手势。
     val browsing = !full && !playerMotion.currentState && overlay == null && pages.currentState == null &&
         ui.actions == null && ui.panel == null
+    // 最先注册兜底回调，让目录、弹层和播放器优先处理自己的返回。
+    RootExitHandler(browsing && tab == 0 && root && !pip && ui.accessRequest == null, notices) {
+        activity.moveTaskToBack(true)
+    }
     val browseBack = rememberNavigationEventDispatcherOwner(enabled = browsing)
     BackHandler(browsing && tab != 0 && root) { switch(0) }
     BackHandler((!full && playerMotion.currentState || overlay == null && pages.currentState != null) && ui.panel == null) { }

@@ -2,7 +2,6 @@ package dev.asmrmoon
 
 import android.content.Intent
 import android.os.Bundle
-import androidx.activity.addCallback
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -85,8 +84,6 @@ class MoonActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         smallWindow.value = isInPictureInPictureMode
-        // 导航栈、详情和播放层先处理返回。根页返回时退到桌面，不露出下层的任务入口。
-        onBackPressedDispatcher.addCallback(this) { moveTaskToBack(true) }
         expand.value = savedInstanceState == null && intent.action == MainActivity.SHOW_PLAYER
         inbox.value = savedInstanceState == null && intent.action == MainActivity.SHOW_INBOX
         if (savedInstanceState == null) route(intent)
