@@ -11,6 +11,10 @@ import java.util.concurrent.ExecutionException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
+/** 缓冲时允许取消播放，已停止或播放结束时即便有旧播放意图也应显示播放键。 */
+internal fun Player.wantsPlayback() = playWhenReady && playerError == null &&
+    (playbackState == Player.STATE_READY || playbackState == Player.STATE_BUFFERING)
+
 class PlaybackController(private val app: MoonApp) : Player.Listener {
     private val mutable = MutableStateFlow(PlaybackState())
     val state = mutable.asStateFlow()
@@ -53,7 +57,7 @@ class PlaybackController(private val app: MoonApp) : Player.Listener {
             // 单条队列仍可自动重播，但没有其他作品可手动切换，保留按钮禁用和滑动回弹。
             previous = if (player.mediaItemCount > 1) player.previousMediaItemIndex else C.INDEX_UNSET,
             next = if (player.mediaItemCount > 1) player.nextMediaItemIndex else C.INDEX_UNSET,
-            wantsPlay = player.playWhenReady && player.playbackState != Player.STATE_ENDED && player.playerError == null,
+            wantsPlay = player.wantsPlayback(),
             seekable = player.isCurrentMediaItemSeekable,
             videoAspect = if (videoReady) player.videoSize.let {
                 videoAspectRatio(it.width, it.height, it.pixelWidthHeightRatio)
@@ -78,7 +82,7 @@ class PlaybackController(private val app: MoonApp) : Player.Listener {
             if (actual >= 0) { jump(actual); return }
         }
         val position = if (fromStart) 0L
-        else if (player.currentMediaItem?.mediaId == entry.path && player.playbackState != Player.STATE_ENDED) {
+        else if (player.currentMediaItem?.mediaId == entry.path && !app.memory.finished(player)) {
             player.currentPosition
         } else app.memory.position(entry.path)
         removed = null
@@ -169,7 +173,7 @@ class PlaybackController(private val app: MoonApp) : Player.Listener {
         if (index !in 0 until player.mediaItemCount) return
         if (index != player.currentMediaItemIndex) {
             player.seekTo(index, app.memory.position(player.getMediaItemAt(index).mediaId))
-        } else if (player.playbackState == Player.STATE_ENDED) {
+        } else if (app.memory.finished(player)) {
             player.seekToDefaultPosition()
         }
         if (player.playbackState == Player.STATE_IDLE) player.prepare()

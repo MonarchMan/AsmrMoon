@@ -129,8 +129,7 @@ internal class Shell(val vm: MoonViewModel, val nav: NavHostController, val play
     }
     fun toggle() {
         val p = playback.controller ?: return
-        if (playback.error == null && p.playWhenReady && p.playbackState != androidx.media3.common.Player.STATE_ENDED)
-            p.pause() else vm.player.jump(playback.index)
+        if (playback.wantsPlay) p.pause() else vm.player.jump(playback.index)
     }
     fun back() { nav.popBackStack() }
     fun panel(value: Panel) { ui.panel = value }

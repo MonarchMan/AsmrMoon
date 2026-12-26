@@ -55,6 +55,7 @@ class NavigationSmoke : Instrumentation() {
                     if (stage == null) exerciseApp() else retention(app)
                 }
                 "2" -> offlineQueue(app)
+                "3" -> endOfTrack(app)
                 else -> error("未知验收阶段")
             }
             sendStatus(0, report)
@@ -134,6 +135,45 @@ class NavigationSmoke : Instrumentation() {
                 awaitPlayer("详情点播沿用离线入口") { player.isPlaying && player.duration == 30000L && app.localQueue() }
                 expect("本地播放")
             } finally { file.delete(); app.removeSample() }
+        }
+    }
+
+    /** 用同一段静音跨越曲末，分别验证手动暂停、定时结束和停止后的单击恢复。 */
+    private fun endOfTrack(app: SmokeApp) {
+        launchFixture()
+        val path = "/samples/end.wav"
+        val timer = app.memory.timer
+        withController { player ->
+            runOnMainSync {
+                player.pause()
+                player.setMediaItems(listOf(queueItem(path), queueItem("/samples/next.wav")), 0, 0L)
+                player.prepare()
+            }
+            awaitPlayer("等待曲目可定位") { player.duration > 5000 && player.isCurrentMediaItemSeekable }
+            runOnMainSync { player.seekTo(player.duration - 1800) }
+            awaitPlayer("手动停在结尾附近仍保留断点") { app.memory.position(path) > 235000 }
+            repeat(2) { pass ->
+                timer.value = dev.asmrmoon.playback.SleepTimer.EndOfTrack
+                SystemClock.sleep(350)
+                runOnMainSync { player.seekTo(player.duration - 1600); player.play() }
+                awaitPlayer("静音样本正在播放") { player.isPlaying }
+                awaitPlayer("曲末定时清零") {
+                    !player.playWhenReady && timer.value == dev.asmrmoon.playback.SleepTimer.Off &&
+                        player.currentMediaItemIndex == 0 && app.memory.position(path) == 0L
+                }
+                if (pass == 0) {
+                    runOnMainSync { player.seekTo(8000L) }
+                    awaitPlayer("回拖恢复断点写入") { app.memory.position(path) in 7900L..8100L }
+                }
+            }
+            runOnMainSync { player.seekTo(1, 0L) }
+            awaitPlayer("切歌后旧断点不回写") { player.currentMediaItemIndex == 1 && app.memory.position(path) == 0L }
+            runOnMainSync { player.seekTo(0, app.memory.position(path)); player.play() }
+            awaitPlayer("重播从头开始") { player.isPlaying && player.currentMediaItemIndex == 0 && player.currentPosition in 100..3000 }
+            runOnMainSync { player.stop() }
+            awaitPlayer("停止后进入空闲") { player.playbackState == androidx.media3.common.Player.STATE_IDLE }
+            tap("播放")
+            awaitPlayer("单击重新准备并播放") { player.isPlaying }
         }
     }
 

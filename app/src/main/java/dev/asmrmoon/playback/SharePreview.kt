@@ -21,11 +21,12 @@ import java.io.IOException
 internal const val PREVIEW_ID = "moon:share-preview"
 
 /** 保留原始 MediaItem，避免从控制器回读时丢失离线来源和字幕配置。 */
-private class SavedQueue(player: Player, val timer: SleepTimer) {
+private class SavedQueue(player: Player, memory: PlaybackMemory) {
+    val timer = memory.timer.value
     val items = List(player.mediaItemCount) { player.getMediaItemAt(it) }
     val index = player.currentMediaItemIndex
-    val position = if (player.playbackState == Player.STATE_ENDED) 0L else player.currentPosition
-    val resume = player.playWhenReady && player.playbackState in setOf(Player.STATE_READY, Player.STATE_BUFFERING)
+    val position = if (memory.finished(player)) 0L else player.currentPosition
+    val resume = player.wantsPlayback()
     val repeat = player.repeatMode
 }
 
@@ -38,7 +39,7 @@ internal suspend fun observePreview(player: ExoPlayer, memory: PlaybackMemory, h
             // 1、切换前持久化原会话。中途进程被终止时，仍能恢复旧队列。
             if (saved == null) {
                 memory.save(player, queueChanged = true)
-                saved = SavedQueue(player, memory.timer.value)
+                saved = SavedQueue(player, memory)
             }
             memory.error = null
             player.repeatMode = Player.REPEAT_MODE_OFF

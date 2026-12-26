@@ -111,6 +111,28 @@ class PlaybackMemory(context: Context) {
     }
     fun position(path: String) = prefs.getLong("position:$path", 0L)
 
+    // Media3 在曲末暂停时可能仍为 READY。只将本次播放标记为完成，避免靠剩余秒数猜测。
+    private var finishedPath: String? = null
+    internal fun finished(player: Player) = player.playbackState == Player.STATE_ENDED ||
+        (finishedPath != null && player.currentMediaItem?.mediaId == finishedPath)
+
+    /** 曲末暂停后，暂停、停止与退出时的快照均须保留零断点。 */
+    internal fun finish(path: String) {
+        if (path == PREVIEW_ID) return
+        finishedPath = path
+        mark(path, 0L, true)
+    }
+
+    /** 先保存离开前的位置，再解除本次完成标记。主动回拖后继续保存新断点。 */
+    internal fun discontinuity(previous: String?, current: String?, reason: Int, oldPosition: Long) {
+        val automatic = reason == Player.DISCONTINUITY_REASON_AUTO_TRANSITION
+        if (previous != null && (previous != current || automatic)) {
+            mark(previous, oldPosition, automatic || previous == finishedPath)
+        }
+        if (previous != current || automatic || reason == Player.DISCONTINUITY_REASON_SEEK ||
+            reason == Player.DISCONTINUITY_REASON_REMOVE) finishedPath = null
+    }
+
     fun mark(path: String, ms: Long, completed: Boolean = false) {
         if (path == PREVIEW_ID) return
         val value = savedPosition(ms, completed)
@@ -139,10 +161,12 @@ class PlaybackMemory(context: Context) {
                 snapshots.trySend(snapshot)
             }
         }
-        mark(path, player.currentPosition, player.playbackState == Player.STATE_ENDED)
+        if (player.playbackState == Player.STATE_ENDED) finish(path)
+        else mark(path, player.currentPosition, finished(player))
     }
 
     fun restore(player: Player) {
+        finishedPath = null
         val paths = latest?.order?.paths ?: storedStrings(prefs.getString("paths", null))?.mediaPaths().orEmpty()
         if (paths.isEmpty()) return
         val path = latest?.path ?: prefs.getString("current", null)

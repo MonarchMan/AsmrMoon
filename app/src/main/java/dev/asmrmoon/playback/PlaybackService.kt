@@ -281,6 +281,7 @@ class PlaybackService : MediaSessionService(), Player.Listener {
     override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
         if (!playWhenReady) pendingSkip?.cancel()
         if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM && player.currentMediaItem?.mediaId != PREVIEW_ID) {
+            player.currentMediaItem?.mediaId?.let(memory::finish)
             memory.timer.compareAndSet(SleepTimer.EndOfTrack, SleepTimer.Off)
         }
     }
@@ -300,9 +301,7 @@ class PlaybackService : MediaSessionService(), Player.Listener {
             else if (reason == Player.DISCONTINUITY_REASON_AUTO_TRANSITION) tracker.replay()
         }
         sample(true)
-        if (old.mediaItem?.mediaId != new.mediaItem?.mediaId || reason == Player.DISCONTINUITY_REASON_AUTO_TRANSITION) {
-            old.mediaItem?.let { memory.mark(it.mediaId, old.positionMs, reason == Player.DISCONTINUITY_REASON_AUTO_TRANSITION) }
-        }
+        memory.discontinuity(previous, new.mediaItem?.mediaId, reason, old.positionMs)
     }
 
     // 加载出时长、刷新 HLS 清单均不会改变队列成员。
