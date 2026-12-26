@@ -261,7 +261,7 @@ internal class OfflineLibrary(
             marker.delete()
             return false
         }
-        val public = if (row.storage.isEmpty() || record.previous?.storage == "") destination.publishedUris() else emptySet()
+        val public = if (row.storage.isEmpty()) destination.publishedUris() else emptySet()
         if (!committed) {
             if (row.storage.isNotEmpty() && !File(row.storage).canonicalFile.startsWith(root.canonicalFile)) return false
             if (!row.isIntact { uri, size -> uri in public && destination.readable(uri.toUri(), size) }) {
@@ -270,15 +270,15 @@ internal class OfflineLibrary(
             }
             dao.publish(record.task, row)
         }
-        cleanupPublication(record, public)
+        cleanupPublication(record)
         return true
     }
 
     /** 3.b、只在索引已提交后清理原副本，系统文件需仍位于本应用的下载区域。 */
-    private fun cleanupPublication(record: Publication, public: Set<String>) {
+    private fun cleanupPublication(record: Publication) {
         folders?.include(record.next)
         val old = record.previous
-        if (old != null && old.uri != record.next.uri && (old.storage.isNotEmpty() || old.uri in public)) {
+        if (old != null && old.uri != record.next.uri) {
             runCatching { removeFile(old) }.onFailure { app.downloadNotices.tryEmit("更新完成，旧文件未能清理") }
         }
         checkpoints.discard(WorkKey(record.task, record.next.path))
@@ -384,7 +384,7 @@ internal class OfflineLibrary(
                     runCatching { removeFile(publication.next) }.onSuccess { marker.delete() }
                     throw e
                 }
-                cleanupPublication(publication, public)
+                cleanupPublication(publication)
             }
         }
     }
@@ -392,7 +392,7 @@ internal class OfflineLibrary(
     /** 5、私有 HLS 使用独立作品目录，即使分片已损坏也能移除残留，不波及兄弟文件。 */
     private fun removeFile(row: Offline) {
         if (row.storage.isEmpty()) {
-            if (app.contentResolver.delete(row.uri.toUri(), null, null) == 0) throw ExportProblem("文件已移动，请刷新")
+            if (!destination.deletePublished(row.uri.toUri())) throw ExportProblem("文件已移动或不可删除，请刷新")
             return
         }
         val file = File(row.storage)

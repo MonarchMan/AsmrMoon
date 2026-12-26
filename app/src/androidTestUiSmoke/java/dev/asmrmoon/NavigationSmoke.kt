@@ -23,9 +23,11 @@ import java.util.concurrent.TimeoutException
 class NavigationSmoke : Instrumentation() {
     private lateinit var automation: UiAutomation
     private var step = "验证测试环境"
+    private var stage: String? = null
 
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
+        stage = arguments?.getString("stage")
         start()
     }
 
@@ -45,9 +47,15 @@ class NavigationSmoke : Instrumentation() {
             check(targetContext.checkSelfPermission(Manifest.permission.INTERNET) == PackageManager.PERMISSION_DENIED)
             check(targetContext.applicationContext is SmokeApp)
             automation = requireNotNull(getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES))
-            step = "验证发布恢复、单项继续、目录汇总和增量修复"
-            (targetContext.applicationContext as SmokeApp).verifyDownloads()
-            exerciseApp()
+            val app = targetContext.applicationContext as SmokeApp
+            when (stage) {
+                null, "1" -> {
+                    step = "验证发布恢复、移动保护、目录汇总和增量修复"
+                    app.verifyDownloads()
+                    if (stage == null) exerciseApp() else retention(app)
+                }
+                else -> error("未知验收阶段")
+            }
             sendStatus(0, report)
             output.putString("stream", "\nASMRMOON_UI_OK\n")
         } catch (error: Throwable) {
@@ -60,15 +68,41 @@ class NavigationSmoke : Instrumentation() {
         }
     }
 
-    /** 从应用桌面入口开始，不读取或重置其他应用的数据。 */
-    private fun exerciseApp() {
-        // 1、世界进入混合层级，批量选择后第一次返回应退出多选并留在当前目录。
+    /** 分阶段验证均使用独立应用，从同一入口启动。 */
+    private fun launchFixture() {
         step = "启动独立测试应用"
         // 部分系统禁止后台测试进程直接拉起 Activity。由设备测试入口显式启动独立包。
         val launch = automation.executeShellCommand(
             "am start -W -f 0x10008000 -n dev.asmrmoon.uitest/dev.asmrmoon.MainActivity")
         android.os.ParcelFileDescriptor.AutoCloseInputStream(launch).use { it.readBytes() }
         expect("睡眠定时")
+    }
+
+    /** 验证退出清理转按天清理，即使统计为空也必须先确认。 */
+    private fun retention(app: SmokeApp) {
+        app.retention(0)
+        try {
+            launchFixture()
+            tap("我的")
+            tap("设置")
+            tap("下载设置与空间")
+            expect("退出后清理")
+            tap("暂停断点保留")
+            tap("1 天")
+            expect("缩短断点保留时间？")
+            tap("取消")
+            expect("退出后清理")
+            tap("暂停断点保留")
+            tap("1 天")
+            tap("确认")
+            expect("1 天")
+        } finally { app.retention(3) }
+    }
+
+    /** 从应用桌面入口开始，不读取或重置其他应用的数据。 */
+    private fun exerciseApp() {
+        // 1、世界进入混合层级，批量选择后第一次返回应退出多选并留在当前目录。
+        launchFixture()
         tap("世界")
         expect("搜索作品或作者")
         tap("回归目录")

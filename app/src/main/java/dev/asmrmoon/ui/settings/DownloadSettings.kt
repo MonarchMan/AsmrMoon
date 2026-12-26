@@ -23,6 +23,7 @@ import dev.asmrmoon.data.local.entity.Offline
 import dev.asmrmoon.data.repository.DownloadSpace
 import dev.asmrmoon.data.repository.SpaceGroup
 import dev.asmrmoon.data.local.preferences.retentionChoices
+import dev.asmrmoon.data.local.preferences.confirmRetentionChange
 import dev.asmrmoon.domain.authorOf
 import dev.asmrmoon.model.MediaType
 import dev.asmrmoon.ui.components.*
@@ -138,9 +139,12 @@ internal fun DownloadSettings(shell: Shell) {
                 SettingsChoice(Icons.Rounded.Timer, "暂停断点保留", retentionChoices, options.retentionDays,
                     { when (it) { 0 -> "退出后清理"; -1 -> "永久保留"; else -> "$it 天" } }) { days ->
                     val current = options.retentionDays
-                    val shorter = days >= 0 && (current == -1 || days < current)
-                    if (shorter && (space?.get(SpaceGroup.PAUSED) ?: 0L) > 0L) shorten = days
-                    else settings.changeDownloads { it.copy(retentionDays = days) }
+                    // 空间统计可能未就绪或已过期，不用它决定是否允许跳过确认。
+                    if (confirmRetentionChange(current, days)) shorten = days
+                    else settings.changeDownloads { stored ->
+                        // 偏好尚未回显或另一窗口刚改过策略时，也不能按旧界面跳过确认。
+                        if (confirmRetentionChange(stored.retentionDays, days)) stored else stored.copy(retentionDays = days)
+                    }
                 }
                 GroupDivider()
                 SettingsToggle(Icons.Rounded.NotificationsNone, "下载结果通知", options.notices, { enabled ->

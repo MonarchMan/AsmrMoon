@@ -50,6 +50,24 @@ internal class DownloadDestination(private val context: Context) {
             ?: throw IOException("无法读取下载文件")
     }
 
+    /** 系统移动文件可能保留原 URI。把归属约束交给同一次删除，避免查询与实际删除之间发生移动。 */
+    fun deletePublished(uri: Uri): Boolean {
+        val resolver = context.contentResolver
+        if (Build.VERSION.SDK_INT < 29) {
+            // 旧设备只允许删除应用专属下载目录内的普通文件。
+            val files = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)?.listFiles()
+                ?: throw IOException("下载存储不可用")
+            val file = files.firstOrNull { it.isFile && it.extension != "part" &&
+                FileProvider.getUriForFile(context, context.packageName + ".downloads", it) == uri } ?: return false
+            return file.delete()
+        }
+        val collection = MediaStore.Downloads.EXTERNAL_CONTENT_URI
+        val id = uri.lastPathSegment?.toLongOrNull() ?: return false
+        if (uri != ContentUris.withAppendedId(collection, id)) return false
+        return resolver.delete(collection, "_id = ? AND relative_path = ? AND is_pending = 0 AND owner_package_name = ?",
+            arrayOf(id.toString(), "$folder/", context.packageName)) == 1
+    }
+
     /** 2、增量下载前实际打开已登记的公共文件，避免只按索引跳过被删除或截断的内容。 */
     fun readable(uri: Uri, expected: Long): Boolean = try {
         context.contentResolver.openFileDescriptor(uri, "r")?.use { it.statSize == expected && expected > 0 } == true

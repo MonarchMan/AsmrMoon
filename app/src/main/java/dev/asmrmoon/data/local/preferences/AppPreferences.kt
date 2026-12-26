@@ -36,6 +36,10 @@ private val retentionKey = androidx.datastore.preferences.core.intPreferencesKey
 
 /** 0 表示下一次进程冷启动时清理，-1 表示不自动清理。未知偏好回退到三天。 */
 internal val retentionChoices = listOf(0, 1, 3, 7, 30, -1)
+
+/** 退出清理与按天过期的触发点不同，双向切换都可能提前丢弃进度。 */
+internal fun confirmRetentionChange(current: Int, next: Int): Boolean =
+    next != current && next != -1 && (current <= 0 || next < current)
 private fun Int?.retention() = this?.takeIf { it in retentionChoices } ?: 3
 
 /** 所有下载偏好必须一起读取，更新单个开关不会覆盖其他设置。 */

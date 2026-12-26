@@ -17,6 +17,8 @@ import java.util.concurrent.atomic.AtomicInteger
 
 /** UI 验收使用确定的访客目录。即便新增接口也不会透传到外网。 */
 class SmokeApp : MoonApp() {
+    /** 仅隔离包使用，验证切换清理触发条件时的取消与二次确认。 */
+    fun retention(days: Int) = runBlocking { preferences.changeDownloads { it.copy(retentionDays = days) } }
     val shareRequests = AtomicInteger()
     val streams = AtomicInteger()
     val downloadsRead = AtomicInteger()
