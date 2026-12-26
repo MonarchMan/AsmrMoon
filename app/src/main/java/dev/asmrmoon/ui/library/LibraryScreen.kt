@@ -25,7 +25,6 @@ import dev.asmrmoon.ui.components.resourceOpen
 import dev.asmrmoon.domain.orderDirectory
 import dev.asmrmoon.domain.authorOf
 import dev.asmrmoon.ui.components.PageList
-import dev.asmrmoon.ui.components.RememberGridAnchor
 import dev.asmrmoon.ui.components.RetryHint
 import dev.asmrmoon.ui.components.columnsFor
 import dev.asmrmoon.ui.components.resources
@@ -128,20 +127,33 @@ private fun LibraryContent(shell: Shell, type: String, favorites: List<MediaEntr
         text = { Text("仅移除本机播放记录，保留收藏和断点。") },
         confirmButton = { TextButton({ vm.library.clearRecent(); confirm = false }) { Text("清空") } },
         dismissButton = { TextButton({ confirm = false }) { Text("取消") } })
-    val list = rememberLazyListState()
-    val columns = if (ordering) 1 else columnsFor(shell, width)
+    val columns = if (ordering || authors) 1 else columnsFor(shell, width)
+    val author = vm.library.site.author
+    val selection = when {
+        authors -> "authors"
+        online -> "site/$ordering/$media/${author?.length}/$author/${folder?.path}"
+        else -> "local/$sort/$media/${folder?.path}"
+    }
+    val paths = remember(rows, authors, people) {
+        if (authors) people.orEmpty().map { it.author.orEmpty() } else rows.map { it.path }
+    }
+    // 输入内容不参与位置记忆，清空后回到原列表。尚未找到站点分组时不覆盖根层的位置。
+    val ready = when {
+        authors -> people != null
+        online -> site.pages > 0 && (!grouped || folder?.path == sitePath)
+        else -> keyword.isBlank()
+    }
+    val list = rememberLibraryList(user, selection.takeIf { ready }, paths,
+        if (online || type == "history") 1 else 2, columns)
     val drag = remember(ordering, rows) { FavoriteDrag() }
     FollowDrag(drag, list)
-    if (!authors) RememberGridAnchor(list, columns, if (online || type == "history") 1 else 2, rows.size)
     val groups = if (tree != null && grouped) ResourceGroups(tree, ::showGroup) else null
-    val selection = "$online/$authors/$sort/$media/${vm.library.site.author}/$ordering/${folder?.path}"
     val opacity = remember { Animatable(1f) }
     var previous by rememberSaveable { mutableStateOf(selection) }
     LaunchedEffect(selection) {
         if (previous != selection) {
             previous = selection
             opacity.snapTo(.35f)
-            list.scrollToItem(0)
             opacity.animateTo(1f, tween(160))
         }
     }
@@ -172,9 +184,10 @@ private fun LibraryContent(shell: Shell, type: String, favorites: List<MediaEntr
             if (canOrder && (ordering || source.size > 1))
                 TextButton({ ordering = !ordering }, enabled = !site.loading) { Text(if (ordering) "完成" else "排序") }
         }, list = list, onBack = ::back, refreshing = cloud && (if (authors) loadingPeople else site.loading && !site.paging), refresh = when {
-            !cloud || ordering -> null
+            !cloud -> null
             authors -> ({ updatePeople++ })
-            else -> ({ vm.library.site.load(true, sitePath) })
+            ordering && site.error == null && !site.loading -> null
+            else -> ({ vm.library.site.retryOrRefresh(sitePath) })
         }) {
             if (type != "history") item {
                 // 保留表头位置，输入时不让上一个标签的残边压在键盘与搜索框之间。
@@ -192,7 +205,8 @@ private fun LibraryContent(shell: Shell, type: String, favorites: List<MediaEntr
                                 Text("清除 · ${vm.library.site.author}", maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                     }
-                    if (ordering) Label("拖动左侧手柄调整顺序，点右侧箭头置顶", lines = 2)
+                    if (ordering) Label(if (site.error != null) "顺序待确认，请下拉重试" else
+                        "拖动左侧手柄调整顺序，点右侧箭头置顶", lines = 2)
                     else if (cloud && !authors) MediaPicker(media, ::select)
                 }
             }
@@ -215,7 +229,7 @@ private fun LibraryContent(shell: Shell, type: String, favorites: List<MediaEntr
                     else if (!loadingPeople && people?.isEmpty() == true) Label("暂无收藏作者")
                 }
             } else {
-                if (ordering) orderRows(rows, list, vm.library.site, drag)
+                if (ordering) orderRows(rows, list, vm.library.site, drag, !site.loading && site.error == null)
                 // 历史只显示有效断点。没有断点时也关闭列表行默认的作者副标题。
                 else resources(rows, shell, columns, cloud, showAuthor = type != "history", groups = groups,
                     rowModifier = Modifier.graphicsLayer { alpha = opacity.value }) { row ->

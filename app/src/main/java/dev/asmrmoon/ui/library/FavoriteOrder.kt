@@ -50,7 +50,8 @@ internal fun FollowDrag(drag: FavoriteDrag, list: LazyListState) {
 }
 
 /** 排序模式临时用单列，拖动手柄提供无障碍上下移动和置顶。 */
-internal fun LazyListScope.orderRows(rows: List<MediaEntry>, list: LazyListState, state: SiteState, drag: FavoriteDrag) {
+internal fun LazyListScope.orderRows(rows: List<MediaEntry>, list: LazyListState, state: SiteState, drag: FavoriteDrag,
+    enabled: Boolean) {
     itemsIndexed(rows, key = { _, row -> row.path }) { index, row ->
         val active = drag.moving == row.path
         // 跨屏拖动时避免起始行被 LazyColumn 回收，从而中断手势。
@@ -67,10 +68,11 @@ internal fun LazyListScope.orderRows(rows: List<MediaEntry>, list: LazyListState
             else -> color.surface
         }).heightIn(min = 68.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(48.dp).semantics {
-                customActions = listOfNotNull(
+                customActions = if (!enabled) emptyList() else listOfNotNull(
                     if (index > 0) CustomAccessibilityAction("上移") { state.move(row, -1, rows); true } else null,
                     if (index < rows.lastIndex) CustomAccessibilityAction("下移") { state.move(row, 1, rows); true } else null)
-            }.pointerInput(rows, drag) {
+            }.pointerInput(rows, drag, enabled) {
+                if (!enabled) return@pointerInput
                 detectDragGestures(onDragStart = {
                     val current = list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == row.path } ?: return@detectDragGestures
                     drag.moving = row.path
@@ -90,7 +92,7 @@ internal fun LazyListScope.orderRows(rows: List<MediaEntry>, list: LazyListState
             }
             NameText(row.name, Modifier.weight(1f))
             if (target && !active) Text("移到这里", color = color.primary)
-            Glyph(Icons.Rounded.VerticalAlignTop, "置顶", enabled = index != 0 && drag.moving == null) {
+            Glyph(Icons.Rounded.VerticalAlignTop, "置顶", enabled = enabled && index != 0 && drag.moving == null) {
                 state.move(row, -index, rows)
             }
         }

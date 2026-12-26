@@ -53,7 +53,7 @@ class SmokeApp : MoonApp() {
 
     /** 两页模拟收藏使用固定编号。首屏先出现子树，第二页才返回父目录和同前缀的独立作品。 */
     private class FavoriteGroups(val original: List<Favorite>, val grid: Boolean,
-        val destination: FavoriteDestination, now: Long) {
+        val destination: FavoriteDestination, now: Long, private val recovery: Boolean) {
         val parent = Favorite("/回归目录", MediaType.FOLDER, now)
         val rows = listOf(
             Favorite("/回归目录/专辑", MediaType.FOLDER, now - 1),
@@ -62,6 +62,13 @@ class SmokeApp : MoonApp() {
             parent,
             Favorite("/回归目录外/独立.mp3", MediaType.AUDIO, now - 4),
         )
+        // 恢复测试只扩展站点第二页，让末端分组在首屏不可见，不给本地数据库添加占位行。
+        val siteRows = if (!recovery) rows else rows + List(24) {
+            Favorite("/站点曲目/练习$it.mp3", MediaType.AUDIO, now - 5 - it)
+        } + listOf(
+            Favorite("/末尾分组", MediaType.FOLDER, now - 29),
+            Favorite("/末尾分组/林间风声.mp3", MediaType.AUDIO, now - 30),
+        )
         val removed = CopyOnWriteArrayList<String>()
         val cursors = CopyOnWriteArrayList<String>()
 
@@ -69,12 +76,16 @@ class SmokeApp : MoonApp() {
         fun page(cursor: String?): String {
             val range = when (cursor) {
                 "0" -> 0..2
-                "3" -> 3..4
+                "3" -> 3..siteRows.lastIndex
                 else -> throw IOException("未预置的收藏游标")
             }
+            // 失败请求也计入游标轨迹，从而区分「原页重试」和「从首屏重新加载」。
+            cursors.add(checkNotNull(cursor))
+            if (recovery && cursor == "3" && cursors.count { it == cursor } == 1)
+                throw IOException("第二页临时失败")
             val items = JSONArray()
             for (index in range) {
-                val item = rows[index]
+                val item = siteRows[index]
                 if (item.path in removed) continue
                 val type = when (item.kind) {
                     MediaType.FOLDER -> 1
@@ -83,7 +94,6 @@ class SmokeApp : MoonApp() {
                 }
                 items.put(JSONObject().put("id", index + 1).put("path", item.path).put("type", type))
             }
-            cursors.add(checkNotNull(cursor))
             return JSONObject().put("content", items).put("has_more", cursor == "0").toString()
         }
     }
@@ -91,16 +101,16 @@ class SmokeApp : MoonApp() {
     @Volatile private var favoriteGroups: FavoriteGroups? = null
     val removedSitePaths: List<String> get() = checkNotNull(favoriteGroups).removed.toList()
     val favoritePageCursors: List<String> get() = checkNotNull(favoriteGroups).cursors.toList()
-    fun siteFavoritePaths() = checkNotNull(favoriteGroups).run { rows.map { it.path }.toSet() - removed.toSet() }
+    fun siteFavoritePaths() = checkNotNull(favoriteGroups).run { siteRows.map { it.path }.toSet() - removed.toSet() }
     fun localFavoritePaths() = runBlocking { library.favorites().observe().first().map { it.path }.toSet() }
     fun favoriteGrid(enabled: Boolean) = runBlocking { preferences.setGrid(enabled) }
 
     /** 临时固定为本地收藏，确保从站点列表打开的详情不会误用全局默认值。 */
-    fun seedFavoriteGroups() = runBlocking {
+    fun seedFavoriteGroups(recovery: Boolean = false) = runBlocking {
         check(packageName == "dev.asmrmoon.uitest" && favoriteGroups == null)
         val dao = library.favorites()
         val fixture = FavoriteGroups(dao.observe().first(), preferences.grid.first(),
-            preferences.destination.first(), System.currentTimeMillis())
+            preferences.destination.first(), System.currentTimeMillis(), recovery)
         favoriteGroups = fixture
         preferences.setGrid(false)
         preferences.setDestination(FavoriteDestination.LOCAL)

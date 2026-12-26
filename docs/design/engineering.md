@@ -119,6 +119,7 @@ adb -s "$ANDROID_SERIAL" shell am instrument -w -e stage 2 dev.asmrmoon.uitest.t
 | 6 | 主线程模拟两个任务交错启动和撤回 |
 | 6-search | 临时旋转验收窗口，使用系统软键盘检查收起键盘后保留搜索词、范围和结果 |
 | favorites | 本地和站点收藏跨层浏览、听听预览、列表和网格返回、跨层筛选、跨页分组下拉刷新、移除父目录后的子项恢复及详情爱心来源隔离 |
+| favorite-recovery | 排序期间断网，原游标下拉重试，进入长列表末尾分组并返回，核对标题纵向偏移在 4 dp 以内 |
 
 ## 8. 设计原则
 

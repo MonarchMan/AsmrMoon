@@ -18,7 +18,7 @@ data class SiteList(
 ) {
     /** 详情打开后可能翻页或刷新。只接受与当前站点路径顺序一致的快照，允许封面等元数据更新。 */
     internal fun canReorder(visible: List<MediaEntry>, author: String?) =
-        !loading && author == null && (entries === visible ||
+        !loading && error == null && author == null && (entries === visible ||
             entries.size == visible.size && entries.indices.all { entries[it].path == visible[it].path })
 }
 
@@ -84,7 +84,10 @@ class SiteState(private val scope: CoroutineScope, private val library: SiteFavo
     var author by androidx.compose.runtime.mutableStateOf<String?>(null)
         private set
     private var saved = 0L
-    fun expire() { saved = 0L }
+    fun expire() {
+        saved = 0L
+        retry = null
+    }
 
     /** 已收藏的路径只校正图标。写入成功后按身份回填，下一次进入重新读取站点顺序。 */
     internal suspend fun savedPaths(paths: List<String>) = library.savedPaths(paths)
@@ -100,6 +103,8 @@ class SiteState(private val scope: CoroutineScope, private val library: SiteFavo
     }
     fun filter(name: String?) {
         listing?.cancel()
+        retry = null
+        generation++
         list.value = SiteList()
         author = name
         load(true)
@@ -119,30 +124,42 @@ class SiteState(private val scope: CoroutineScope, private val library: SiteFavo
             try {
                 val order = library.move(before.entries, i, i + step)
                 ensureActive()
-                list.value = before.copy(entries = order)
+                val current = list.value
+                val latest = current.entries.associateBy { it.path }
+                list.value = current.copy(entries = order.map { latest.getValue(it.path) }, loading = false)
                 // 顺序变更使旧的末项游标失效，后续从新末项查下一页。
                 if (before.cursor != null && i == before.entries.lastIndex) load(true)
             } catch (e: Exception) {
                 ensureActive()
-                list.value = before
-                notice.value = if (e is SiteError && e.status == 409) "收藏顺序已变化，请刷新" else describe(e)
+                list.value = list.value.copy(loading = false)
+                // 业务码和 HTTP 冲突均要求重新核对顺序，严禁自动重复发送旧移动。
+                if (e is SiteError && e.status == 409 || e is retrofit2.HttpException && e.code() == 409) {
+                    notice.value = "收藏顺序已变化，正在刷新"
+                    load(true)
+                } else notice.value = describe(e)
             }
         }
     }
 
     private var listing: Job? = null
     private var editing: Job? = null
+    private var retry: FavoriteRead? = null
+    private var generation = 0L
 
     /** 详情请求返回时按路径合并，避免覆盖并行翻页和排序结果。 */
     suspend fun resolve(entry: MediaEntry): MediaEntry {
+        val session = generation
         val checked = library.inspectResource(entry)
         currentCoroutineContext().ensureActive()
+        if (session != generation) throw CancellationException("收藏来源已切换")
         val current = list.value
         list.value = current.copy(entries = current.entries.map { if (it.path == checked.path) checked else it })
         return checked
     }
 
     fun reset() {
+        generation++
+        retry = null
         lookup?.cancel()
         pending.clear()
         checked.clear()
@@ -156,46 +173,38 @@ class SiteState(private val scope: CoroutineScope, private val library: SiteFavo
         list.value = SiteList()
     }
 
-    /** 1、刷新保留屏幕上的完整快照，沿新游标重新获取原有页数。分组被挤到更后页时继续找回。 */
+    /** 下拉优先重试上次中断的读取，不重复发起收藏增删或拖动请求。 */
+    fun retryOrRefresh(group: String?) {
+        val interrupted = retry
+        if (interrupted == null) load(true, group) else read(interrupted, paging = false)
+    }
+
+    /** 1、刷新保留屏幕上的完整快照，普通翻页从最后一次确认的游标开始。 */
     fun load(refresh: Boolean = false, group: String? = null) {
         val previous = list.value
+        if (previous.loading || !refresh && previous.cursor == null) return
+        read(FavoriteRead(previous, refresh, group, ++revision), !refresh && previous.pages > 0)
+    }
+
+    private fun read(batch: FavoriteRead, paging: Boolean) {
+        val previous = list.value
         if (previous.loading) return
-        val before = if (refresh) SiteList() else previous
-        val cursor = before.cursor ?: return
         val filter = author
-        val start = ++revision
-        list.value = previous.copy(loading = true, error = null, paging = cursor != 0L)
+        retry = null
+        list.value = previous.copy(loading = true, error = null, paging = paging)
         listing = scope.launch {
             try {
-                val rows = before.entries.associateByTo(linkedMapOf()) { it.path }
-                val visited = hashSetOf<Long>()
-                val added = linkedMapOf<String, Boolean>()
-                var next: Long? = cursor
-                var pages = before.pages
-                var foundChild = group == null || rows.keys.any { it.startsWith("$group/") }
                 do {
-                    val request = checkNotNull(next)
-                    if (!visited.add(request)) throw java.io.IOException("站点收藏分页重复")
-                    val page = library.page(request, filter)
+                    val page = library.page(checkNotNull(batch.cursor), filter)
                     ensureActive()
-                    for (item in page.entries) {
-                        rows.putIfAbsent(item.path, item)
-                        added[item.path] = true
-                        if (group != null && item.path.startsWith("$group/")) foundChild = true
-                    }
-                    pages++
-                    next = page.next
-                } while (next != null && (pages < previous.pages || group != null && (group !in rows || !foundChild)))
-                // 2、全量核对已缓存的爱心，局部响应不能据缺席推断取消。旧请求不能覆盖后来的用户操作。
-                if (filter == null && next == null) {
-                    for (path in checked.keys) if (path !in rows) added[path] = false
-                }
-                recordAll(added, start)
-                if (cursor == 0L) saved = System.currentTimeMillis()
-                list.value = SiteList(rows.values.toList(), next, pages = pages)
+                } while (batch.append(page))
+                recordAll(batch.membership(checked.keys, filter != null), batch.revision)
+                if (batch.refresh || batch.base.pages == 0) saved = System.currentTimeMillis()
+                list.value = batch.result(list.value)
             } catch (e: Exception) {
                 ensureActive()
-                list.value = previous.copy(error = describe(e))
+                retry = batch
+                list.value = list.value.copy(loading = false, paging = false, error = describe(e))
             }
         }
     }
@@ -248,8 +257,12 @@ class SiteState(private val scope: CoroutineScope, private val library: SiteFavo
                 }
                 if (!current.add) {
                     listing?.cancel()
+                    retry = null
                     val old = list.value
-                    list.value = old.copy(entries = old.entries.filterNot { it.path == current.item.path }, loading = false)
+                    list.value = old.copy(entries = old.entries.filterNot { it.path == current.item.path },
+                        loading = false, paging = false)
+                    // 末项可能就是下一页游标，不能用已删除项继续翻页。
+                    if (old.cursor != null && current.item.path == old.entries.lastOrNull()?.path) load(true)
                 }
             } catch (e: Exception) {
                 ensureActive()

@@ -76,6 +76,7 @@ class NavigationSmoke : Instrumentation() {
                 }
                 "6-search" -> landscapeSearch()
                 "favorites" -> favoriteGroups(app)
+                "favorite-recovery" -> favoriteRecovery(app)
                 else -> error("未知验收阶段")
             }
             sendStatus(0, report)
@@ -392,6 +393,70 @@ class NavigationSmoke : Instrumentation() {
             app.clearFavoriteGroups()
             kotlinx.coroutines.runBlocking { app.account.logout() }
         }
+    }
+
+    /** 独立覆盖排序中的失败重试和长列表返回，不依赖前一项收藏验收的运行顺序。 */
+    private fun favoriteRecovery(app: SmokeApp) {
+        step = "准备站点收藏分页恢复样本"
+        app.seedFavoriteGroups(recovery = true)
+        try {
+            kotlinx.coroutines.runBlocking { app.account.login("fixture", "fixture", "") }
+            launchFixture()
+            tap("我的")
+            tap("我的收藏")
+            tap("站点收藏")
+            // 1、失败后留在排序，重试只补第二页，不能清空首屏或误触发拖动排序。
+            tap("排序")
+            expect("完成")
+            tap("加载更多")
+            expect("下拉重试")
+            expect("夜风.mp3")
+            check(app.favoritePageCursors == listOf("0", "3"))
+            pullFavorites()
+            expect("回归目录", "重试后出现第二页")
+            expect("夜风.mp3", "保留第一页")
+            expect("完成", "仍在排序模式")
+            check(app.favoritePageCursors == listOf("0", "3", "3") && app.reorderBody.isEmpty())
+            tap("完成")
+            expect("独立")
+            // 2、在首屏外的分组打开前后核对同一行实际位置，不能只检查是否回到「我的收藏」。
+            val before = scrollToLastGroup()
+            tap("末尾分组")
+            expect("林间风声")
+            back("练习23")
+            step = "返回后恢复末尾分组及滚动偏移"
+            val after = android.graphics.Rect()
+            awaitNode("末尾分组") { true }.getBoundsInScreen(after)
+            check(kotlin.math.abs(after.centerY() - before) <= 4 * targetContext.resources.displayMetrics.density)
+            check(app.favoritePageCursors == listOf("0", "3", "3"))
+        } finally {
+            app.clearFavoriteGroups()
+            kotlinx.coroutines.runBlocking { app.account.logout() }
+        }
+    }
+
+    /** 在实际列表范围内上滑，直到末尾分组出现。再滑一次使末行完全可见，避免测量到被裁切的标题。 */
+    private fun scrollToLastGroup(): Int {
+        step = "滚动至站点收藏末尾分组"
+        val bounds = android.graphics.Rect()
+        repeat(12) {
+            if (android.os.Build.VERSION.SDK_INT >= 34) automation.clearCache()
+            val root = checkNotNull(automation.rootInActiveWindow)
+            check(root.packageName?.toString() == targetContext.packageName)
+            val visible = find(root, "末尾分组") { true } != null
+            root.getBoundsInScreen(bounds)
+            val x = bounds.centerX()
+            val start = bounds.centerY() + bounds.height() / 6
+            val end = bounds.centerY() - bounds.height() / 5
+            val command = automation.executeShellCommand("input swipe $x $start $x $end 260")
+            android.os.ParcelFileDescriptor.AutoCloseInputStream(command).use { it.readBytes() }
+            idle()
+            if (visible) {
+                awaitNode("末尾分组") { true }.getBoundsInScreen(bounds)
+                return bounds.centerY()
+            }
+        }
+        throw TimeoutException()
     }
 
     /** 从首行所在高度下拉，避开系统栏和固定标题。请求计数单独断言，避免手势未生效也能通过。 */
