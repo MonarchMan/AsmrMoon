@@ -15,10 +15,16 @@ import org.json.JSONObject
 /** 写入验收只允许固定文字，站点替身拒绝其他内容或错误的回复对象。 */
 const val COMMENT_DRAFT = "窗边的雨声很动听"
 
+/** 各场景独立启用预置数据。只有撰写和定位场景使用隔离账号，定位场景仍是只读评论区。 */
+enum class CommentScenario { INLINE, MOTION, COMPOSE, FOCUS }
+
 /** 仅在独立评论用例启用。手写站点字段，避免用同一套模型序列化和反序列化掩盖字段拼写错误。 */
-internal class CommentFixture(private val writable: Boolean = false, private val failSecondPage: Boolean = false) {
+internal class CommentFixture(private val scenario: CommentScenario = CommentScenario.INLINE) {
     val path = "/回归目录"
     val requests = CopyOnWriteArrayList<String>()
+    private val writable = scenario == CommentScenario.COMPOSE
+    private val focus = scenario == CommentScenario.FOCUS
+    @Volatile private var noticeRead = false
 
     /** 多楼并存，第一楼的预览与完整首页重叠，第四条直接回复同时包含长文和站点配图。 */
     private data class Row(val id: Int, val parent: Int?, val text: String)
@@ -37,6 +43,11 @@ internal class CommentFixture(private val writable: Boolean = false, private val
             """<img src="https://asmrmoon.com/sample.png">""" else ""
         Row(100 + number, 100, "第${number}条回复$extra")
     })
+
+    init {
+        // 个人列表中的旧评论不在当前首页，只能按确切编号从上下文取回整条路径。
+        if (focus) rows.addAll(listOf(Row(800, null, "更早的留言"), Row(801, 800, "旧楼里的回应")))
+    }
 
     /** 父链从根到直接父项，和定位接口返回的 ancestors 保持一致。 */
     private fun Row.ancestors(): List<Row> =
@@ -77,6 +88,42 @@ internal class CommentFixture(private val writable: Boolean = false, private val
         return JSONObject().put("comment", published.json()).toString()
     }
 
+    /** 未读消息关联深层回复，已读消息关联已删除目标。仅允许单条已读，禁止误发全部已读。 */
+    private fun accountResponse(request: Request): String? {
+        val page = JSONObject().put("key", path)
+        return when (request.url.encodedPath) {
+            "/api/v1/notifications/unread_count" -> JSONObject().put("count", if (noticeRead) 0 else 1).toString()
+            "/api/v1/notifications" -> {
+                val notices = JSONArray()
+                if (request.url.queryParameter("unread") != "1" || !noticeRead) {
+                    notices.put(JSONObject().put("id", "notice-301").put("kind", "reply").put("read", noticeRead)
+                        .put("page", page).put("comment", JSONObject().put("id", 301).put("excerpt", "楼内回复通知")))
+                }
+                if (request.url.queryParameter("unread") != "1") {
+                    notices.put(JSONObject().put("id", "notice-999").put("kind", "mention").put("read", true)
+                        .put("page", page).put("comment", JSONObject().put("id", 999).put("excerpt", "失效的通知")))
+                }
+                JSONObject().put("items", notices).toString()
+            }
+            "/api/v1/notifications/read" -> {
+                val buffer = Buffer()
+                request.body?.writeTo(buffer)
+                val payload = JSONObject(buffer.readUtf8())
+                val ids = payload.optJSONArray("ids")
+                if (request.method != "POST" || payload.has("all") || ids?.length() != 1 || ids.opt(0) != "notice-301")
+                    throw IOException("已读请求与所选消息不符")
+                requests.add("read:301")
+                noticeRead = true
+                """{"unread":{"count":0}}"""
+            }
+            "/api/v1/me/comments" -> {
+                val item = JSONObject().put("page", page).put("comment", rows.single { it.id == 801 }.json())
+                JSONObject().put("items", JSONArray().put(item)).toString()
+            }
+            else -> null
+        }
+    }
+
     /** 校验站点请求约定，计数只保存排序、父编号和固定分页位置，不收集鉴权信息。 */
     fun respond(request: Request): String? {
         val url = request.url
@@ -85,6 +132,7 @@ internal class CommentFixture(private val writable: Boolean = false, private val
             "/api/public/settings" -> return """{"comment_provider":"moonchat","comment_enabled":"$writable"}"""
             "/api/moonchat/ticket" -> return """{"ticket":"fixture","expires_at":4096000000}"""
         }
+        if (focus) accountResponse(request)?.let { return it }
         if (endpoint != "/api/v1/page" && !endpoint.startsWith("/api/v1/comments")) return null
         if (url.host != "moonchat.asmrmoon.com" || request.header("Authorization") != "Bearer fixture")
             throw IOException("评论验收请求不符合预期")
@@ -99,12 +147,18 @@ internal class CommentFixture(private val writable: Boolean = false, private val
         if (endpoint == "/api/v1/comments") {
             if (cursor != null || url.queryParameter("limit") != "20") throw IOException("评论分页参数不匹配")
             requests.add("roots:$sort")
-            val roots = rows.filter { it.parent == null }
+            val roots = rows.filter { it.parent == null && it.id != 800 }
             val ordered = if (sort == "top") roots.reversed() else roots
             return JSONObject().put("items", JSONArray(ordered.map { it.json(preview = true) })).toString()
         }
         val parent = url.pathSegments.getOrNull(3)?.toIntOrNull() ?: throw IOException("缺少评论编号")
         if (endpoint.endsWith("/context")) {
+            if (focus) {
+                requests.add("context:$parent")
+                // 站点已删除目标时可能正常返回页面资料，但没有可显示的 focus。
+                if (parent == 999) return JSONObject().put("page", JSONObject().put("key", path))
+                    .put("focus", JSONObject.NULL).toString()
+            }
             val target = rows.singleOrNull { it.id == parent } ?: throw IOException("未知评论")
             return JSONObject().put("page", JSONObject().put("key", path))
                 .put("ancestors", JSONArray(target.ancestors().map { it.json() }))
@@ -120,7 +174,7 @@ internal class CommentFixture(private val writable: Boolean = false, private val
         val page = "replies:$parent:$offset"
         requests.add(page)
         // 只让主楼第二页首次失败。若界面改为重拉首页、跳过游标或连续自动重试，请求轨迹都会不同。
-        if (failSecondPage && parent == 100 && offset == 10 && requests.count { it == page } == 1)
+        if (scenario == CommentScenario.MOTION && parent == 100 && offset == 10 && requests.count { it == page } == 1)
             throw IOException("主楼第二页暂时不可用")
         val pending = rows.filter { it.parent == parent }.drop(offset)
         return JSONObject().apply {
@@ -131,16 +185,17 @@ internal class CommentFixture(private val writable: Boolean = false, private val
 }
 
 /** UI 用例只读取请求轨迹，所有评论样本与界面一同结束，避免向其他验收场景提供额外接口。 */
-fun SmokeApp.withCommentFixture(block: (List<String>) -> Unit, failSecondPage: Boolean = false, writable: Boolean = false) {
+fun SmokeApp.withCommentFixture(scenario: CommentScenario, block: (List<String>) -> Unit) {
     check(packageName == "dev.asmrmoon.uitest" && commentFixture == null)
-    val sample = CommentFixture(writable, failSecondPage)
+    val sample = CommentFixture(scenario)
+    val signedIn = scenario == CommentScenario.COMPOSE || scenario == CommentScenario.FOCUS
     commentFixture = sample
     try {
-        if (writable) runBlocking { account.login("fixture", "fixture", "") }
+        if (signedIn) runBlocking { account.login("fixture", "fixture", "") }
         block(sample.requests)
     } finally {
         commentFixture = null
-        if (writable) runBlocking { account.logout() }
+        if (signedIn) runBlocking { account.logout() }
     }
 }
 

@@ -12,6 +12,71 @@ class InboxPagesTest {
     private val second = first.copy(id = JsonPrimitive(2))
     private val start = InboxPage(listOf(first), "p2")
 
+    @Test fun returningFromCommentKeepsCompletedPageAndReadState() {
+        val session = InboxSession("listener")
+        val pages = session.pages
+        pages.loaded(pages.request, start)
+        pages.more()
+        val request = pages.request
+        pages.loaded(request, InboxPage(listOf(second), "p3"))
+        pages.marked(ReadTarget.One(second.id))
+
+        // 重建消息界面时读到原有页，已完成的请求不能重复覆盖已读结果。
+        val returned = session.pages
+        assertSame(pages, returned)
+        assertFalse(returned.loading)
+        returned.loaded(request, start)
+        returned.failed(request, "旧错误")
+        assertEquals(listOf(first, second.copy(read = true)), returned.rows)
+        assertNull(returned.error)
+        returned.more()
+        assertEquals("p3", returned.request.cursor)
+    }
+
+    @Test fun unreadFilterSurvivesReturnButDoesNotLeakToNextSession() {
+        val session = InboxSession("listener")
+        session.select(true)
+        val unread = session.pages
+        unread.loaded(unread.request, start.copy(items = listOf(first, second)))
+        unread.marked(ReadTarget.One(first.id))
+        session.select(true)
+        assertSame(unread, session.pages)
+        assertTrue(session.pages.onlyUnread)
+        assertEquals(listOf(second), session.pages.rows)
+        assertFalse(session.pages.loading)
+        for (fresh in listOf(InboxSession("listener"), InboxSession("other"))) {
+            assertFalse(fresh.pages.onlyUnread)
+            assertTrue(fresh.pages.rows.isEmpty())
+            assertTrue(fresh.pages.loading)
+        }
+        session.select(false)
+        assertNotSame(unread, session.pages)
+        assertNull(session.pages.request.cursor)
+        assertTrue(session.pages.loading)
+    }
+
+    @Test fun pagingFailureWaitsForRetryAndOldCallbacksCannotEraseNewState() {
+        val pages = InboxPages(false)
+        pages.loaded(pages.request, start)
+        pages.more()
+        val failed = pages.request
+        pages.failed(failed, "翻页失败")
+        assertFalse(pages.loading)
+        assertEquals("翻页失败", pages.error)
+        assertEquals(listOf(first), pages.rows)
+        pages.more()
+        assertTrue(pages.loading)
+        assertEquals("p2", pages.request.cursor)
+        assertNull(pages.error)
+        val pending = pages.request
+        pages.refresh()
+        pages.failed(pending, "旧错误")
+        assertTrue(pages.loading)
+        assertNull(pages.error)
+        pages.loaded(pages.request, InboxPage(listOf(second), null))
+        assertEquals(listOf(second), pages.rows)
+    }
+
     @Test fun retryHasNewIdentityAndKeepsCursorAndExistingRecords() {
         val pages = InboxPages(false)
         pages.loaded(pages.request, start)
@@ -38,6 +103,7 @@ class InboxPagesTest {
         pages.marked(ReadTarget.One(first.id))
         assertTrue(pages.rows.isEmpty())
         assertTrue(pages.hasMore)
+        assertTrue(pages.loading)
         assertEquals("p2", pages.request.cursor)
         pages.loaded(pages.request, InboxPage(listOf(second), "p3"))
         val previous = pages.request
@@ -45,6 +111,7 @@ class InboxPagesTest {
         assertSame(previous, pages.request)
         assertTrue(pages.rows.isEmpty())
         assertFalse(pages.hasMore)
+        assertFalse(pages.loading)
     }
 
     @Test fun readActionsKeepEntriesAndCursorInAllMode() {

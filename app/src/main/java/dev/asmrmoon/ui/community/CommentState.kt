@@ -6,6 +6,8 @@ import dev.asmrmoon.data.remote.SiteError
 import dev.asmrmoon.data.repository.CommentRepository
 import dev.asmrmoon.data.repository.Discussion
 import dev.asmrmoon.domain.ReplyPage
+import dev.asmrmoon.domain.commentChain
+import dev.asmrmoon.domain.withContext
 import dev.asmrmoon.model.Comment
 import dev.asmrmoon.model.CommentOrder
 import dev.asmrmoon.ui.components.describe
@@ -31,6 +33,7 @@ internal class CommentState(
 ) {
     val scroll = LazyListState()
     var session by mutableStateOf<Discussion?>(null)
+        private set
     var order by mutableStateOf(CommentOrder.NEWEST)
         private set
     var roots by mutableStateOf<List<Comment>>(emptyList())
@@ -40,9 +43,12 @@ internal class CommentState(
     val deleted = mutableStateMapOf<Long, Boolean>()
     private var totalDelta by mutableIntStateOf(0)
     val total get() = session?.rights?.comment_count?.let { (it + totalDelta).coerceAtLeast(0) }
-    var syncFailed by mutableStateOf(false)
+    // 空父编号代表主列表。多个楼的补读各自记录，较新的请求不能抹去其他楼的重试入口。
+    private val syncErrors = mutableStateMapOf<Long?, Boolean>()
+    private val syncing = mutableMapOf<Long?, Any>()
+    val syncFailed get() = syncErrors.isNotEmpty()
+    var ready by mutableStateOf(false)
         private set
-    private var syncParent: Long? = null
     var next by mutableStateOf<String?>(null)
         private set
     var failedPage by mutableStateOf(false)
@@ -82,10 +88,61 @@ internal class CommentState(
         }
     }
 
+    var pinned by mutableStateOf<Long?>(null)
+        private set
+    private var originalIndex = 0
+    private var originalOffset = 0
+
+    /** 读取目标祖先链。首屏缺失的楼只插入一次，后续正常分页仍按编号去重。 */
+    suspend fun locate(id: Long): Boolean {
+        val version = generation
+        val beforeWrite = revision
+        val context = read(version) { it.context(id) }
+        currentCoroutineContext().ensureActive()
+        // 旧上下文中可能包含刚刚删除的评论。整条丢弃，避免通过祖先链把它插回列表。
+        if (version != generation || revision != beforeWrite) return false
+        val chain = commentChain(context, id) ?: throw SiteError(404)
+        if (chain.any { it.id in deleted }) throw SiteError(404)
+        val first = chain.first()
+        // 1、不能为定位顺序拉取整套分页，也不能把已有主楼复制一份。
+        if (roots.none { it.id == first.id }) {
+            if (pinned == null) {
+                originalIndex = scroll.firstVisibleItemIndex
+                originalOffset = scroll.firstVisibleItemScrollOffset
+            }
+            pinned?.let { old -> roots = roots.filterNot { it.id == old } }
+            roots = listOf(first) + roots
+            pinned = first.id
+        }
+        // 2、每层仅补入缺失的直接孩子。已有分页、兄弟楼和未加载的游标继续有效。
+        for ((ancestor, child) in chain.zipWithNext()) {
+            val source = lookup(ancestor.id) ?: ancestor
+            val branch = branches[source.id] ?: Branch(ReplyPage.preview(source))
+            branches[source.id] = branch.copy(page = branch.page.withContext(source, child),
+                expanded = true, error = null)
+        }
+        fullText[id] = true
+        return true
+    }
+
+    /** 通过已展开路径读取当前数据，避免用上下文中的精简对象覆盖已有预览和投票。 */
+    private fun lookup(id: Long): Comment? = roots.firstOrNull { it.id == id }
+        ?: branches.values.firstNotNullOfOrNull { it.page.rows.firstOrNull { row -> row.id == id } }
+
+    /** 仅移除为定位临时添加的楼，原列表与其他楼的翻页进度保持不变。 */
+    fun unpin() {
+        val id = pinned ?: return
+        pinned = null
+        roots = roots.filterNot { it.id == id }
+        scroll.requestScrollToItem(originalIndex, originalOffset)
+    }
+
     /** 只在屏蔽等确实改变可见范围时丢弃旧数据。 */
     fun reset() {
         generation++
+        pinned = null
         fullText.clear()
+        ready = false
         deleted.clear()
         roots = emptyList()
         next = null
@@ -101,12 +158,15 @@ internal class CommentState(
         val cursor = if (more) next else null
         if (sort != order || refresh) {
             generation++
-            syncFailed = false
+            syncErrors.clear()
+            syncing.clear()
             branches.entries.toList().forEach { (id, branch) ->
                 if (branch.loading) branches[id] = branch.copy(loading = false)
             }
         }
         if (sort != order) {
+            ready = false
+            pinned = null
             order = sort
             roots = emptyList()
             next = null
@@ -123,12 +183,16 @@ internal class CommentState(
                 val result = read(version, refresh) { it.list(null, cursor, sort) }
                 if (version != generation || revision != beforeWrite) return@launch
                 if (cursor == null) {
+                    ready = true
                     seen.clear()
                     branches.clear()
                     deleted.clear()
+                    pinned = null
                 } else seen.add(cursor)
                 val old = if (cursor == null) emptyList() else roots
                 val incoming = result.items.orEmpty().filterNotNull().filter { it.id > 0 }
+                // 定位补入的主楼随正常翻页出现后，沿用其当前位置，不再作为临时楼移除。
+                if (pinned != null && incoming.any { it.id == pinned }) pinned = null
                 roots = (old + incoming).distinctBy { it.id }
                 next = result.next_cursor?.takeIf { it.isNotBlank() && it !in seen }
             } catch (e: Exception) {
@@ -149,7 +213,7 @@ internal class CommentState(
         // 1、正加载的旧页可能包含修改前的投票数或已删除的评论。保留已有页，允许重试被打断的游标。
         revision++
         if (target != null) {
-            // 不影响同时展开的其他楼。替换相关页的实例，使其先前发出的翻页结果不能再写回。
+            // 不影响同时展开的其他楼。结束相关页的读取标记，使其先前发出的翻页结果不能再写回。
             val parent = branches.entries.firstOrNull { it.value.page.rows.any { row -> row.id == target.id } }?.key
             for (id in listOfNotNull(parent, target.id)) {
                 val branch = branches[id] ?: continue
@@ -199,15 +263,18 @@ internal class CommentState(
     /** 删除有后续讨论的父项时保留占位，避免其他人的回复一并消失。 */
     private fun remove(item: Comment) {
         totalDelta--
+        deleted[item.id] = true
+        syncErrors.remove(item.id)
+        syncing.remove(item.id)
         fullText.remove(item.id)
         val own = branches[item.id]?.page ?: ReplyPage.preview(item)
         if (own.hasMore || own.rows.isNotEmpty()) {
-            deleted[item.id] = true
             replace(item.id) { it.copy(author = null, html = null, can = null) }
             return
         }
         val parent = branches.entries.firstOrNull { it.value.page.rows.any { row -> row.id == item.id } }?.key
         branches.remove(item.id)
+        if (item.id == pinned) pinned = null
         replace(item.id) { null }
         if (parent != null) {
             replace(parent) {
@@ -223,12 +290,18 @@ internal class CommentState(
     private fun syncPosted(parent: Long?) {
         val version = generation
         val beforeWrite = revision
-        syncFailed = false
-        syncParent = parent
+        syncErrors.remove(parent)
+        val token = Any()
+        syncing[parent] = token
         scope.launch {
             try {
                 val page = read(version) { it.list(parent, null, order, force = true) }
-                if (generation != version || revision != beforeWrite) return@launch
+                if (generation != version || syncing[parent] !== token) return@launch
+                if (revision != beforeWrite) {
+                    // 提交已成功。若补读期间发生新的写入，不用旧快照覆盖新数据，也不丢失重试入口。
+                    syncErrors[parent] = true
+                    return@launch
+                }
                 if (parent == null) {
                     val incoming = page.items.orEmpty().filterNotNull().filter { it.id > 0 }
                     roots = (incoming + roots).distinctBy { it.id }
@@ -242,14 +315,16 @@ internal class CommentState(
                 }
             } catch (e: Exception) {
                 ensureActive()
-                if (version == generation && revision == beforeWrite) syncFailed = true
+                if (version == generation && syncing[parent] === token) syncErrors[parent] = true
+            } finally {
+                if (syncing[parent] === token) syncing.remove(parent)
             }
         }
     }
 
     /** 仅补读，不再提交正文和附件。 */
     fun retrySync() {
-        if (syncFailed) syncPosted(syncParent)
+        syncErrors.keys.toList().forEach(::syncPosted)
     }
 
     /** 2、站点有预览时立即展示，没有预览时才自动请求直接回复首页。 */
@@ -271,7 +346,8 @@ internal class CommentState(
                 val response = read(version) { it.list(id, branch.page.next, order) }
                 if (version != generation) return@launch
                 val current = branches[id]?.takeIf { it.loading && it.request === request } ?: return@launch
-                branches[id] = current.copy(page = branch.page.merge(id, response), loading = false)
+                // 定位可能在请求过程中补入了一条回复，合并到当前快照，不能覆盖刚定位的行。
+                branches[id] = current.copy(page = current.page.merge(id, response), loading = false)
             } catch (e: Exception) {
                 ensureActive()
                 if (version == generation) {

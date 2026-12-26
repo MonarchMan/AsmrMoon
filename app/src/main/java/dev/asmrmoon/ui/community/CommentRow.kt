@@ -59,7 +59,7 @@ internal fun CommentRow(
         if (deleted) {
             Text("此评论已删除", Modifier.padding(vertical = 8.dp), color = colors.onSurfaceVariant)
         } else {
-            CommentHeader(item, reply, signedIn, onCard)
+            CommentHeader(item, reply, signedIn, onCard, onContext)
             ProvideTextStyle(MaterialTheme.typography.bodyLarge.copy(
                 fontSize = if (reply) 15.sp else 16.sp, lineHeight = if (reply) 22.sp else 24.sp,
             )) {
@@ -83,7 +83,8 @@ internal fun CommentRow(
 
 /** 日期单独成行，作者和实际回复对象各自省略、长按查看。资料卡只使用发言人的有效标识。 */
 @Composable
-private fun CommentHeader(item: Comment, reply: Boolean, signedIn: Boolean, onCard: (String) -> Unit) {
+private fun CommentHeader(item: Comment, reply: Boolean, signedIn: Boolean, onCard: (String) -> Unit,
+    onContext: (Long) -> Unit) {
     val author = item.author
     val name = author?.name?.trim().orEmpty().ifBlank { "匿名" }
     val target = item.reply_to?.takeIf { reply }?.name?.trim()?.takeIf(String::isNotEmpty)
@@ -101,7 +102,12 @@ private fun CommentHeader(item: Comment, reply: Boolean, signedIn: Boolean, onCa
                 if (author?.kind == null || author.kind == "user") TierIcon(author?.tier, 16.dp, describe = true)
                 if (target != null) {
                     Text("回复", color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
-                    NameText(target, Modifier.weight(1f, fill = false), color = colors.primary, fontSize = 14.sp)
+                    val parent = item.reply_to.id.takeIf { it > 0 && (item.parent_id == null || it == item.parent_id) }
+                    NameText(target, Modifier.weight(1f, fill = false)
+                        .then(if (parent != null) Modifier.clickable(onClickLabel = "定位被回复评论") {
+                            onContext(parent)
+                        }.sizeIn(minWidth = 48.dp, minHeight = 48.dp) else Modifier),
+                        color = colors.primary, fontSize = 14.sp)
                 }
             }
             item.created_at?.take(10)?.takeIf(String::isNotBlank)?.let {

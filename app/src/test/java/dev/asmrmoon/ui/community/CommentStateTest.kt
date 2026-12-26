@@ -3,6 +3,8 @@ package dev.asmrmoon.ui.community
 import dev.asmrmoon.data.remote.NetworkClient
 import dev.asmrmoon.data.repository.CommentRepository
 import dev.asmrmoon.model.CommentOrder
+import dev.asmrmoon.model.Permissions
+import kotlinx.coroutines.async
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.job
@@ -51,6 +53,72 @@ class CommentStateTest {
         request()
         assertEquals("newest", request().requestUrl!!.queryParameter("sort"))
         return state
+    }
+
+    @Test fun lateContextCannotResurrectDeletedLeaf() = runBlocking {
+        val state = open(writable = true)
+        state.toggle(state.roots.first())
+        val leaf = state.branches.getValue(1).page.rows.single().copy(can = Permissions(true))
+        community.enqueue(MockResponse().setBodyDelay(750, TimeUnit.MILLISECONDS).setBody(
+            """{"code":200,"data":{"ancestors":[{"id":1}],"focus":{"id":11,"parent_id":1}}}"""))
+        val locating = async { state.locate(11) }
+        assertEquals("/comments/11/context", request().requestUrl!!.encodedPath)
+        community.ok("null")
+        state.submit("删除", leaf, "")
+        assertFalse(locating.await())
+        assertTrue(state.branches.getValue(1).page.rows.isEmpty())
+        assertTrue(11L in state.deleted)
+    }
+
+    @Test fun voteDuringAcknowledgementLeavesReadOnlyRetryAvailable() = runBlocking {
+        val state = open(writable = true)
+        community.ok("null")
+        community.enqueue(MockResponse().setBodyDelay(750, TimeUnit.MILLISECONDS)
+            .setBody("""{"code":200,"data":{"items":[{"id":13,"parent_id":1}]}}"""))
+        state.submit("回复", state.roots.first(), "第二条")
+        assertEquals("POST", request().method)
+        assertEquals("GET", request().method)
+        community.ok("null")
+        state.submit("赞", state.roots.last(), "")
+        assertEquals("PUT", request().method)
+        settle()
+        assertTrue(state.syncFailed)
+        community.ok("""{"items":[{"id":13,"parent_id":1}]}""")
+        state.retrySync()
+        settle()
+        assertEquals("GET", request().method)
+        assertFalse(state.syncFailed)
+        assertEquals(1, state.roots.last().up)
+        assertEquals(13L, state.branches.getValue(1).page.rows.first().id)
+    }
+
+    @Test fun locatingMergesAncestorsWithoutDiscardingPreviewOrCursor() = runBlocking {
+        val state = open()
+        community.ok("""{"page":{"key":"/test"},"ancestors":[{"id":1},{"id":12,"parent_id":1}],
+            "focus":{"id":21,"parent_id":12,"root_id":1}}""")
+        state.locate(21)
+        assertEquals("/comments/21/context", request().requestUrl!!.encodedPath)
+        assertEquals(listOf(1L, 2L), state.roots.map { it.id })
+        assertEquals(listOf(12L, 11L), state.branches.getValue(1).page.rows.map { it.id })
+        assertTrue(state.branches.getValue(12).expanded)
+        assertEquals(21L, state.branches.getValue(12).page.rows.single().id)
+        assertNull(state.pinned)
+        assertEquals("roots", state.next)
+    }
+
+    @Test fun locatingOutsideFirstPageDoesNotScanOrDuplicateLaterRoots() = runBlocking {
+        val state = open()
+        community.ok("""{"ancestors":[{"id":9}],"focus":{"id":91,"parent_id":9}}""")
+        state.locate(91)
+        assertEquals(9L, state.pinned)
+        assertEquals(3, community.requestCount)
+        community.ok("""{"items":[{"id":9},{"id":10}]}""")
+        state.load(more = true)
+        settle()
+        assertNull(state.pinned)
+        assertEquals(1, state.roots.count { it.id == 9L })
+        assertEquals(4, community.requestCount)
+        assertTrue(state.branches.getValue(9).expanded)
     }
 
     @Test fun postingUnderReplyKeepsSiblingAndUpdatesOnlyTarget() = runBlocking {

@@ -34,13 +34,15 @@ fun Comments(chat: CommentRepository, path: String, signedIn: Boolean, focusId: 
     val scope = rememberCoroutineScope()
     val state = remember(chat, path) { CommentState(chat, path, scope) }
     val current = state.session
-    var anchor by remember(focusId) { mutableStateOf(focusId) }
+    val locator = remember(state) { CommentLocator() }
     var card by remember { mutableStateOf<String?>(null) }
     var action by remember { mutableStateOf("") }
     var target by remember { mutableStateOf<Comment?>(null) }
     val draft = remember(state) { CommentDraft() }
     LaunchedEffect(state) { state.load() }
     val writable = signedIn && current != null && current.rights.writable(current.enabled)
+    // 等主楼落位再开放新的写入，避免发表回显覆盖仍在途的首屏。已弹出的编辑器不随翻页消失。
+    val canStartWrite = writable && state.ready && !state.loading
     val rows by remember(state) {
         derivedStateOf {
             threadRows(state.roots) { id -> state.branches[id]?.takeIf { it.expanded }?.page?.rows }
@@ -48,10 +50,8 @@ fun Comments(chat: CommentRepository, path: String, signedIn: Boolean, focusId: 
     }
 
     // 1、写入、资料卡和定位独立于列表项的复用与回收。
+    LocateComment(locator, state, writable, focusId, onContextClosed) { rows }
     if (current != null) {
-        anchor?.let { id -> key(id) {
-            CommentContext(chat, path, current, id, { state.session = it }) { anchor = null; onContextClosed() }
-        } }
         if (action.isNotEmpty() && writable) {
             Editor(current, action, target, draft, prepare,
                 cancelReply = { target = null; action = "发表" },
@@ -60,7 +60,7 @@ fun Comments(chat: CommentRepository, path: String, signedIn: Boolean, focusId: 
                 done = { action = ""; target = null })
         }
         card?.let { uuid ->
-            UserCard(current, uuid, { card = null }) { card = null; state.reset() }
+            UserCard(current, uuid, { card = null }) { card = null; locator.clear(); state.reset() }
         }
     }
 
@@ -99,12 +99,16 @@ fun Comments(chat: CommentRepository, path: String, signedIn: Boolean, focusId: 
 
     // 2、排序仅作用于主楼。只读说明随列表滚动，为横屏和大字保留正文空间。
     FullPage(close, "评论 · ${state.total ?: "…"}", actions = {
-        if (writable) TextButton({ target = null; action = "发表" }) { Text("写评论") }
+        if (writable) TextButton({ target = null; action = "发表" }, enabled = canStartWrite) { Text("写评论") }
     }) {
         Column {
             SegmentedPicker(CommentOrder.entries.map { it.title }, state.order.ordinal) { index ->
-                if (index != state.order.ordinal) state.load(sort = CommentOrder.entries[index])
+                if (index != state.order.ordinal) {
+                    locator.clear()
+                    state.load(sort = CommentOrder.entries[index])
+                }
             }
+            LocationHint(locator, state)
             if (state.syncFailed) {
                 TextButton(state::retrySync) { Text("已发送，点此重新加载评论") }
             }
@@ -134,12 +138,12 @@ fun Comments(chat: CommentRepository, path: String, signedIn: Boolean, focusId: 
                                 val branch = state.branches[item.id]
                                 val count = maxOf(item.reply_count, item.children.orEmpty().size, branch?.page?.rows?.size ?: 0,
                                     if (item.more_children > 0) 1 else 0)
-                                Column(motion) {
+                                Column(motion.focusedComment(locator.highlight?.id == item.id)) {
                                     if (!row.reply && item.id != state.roots.firstOrNull()?.id) HorizontalDivider(
                                         color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = .45f))
-                                    CommentRow(item, row.reply, branch?.expanded == true, count, signedIn, writable,
+                                    CommentRow(item, row.reply, branch?.expanded == true, count, signedIn, canStartWrite,
                                         path, onToggle = { toggle(item) }, onCard = { card = it },
-                                        onContext = { anchor = it }, onAction = { target = item; action = it },
+                                        onContext = locator::find, onAction = { target = item; action = it },
                                         fullText = state.fullText[item.id] == true,
                                         onTextToggle = { state.fullText[item.id] = state.fullText[item.id] != true },
                                         deleted = item.id in state.deleted)

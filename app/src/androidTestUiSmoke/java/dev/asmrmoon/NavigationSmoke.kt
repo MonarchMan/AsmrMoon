@@ -50,9 +50,10 @@ class NavigationSmoke : Instrumentation() {
             val app = targetContext.applicationContext as SmokeApp
             when (stage) {
                 "comments-data" -> app.verifyCommentData { step = it }
-                "comments-inline" -> app.withCommentFixture(::commentsInline)
-                "comments-motion" -> app.withCommentFixture(::commentsMotion, failSecondPage = true)
-                "comments-compose" -> app.withCommentFixture(::commentsCompose, writable = true)
+                "comments-inline" -> app.withCommentFixture(CommentScenario.INLINE, ::commentsInline)
+                "comments-motion" -> app.withCommentFixture(CommentScenario.MOTION, ::commentsMotion)
+                "comments-compose" -> app.withCommentFixture(CommentScenario.COMPOSE, ::commentsCompose)
+                "comments-focus" -> app.withCommentFixture(CommentScenario.FOCUS, ::commentsFocus)
                 "local-migration" -> app.verifyLibraryMigration(context.assets) { step = it }
                 "local-playback", "local-restore", "local-library", "local-library-restore" -> {
                     // 只在显式选择时访问通过系统选择器授权给验收包的两份静音样本。
@@ -402,6 +403,60 @@ class NavigationSmoke : Instrumentation() {
         step = "收起长文后不再展示正文末尾的图片"
         check(find(checkNotNull(automation.rootInActiveWindow), "评论图片") { true } == null)
         back("搜索当前目录")
+    }
+
+    /** 通过消息和个人发言两个真实入口定位评论，站点替身只允许精确标记选中的未读消息。 */
+    private fun commentsFocus(requests: List<String>) {
+        // 1、无须逐层点开即可看到三级回复。排序栏仍可操作，不能把旧版弹窗中的正文误判为成功。
+        launchFixture()
+        tap("我的")
+        tap("消息通知")
+        expect("未读 · 1")
+        tap("楼内回复通知")
+        expect("三级回复")
+        expect("最新")
+        step = "深层目标应直接出现在评论列表，不能另开上下文窗口"
+        check(find(checkNotNull(automation.rootInActiveWindow), "评论上下文") { true } == null)
+        check(requests.count { it == "read:301" } == 1 && requests.count { it == "context:301" } == 1)
+
+        // 2、听众201既是上一行的发言人，也是当前行的被回复者。只点与听众301同一行的名字。
+        step = "点击三级回复中的被回复人，定位二级回复"
+        val author = android.graphics.Rect()
+        val target = android.graphics.Rect()
+        awaitNode("听众301") { true }.getBoundsInScreen(author)
+        val mention = awaitNode("听众201") {
+            it.getBoundsInScreen(target)
+            it.isEnabled && it.isClickable && author.centerY() in target.top..target.bottom
+        }
+        check(mention.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+        awaitPlayer("点击被回复人应请求对应评论的上下文") { "context:201" in requests }
+        expect("二级回复")
+        revealComment("适合夜晚", forward = false)
+        revealComment("雨声很轻", forward = false)
+        back("未读 · 0")
+
+        // 3、已读消息不再写回。丢失的目标只提示不可见，忽略提示后仍能阅读主楼。
+        tap("失效的通知")
+        expect("原评论已删除或不可见")
+        tap("忽略")
+        expect("雨声很轻")
+        back("未读 · 0")
+        back("我的社区")
+
+        // 4、个人历史中更早的留言不在首页，允许补入一楼，再撤销定位，不能扫描兄弟回复页。
+        tap("我的社区")
+        tap("查看原讨论")
+        expect("定位到的讨论")
+        expect("旧楼里的回应")
+        tap("返回列表")
+        expect("雨声很轻")
+        step = "临时旧楼已撤销，消息只写回一次，定位不额外遍历分页"
+        check(find(checkNotNull(automation.rootInActiveWindow), "旧楼里的回应") { true } == null)
+        check(requests.filter { it.startsWith("read:") } == listOf("read:301"))
+        check(requests.filter { it.startsWith("context:") } ==
+            listOf("context:301", "context:201", "context:999", "context:801"))
+        check(requests.none { it.startsWith("replies:") } && requests.count { it.startsWith("roots:") } == 1)
+        back("我的评论")
     }
 
     /** 只在目标尚未显示时滚动当前应用，适配小屏、长文与大字体。每次先重读 Compose 节点。 */

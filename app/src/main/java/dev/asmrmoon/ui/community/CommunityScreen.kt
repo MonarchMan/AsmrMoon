@@ -31,7 +31,6 @@ import dev.asmrmoon.data.repository.communityFeeds
 import dev.asmrmoon.data.remote.SiteError
 import dev.asmrmoon.data.repository.rows
 import dev.asmrmoon.data.repository.text
-import dev.asmrmoon.model.Comment
 import dev.asmrmoon.ui.components.FormDialog
 import dev.asmrmoon.ui.components.FullPage
 import dev.asmrmoon.ui.components.NameText
@@ -253,68 +252,6 @@ internal fun Community(chat: CommentRepository, inbox: InboxState, openInbox: ()
                 }
             }
         }
-    }
-}
-
-/** 上下文独立加载、刷新与关闭。目标置顶，后面按原顺序显示上文，分页失败不影响定位。 */
-@Composable
-internal fun CommentContext(chat: CommentRepository, path: String, session: Discussion, id: Long,
-    renewed: (Discussion) -> Unit, close: () -> Unit) {
-    var result by remember { mutableStateOf<dev.asmrmoon.data.remote.dto.ThreadContext?>(null) }
-    var failure by remember { mutableStateOf<String?>(null) }
-    var attempt by remember { mutableIntStateOf(0) }
-    var busy by remember { mutableStateOf(true) }
-    LaunchedEffect(attempt) {
-        busy = true
-        failure = null
-        try {
-            // 刷新时同步最新页面权限，关闭定位面板后不能继续沿用过期的发言资格。
-            val active = if (attempt == 0 && session.valid()) session else chat.discussion(path, force = true).also(renewed)
-            result = active.context(id)
-        } catch (e: Exception) {
-            ensureActive()
-            val code = (e as? SiteError)?.status ?: (e as? retrofit2.HttpException)?.code()
-            if (code in listOf(401, 403, 404)) result = null
-            failure = if (code == 404) "原评论已不可用" else describe(e)
-        } finally { busy = false }
-    }
-    AlertDialog(onDismissRequest = close, title = { Text("评论上下文") },
-        text = {
-            Box(Modifier.fillMaxWidth().heightIn(max = 360.dp)) {
-                RefreshArea(busy, { attempt++ }) {
-                    LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        failure?.let { message -> item { RetryHint(message) } }
-                        result?.focus?.let { focus ->
-                            item {
-                                Surface(shape = RoundedCornerShape(14.dp),
-                                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = .45f)) {
-                                    Column(Modifier.fillMaxWidth().padding(12.dp)) {
-                                        ProvideTextStyle(MaterialTheme.typography.titleSmall) { CommentAuthor(focus) }
-                                        CommentBody(focus.html)
-                                    }
-                                }
-                            }
-                        }
-                        val parents = result?.ancestors.orEmpty()
-                        if (parents.isNotEmpty()) item { Text("上文", style = MaterialTheme.typography.titleSmall) }
-                        items(parents) { row ->
-                            ProvideTextStyle(MaterialTheme.typography.labelMedium) { CommentAuthor(row) }
-                            CommentBody(row.html)
-                        }
-                    }
-                }
-            }
-        }, confirmButton = { TextButton(close) { Text("关闭") } })
-}
-
-/** 作者名与等级在评论、回复和上下文中共用同一布局。长用户名给图标和日期留出空间。 */
-@Composable
-private fun CommentAuthor(comment: Comment, showDate: Boolean = false) {
-    val author = comment.author
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-        NameText(author?.name ?: "匿名", Modifier.weight(1f, fill = false))
-        if (author?.kind == null || author.kind == "user") TierIcon(author?.tier, 16.dp, describe = true)
-        if (showDate) comment.created_at?.take(10)?.takeIf(String::isNotBlank)?.let { Text("· $it") }
     }
 }
 

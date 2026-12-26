@@ -38,6 +38,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.delay
 import dev.asmrmoon.ui.community.InboxScreen
+import dev.asmrmoon.ui.community.InboxSession
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.*
 import dev.asmrmoon.model.FavoriteDestination
@@ -186,11 +187,24 @@ internal class ShellState(val playerTabs: PagerState, val selectPlayerTab: (Int)
     var panel by mutableStateOf<Panel?>(null)
     var detail by mutableStateOf<DetailSource?>(null)
     var share by mutableStateOf<dev.asmrmoon.domain.ShareLink?>(null)
-    var discussion by mutableStateOf<String?>(null)
+    /** 路径与定位编号必须一起切换。普通入口只赋路径时，不能继承上一条消息的编号。 */
+    private data class DiscussionTarget(val path: String, val id: Long?)
+    private var target by mutableStateOf<DiscussionTarget?>(null)
+    var discussion: String?
+        get() = target?.path
+        set(value) { target = value?.let { DiscussionTarget(it, null) } }
+
+    fun openComments(path: String, id: Long?) { target = DiscussionTarget(path, id) }
+    fun focusFor(path: String): Long? = target?.takeIf { it.path == path }?.id
+
+    /** 退场中的旧页面不能消费新页面或同一页面的新定位请求。 */
+    fun consumeFocus(path: String, id: Long?) {
+        if (id != null && focusFor(path) == id) discussion = path
+    }
+
     var libraryPanel by mutableStateOf<LibraryTarget?>(null)
     var community by mutableStateOf(false)
     var inbox by mutableStateOf(false)
-    var commentId by mutableStateOf<Long?>(null)
     val scrollToTop = kotlinx.coroutines.flow.MutableSharedFlow<Unit>(extraBufferCapacity = 1)
 }
 
@@ -241,6 +255,8 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, inboxRequest: B
         if (playback.controller != null) restoreFull = ui.expanded
     }
     var tab by rememberSaveable { mutableIntStateOf(0) }
+    // 消息页被讨论或详情覆盖时保留状态。关闭消息页或切换账号即释放原会话。
+    val inbox = if (ui.inbox) username?.let { user -> remember(user) { InboxSession(user) } } else null
     LaunchedEffect(inboxRequest, authBusy, username) {
         if (inboxRequest && !authBusy) {
             tab = 2
@@ -250,7 +266,8 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, inboxRequest: B
             ui.detail = null
             ui.libraryPanel = null
             ui.discussion = null
-            ui.commentId = null
+            // 从系统提醒再次进入时有新消息，主动刷新。普通返回不触发这个分支。
+            inbox?.pages?.refresh()
             ui.inbox = username != null
             if (username == null) ui.message("请先登录后查看消息")
             consumed()
@@ -304,14 +321,12 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, inboxRequest: B
         ui.accessRequest = null
         ui.libraryPanel = null
         ui.discussion = null
-        ui.commentId = null
         ui.inbox = false
         ui.community = false
         if (item == null) return@LaunchedEffect
         // 直接进入指定讨论，不额外打开目录或详情。退出后回到原来的世界导航栈。
         if (request.commentId != null) {
-            ui.commentId = request.commentId
-            ui.discussion = item.path
+            ui.openComments(item.path, request.commentId)
         } else if (item.kind == MediaType.FOLDER) shell.folder(item)
         else shell.details(item, listOf(item))
     }
@@ -328,7 +343,6 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, inboxRequest: B
                 ui.libraryPanel = null
                 controllers.forEach { it.popBackStack("root", false) }
                 tab = 2
-                ui.commentId = null
                 ui.discussion = null
                 vm.account.authNotice.value?.message?.let(ui.message)
             }
@@ -350,7 +364,7 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, inboxRequest: B
         ?: ui.detail?.let(Overlay::Detail)
         ?: ui.discussion?.let(Overlay::Discussion)
         ?: ui.libraryPanel?.let(Overlay::Library)
-        ?: Overlay.Inbox.takeIf { ui.inbox && username != null }
+        ?: inbox?.let(Overlay::Inbox)
         ?: Overlay.Community.takeIf { ui.community && username != null }
     val activity = androidx.activity.compose.LocalActivity.current as dev.asmrmoon.MoonActivity
     val pip by activity.smallWindow
@@ -510,11 +524,11 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, inboxRequest: B
             LayerBackHandler(overlay != null && ui.actions == null, overlayBack) {
                 when (overlay) {
                     Overlay.Community -> ui.community = false
-                    Overlay.Inbox -> ui.inbox = false
+                    is Overlay.Inbox -> ui.inbox = false
                     is Overlay.Detail -> ui.detail = null
                     is Overlay.Share -> ui.share = null
                     is Overlay.Library -> ui.libraryPanel = null
-                    is Overlay.Discussion -> { ui.discussion = null; ui.commentId = null }
+                    is Overlay.Discussion -> ui.discussion = null
                     null -> Unit
                 }
             }
@@ -534,7 +548,7 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, inboxRequest: B
                     }.pageSurface { maxOf(distance, overlayBack.value, manualBack.value) }
                         .windowInsetsPadding(contentInsets).imePadding()
                         .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } }) {
-                        OverlayContent(page, shell, username)
+                        OverlayContent(page, shell, username, active = page == overlay)
                     }
                 }
             }
@@ -553,7 +567,7 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, inboxRequest: B
 }
 
 private sealed interface Overlay {
-    data object Inbox : Overlay
+    data class Inbox(val session: InboxSession) : Overlay
     data object Community : Overlay
     data class Discussion(val path: String) : Overlay
     data class Library(val target: LibraryTarget) : Overlay
@@ -562,7 +576,7 @@ private sealed interface Overlay {
 }
 
 @Composable
-private fun OverlayContent(page: Overlay, shell: Shell, username: String?) {
+private fun OverlayContent(page: Overlay, shell: Shell, username: String?, active: Boolean) {
     val vm = shell.vm
     val ui = shell.ui
     when (page) {
@@ -570,17 +584,17 @@ private fun OverlayContent(page: Overlay, shell: Shell, username: String?) {
             dev.asmrmoon.ui.share.ShareScreen(shell, page.link) { if (ui.share == page.link) ui.share = null }
         }
         Overlay.Community -> if (username != null) key(username) {
-            Community(vm.chat, vm.inbox, { ui.inbox = true }, { path, id ->
-                ui.commentId = id
-                ui.discussion = path
-            }) { ui.community = false }
+            Community(vm.chat, vm.inbox, { ui.inbox = true }, ui::openComments) { ui.community = false }
         }
-        Overlay.Inbox -> if (username != null) key(username) {
-            InboxScreen(shell, username)
+        is Overlay.Inbox -> if (page.session.user == username) key(page.session) {
+            InboxScreen(shell, page.session, visible = active)
         }
         is Overlay.Discussion -> key(page.path, username) {
-            Comments(vm.chat, page.path, username != null, ui.commentId, vm::commentImage,
-                onContextClosed = { ui.commentId = null }) { ui.discussion = null; ui.commentId = null }
+            val focusId = if (active) ui.focusFor(page.path) else null
+            Comments(vm.chat, page.path, username != null, focusId, vm::commentImage,
+                onContextClosed = { ui.consumeFocus(page.path, focusId) }) {
+                if (active && ui.discussion == page.path) ui.discussion = null
+            }
         }
         is Overlay.Library -> LibraryPanel(page.target, shell) { ui.libraryPanel = null }
         is Overlay.Detail -> {

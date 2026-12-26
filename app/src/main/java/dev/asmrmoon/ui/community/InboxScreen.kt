@@ -37,20 +37,25 @@ internal fun InboxBell(shell: Shell) {
 
 /** 通知列表仅在点击具体消息或确认全部已读后写回站点。 */
 @Composable
-internal fun InboxScreen(shell: Shell, user: String) {
+internal fun InboxScreen(shell: Shell, session: InboxSession, visible: Boolean) {
     val vm = shell.vm
     val scope = rememberCoroutineScope()
     val count by vm.inbox.count.collectAsStateWithLifecycle()
-    var only by remember { mutableStateOf(false) }
-    val pages = remember(user, only) { InboxPages(only) }
+    val active by rememberUpdatedState(visible)
+    val user = session.user
+    val pages = session.pages
+    val only = pages.onlyUnread
     val rows = pages.rows
     val request = pages.request
-    var loading by remember(request) { mutableStateOf(true) }
+    val loading = pages.loading
     var saving by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf(false) }
-    var error by remember(request) { mutableStateOf<String?>(null) }
-    var moreError by remember(request) { mutableStateOf<String?>(null) }
-    LaunchedEffect(request) {
+    var markError by remember(request) { mutableStateOf<String?>(null) }
+    val error = markError ?: pages.error?.takeIf { request.cursor == null }
+    val moreError = pages.error?.takeIf { request.cursor != null }
+    LaunchedEffect(request, visible) {
+        // 1、评论转场会销毁并重建消息界面。只接续未完成的页，已成功或失败的页都不重放。
+        if (!visible || !pages.loading) return@LaunchedEffect
         if (request.cursor == null) launch { vm.inbox.refresh(user) }
         try {
             val result = vm.chat.inbox(request.cursor, only)
@@ -58,15 +63,15 @@ internal fun InboxScreen(shell: Shell, user: String) {
             pages.loaded(request, result)
         } catch (e: Exception) {
             ensureActive()
-            if (request.cursor == null) error = describe(e) else moreError = describe(e)
-        } finally { loading = false }
+            pages.failed(request, describe(e))
+        }
     }
 
     fun open(item: Notice) {
+        if (!active || !shell.ui.inbox || vm.account.username.value != user) return
         val path = item.path ?: return
         if (item.commentId != null) {
-            shell.ui.commentId = item.commentId
-            shell.ui.discussion = path
+            shell.ui.openComments(path, item.commentId)
         } else {
             val entry = media(path) ?: MediaEntry(path, MediaType.FOLDER)
             shell.details(entry, listOf(entry))
@@ -74,17 +79,19 @@ internal fun InboxScreen(shell: Shell, user: String) {
     }
 
     fun mark(target: ReadTarget, item: Notice? = null) {
-        if (loading || saving) return
+        if (!active || pages.loading || saving) return
         saving = true
         scope.launch {
             try {
                 vm.inbox.read(user, target)
+                ensureActive()
+                // 2、先提交已读结果，再进入目标页，返回时不用再次向站点写入。
                 pages.marked(target)
-                error = null
+                markError = null
                 item?.let(::open)
             } catch (e: Exception) {
                 ensureActive()
-                error = "未能标为已读，请下拉刷新后重试"
+                markError = "未能标为已读，请下拉刷新后重试"
             } finally { saving = false }
         }
     }
@@ -94,19 +101,19 @@ internal fun InboxScreen(shell: Shell, user: String) {
         confirmButton = { TextButton({ confirm = false; mark(ReadTarget.All) }) { Text("全部已读") } },
         dismissButton = { TextButton({ confirm = false }) { Text("取消") } })
 
-    FullPage({ shell.ui.inbox = false }, "消息通知", actions = {
+    FullPage({ if (active) shell.ui.inbox = false }, "消息通知", actions = {
         TextButton({ confirm = true }, enabled = !loading && !saving && ((count ?: 0) > 0 || rows.any { !it.read })) {
             Text("全部已读")
         }
     }) {
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            FilterChip(!only, { only = false }, { Text("全部") }, enabled = !saving)
-            FilterChip(only, { only = true }, { Text(count?.let { "未读 · $it" } ?: "未读") }, enabled = !saving)
+            FilterChip(!only, { session.select(false) }, { Text("全部") }, enabled = !saving)
+            FilterChip(only, { session.select(true) }, { Text(count?.let { "未读 · $it" } ?: "未读") }, enabled = !saving)
         }
         if (saving) LinearProgressIndicator(Modifier.fillMaxWidth())
         RefreshArea(loading && request.cursor == null, { if (!saving && !loading) pages.refresh() }) {
             key(only) {
-                LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                LazyColumn(Modifier.fillMaxSize(), state = pages.scroll, verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     error?.let { item { RetryHint(it) } }
                     if (!loading && rows.isEmpty() && !pages.hasMore && error == null) item {
                         Column(Modifier.fillMaxWidth().padding(top = 88.dp), horizontalAlignment = Alignment.CenterHorizontally) {
