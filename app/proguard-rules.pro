@@ -8,6 +8,7 @@
 -keep class dev.asmrmoon.model.Artwork { <fields>; <init>(...); }
 -keep class dev.asmrmoon.model.Author { <fields>; <init>(...); }
 -keep class dev.asmrmoon.model.Comment { <fields>; <init>(...); }
+-keep class dev.asmrmoon.model.ReplyTarget { <fields>; <init>(...); }
 -keep class dev.asmrmoon.model.Permissions { <fields>; <init>(...); }
 -keep class dev.asmrmoon.model.MediaEntry { <fields>; <init>(...); }
 -keep class dev.asmrmoon.model.Restriction { <fields>; <init>(...); }

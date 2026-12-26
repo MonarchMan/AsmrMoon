@@ -40,30 +40,46 @@ class CommentRepository(private val site: AsmrMoonApi, http: OkHttpClient,
 
     private val lock = Mutex()
     private var cached: Pair<String?, Ticket>? = null
-    private val threads = MemoryCache<String, Discussion>(12)
+    private val threads = MemoryCache<String, Discussion?>(12)
     suspend fun clear() = lock.withLock { cached = null; threads.clear() }
 
-    private suspend fun bearer(path: String?): String = lock.withLock {
+    /** 授权与有效期必须来自同一张票据，不能在请求结束后回读可能已被通知轮询替换的缓存。 */
+    private class Access(val authorization: String, val expires: Long)
+
+    /** 强制续期时，即使本地记录尚未过期也要丢弃被站点拒绝的旧票据。 */
+    private suspend fun access(path: String?, force: Boolean = false): Access = lock.withLock {
+        if (force && cached?.first == path) cached = null
         val saved = cached?.takeIf { it.first == path && it.second.expires_at > System.currentTimeMillis() / 1000 + 60 }
         val ticket = saved?.second ?: (if (path == null) site.userTicket() else site.pageTicket(FileRequest(path))).checked()
         val value = ticket.ticket?.takeIf { it.isNotBlank() } ?: throw SiteError(401)
         cached = path to ticket
-        "Bearer $value"
+        Access("Bearer $value", ticket.expires_at)
     }
 
+    /** 个人资料和消息请求只使用个人票据。 */
+    private suspend fun personalBearer() = access(null).authorization
+
+    /** 同一路径只有最后一次开始的读取可以回填。退出账号、清理或强制续期均会替换旧占位。 */
     suspend fun discussion(path: String, force: Boolean = false): Discussion {
-        if (!force) threads.get(path)?.takeIf { it.fresh(2 * MINUTE) && it.value.valid() }?.let { return it.value }
-        val auth = bearer(path)
-        val rights = chat.page(auth).checked()
+        // 1、以占位对象的身份区分请求代次，不在锁内等待页面权限与站点设置。
+        val reservation = synchronized(threads) {
+            if (!force) threads.get(path)?.takeIf { it.fresh(2 * MINUTE) }?.value?.takeIf { it.valid() }?.let { return it }
+            Timed<Discussion?>(null).also { threads.put(path, it) }
+        }
+        val ticket = access(path, force)
+        val rights = chat.page(ticket.authorization).checked()
         val settings = site.settings().checked()
-        val expiry = lock.withLock { cached?.takeIf { it.first == path }?.second?.expires_at ?: 0L }
-        return Discussion(chat, auth, rights, settings.commentsEnabled(), path, expiry) { threads.clear() }
-            .also { threads.put(path, Timed(it)) }
+        // 2、清理前发出的请求不再参与后续会话的缓存。
+        val room = Discussion(chat, ticket.authorization, rights, settings.commentsEnabled(), path, ticket.expires) { threads.clear() }
+        synchronized(threads) {
+            if (threads.get(path) === reservation) threads.put(path, Timed(room))
+        }
+        return room
     }
 
     suspend fun feed(kind: Feed, cursor: String?, query: String = ""): JsonObject {
         if (kind == Feed.EMAIL) return site.emailPrefs().checked()
-        val auth = bearer(null)
+        val auth = personalBearer()
         return when (kind) {
             Feed.MINE -> chat.mine(auth, cursor, query.trim().ifEmpty { null })
             Feed.RECENT -> chat.recent(auth, cursor)
@@ -79,7 +95,7 @@ class CommentRepository(private val site: AsmrMoonApi, http: OkHttpClient,
         require(key in notificationKinds)
         val field = if (email) "categories" else "notify"
         val body = JsonObject().apply { add(field, JsonObject().apply { addProperty(key, enabled) }) }
-        val result = if (email) site.saveEmail(body) else chat.saveSettings(bearer(null), body)
+        val result = if (email) site.saveEmail(body) else chat.saveSettings(personalBearer(), body)
         if (result.code != 200) throw SiteError(result.code)
         val state = result.data?.child(field)?.preferences().orEmpty()
         return if (key in state) state else state + (key to enabled)
@@ -88,7 +104,7 @@ class CommentRepository(private val site: AsmrMoonApi, http: OkHttpClient,
     /** 个人列表支持解除已屏蔽用户，页面屏蔽使用独立的页面票据。 */
     internal suspend fun unblock(uuid: String) {
         require(validUser(uuid))
-        val response = chat.unblock(bearer(null), uuid)
+        val response = chat.unblock(personalBearer(), uuid)
         if (response.code != 200) throw SiteError(response.code)
         threads.clear()
     }
@@ -99,16 +115,16 @@ class CommentRepository(private val site: AsmrMoonApi, http: OkHttpClient,
     internal suspend fun deleteMine(id: Long) {
         require(id > 0)
         if (!commentsEnabled()) throw SiteError(403)
-        val result = chat.deleteMine(bearer(null), id)
+        val result = chat.deleteMine(personalBearer(), id)
         if (result.code != 200) throw SiteError(result.code)
         threads.clear()
     }
 
     /** 未知数量与零条消息分开处理，失败时不清空已有通知。 */
-    suspend fun unread(): Int? = chat.unread(bearer(null)).checked().unreadCount()
+    suspend fun unread(): Int? = chat.unread(personalBearer()).checked().unreadCount()
 
     suspend fun inbox(cursor: String?, unreadOnly: Boolean): InboxPage {
-        val data = chat.notifications(bearer(null), cursor, if (unreadOnly) 1 else null).checked()
+        val data = chat.notifications(personalBearer(), cursor, if (unreadOnly) 1 else null).checked()
         return InboxPage(data.rows("items").mapNotNull { it.toNotice() }, data.text("next_cursor")?.takeUnless { it == cursor })
     }
 
@@ -120,7 +136,7 @@ class CommentRepository(private val site: AsmrMoonApi, http: OkHttpClient,
                 is ReadTarget.One -> add("ids", com.google.gson.JsonArray().apply { add(target.id) })
             }
         }
-        val result = chat.markRead(bearer(null), request)
+        val result = chat.markRead(personalBearer(), request)
         if (result.code !in 200..299) throw SiteError(result.code)
         return result.data?.child("unread")?.unreadCount()
     }
@@ -128,17 +144,14 @@ class CommentRepository(private val site: AsmrMoonApi, http: OkHttpClient,
 
 class Discussion(private val api: ChatApi, private val auth: String, val rights: PageRights, val enabled: Boolean,
     private val path: String, private val expires: Long = Long.MAX_VALUE, private val invalidate: () -> Unit = {}) {
-    private val pages = MemoryCache<Triple<Long?, String?, CommentOrder?>, CommentPage>(12)
+    private val pages = CommentPages()
     fun valid() = expires > System.currentTimeMillis() / 1000 + 60
-    /** 顶层按排序分别缓存。回复接口不接收顶层排序，沿用相同父评论的分页结果。 */
-    suspend fun list(parent: Long?, cursor: String?, order: CommentOrder): CommentPage {
-        val key = Triple(parent, cursor, order.takeIf { parent == null })
-        pages.get(key)?.takeIf { it.fresh(2 * MINUTE) && valid() }?.let { return it.value }
-        val result = if (parent != null) api.replies(auth, parent, cursor).checked()
-        else api.comments(auth, order.wire, cursor).checked()
-        pages.put(key, Timed(result))
-        return result
-    }
+    /** 顶层按排序分别缓存。只刷新指定父楼和游标时，其他楼层仍可复用原分页。 */
+    suspend fun list(parent: Long?, cursor: String?, order: CommentOrder, force: Boolean = false): CommentPage =
+        pages.load(parent, cursor, order, force || !valid()) {
+            if (parent != null) api.replies(auth, parent, cursor).checked()
+            else api.comments(auth, order.wire, cursor).checked()
+        }
     /** 外部链接只提供编号。只展示服务端明确返回的同一条评论，缺失时不拿父评论替代。 */
     suspend fun context(id: Long): dev.asmrmoon.data.remote.dto.ThreadContext {
         require(id > 0)

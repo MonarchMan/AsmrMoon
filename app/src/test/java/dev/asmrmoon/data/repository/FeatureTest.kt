@@ -15,7 +15,10 @@ import dev.asmrmoon.playback.ListeningTracker
 import dev.asmrmoon.playback.PlaybackClock
 import dev.asmrmoon.util.clock
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.*
 import org.junit.After
@@ -217,6 +220,55 @@ class FeatureTest {
         assertEquals(4L, fetch(1L, null, CommentOrder.TOP))
         assertEquals(4L, fetch(1L, null, CommentOrder.RELEVANT))
         assertEquals(5, community.requestCount)
+    }
+
+    /** 页面权限返回前，通知轮询会先换用个人票据，原页面的有效期不能随之消失。 */
+    @Test fun personalPollingDoesNotChangePageExpiry() = runBlocking {
+        site.ok("""{"ticket":"page","expires_at":4102444800}""")
+        site.ok("""{"ticket":"personal","expires_at":4102444800}""")
+        val opening = async { chat.discussion("/test") }
+        val page = withContext(Dispatchers.IO) { community.request() }
+        assertEquals("Bearer page", page.getHeader("Authorization"))
+        val polling = async { chat.unread() }
+        val personal = withContext(Dispatchers.IO) { community.request() }
+        assertEquals("Bearer personal", personal.getHeader("Authorization"))
+        site.ok("""{"comment_provider":"moonchat","comment_enabled":"true"}""")
+        repeat(2) { community.ok("""{"can_comment":false,"count":0}""") }
+        assertEquals(0, polling.await())
+        val room = opening.await()
+        assertTrue(room.valid())
+        assertSame(room, chat.discussion("/test"))
+    }
+
+    /** 即使过期时间尚远，被拒绝的票据也不能用于用户发起的重试。 */
+    @Test fun forceRenewalBypassesRejectedTicket() = runBlocking {
+        site.ok("""{"ticket":"old","expires_at":4102444800}""")
+        community.enqueue(MockResponse().setBody("""{"code":401}"""))
+        assertEquals(401, (runCatching { chat.discussion("/test") }.exceptionOrNull() as SiteError).status)
+        site.ok("""{"ticket":"new","expires_at":4102444800}""")
+        site.ok("""{"comment_provider":"moonchat","comment_enabled":"false"}""")
+        community.ok("""{"can_comment":false}""")
+        assertTrue(chat.discussion("/test", force = true).valid())
+        assertEquals("Bearer old", community.request().getHeader("Authorization"))
+        assertEquals("Bearer new", community.request().getHeader("Authorization"))
+    }
+
+    /** 模拟账号清理发生在权限请求途中，后续打开不能取到清理前发出的旧会话。 */
+    @Test fun clearDuringPageFetchPreventsOldSessionReuse() = runBlocking {
+        site.ok("""{"ticket":"old","expires_at":4102444800}""")
+        val opening = async { chat.discussion("/test") }
+        withContext(Dispatchers.IO) { community.request() }
+        chat.clear()
+        site.ok("""{"comment_provider":"moonchat","comment_enabled":"false"}""")
+        community.ok("""{"can_comment":false}""")
+        val old = opening.await()
+        site.ok("""{"ticket":"new","expires_at":4102444800}""")
+        site.ok("""{"comment_provider":"moonchat","comment_enabled":"true"}""")
+        community.ok("""{"can_comment":true}""")
+        val renewed = chat.discussion("/test")
+        assertNotSame(old, renewed)
+        assertTrue(renewed.enabled)
+        assertEquals("Bearer new", community.request().getHeader("Authorization"))
     }
 
     @Test fun commentLinksRequireExactTargetAndPage() {

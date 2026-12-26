@@ -52,6 +52,7 @@ class SmokeApp : MoonApp() {
     internal val hlsSample = OfflineHlsSample()
     val pageAttempts = AtomicInteger()
     @Volatile var replies = false
+    @Volatile internal var commentFixture: CommentFixture? = null
     @Volatile var reorderBody = ""
 
     /** 两页模拟收藏使用固定编号。首屏先出现子树，第二页才返回父目录和同前缀的独立作品。 */
@@ -169,7 +170,7 @@ class SmokeApp : MoonApp() {
                 return@addInterceptor Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
                     .code(200).message("OK").body(bytes.toResponseBody()).build()
             }
-            val data = when (url.encodedPath) {
+            val data = commentFixture?.respond(request) ?: when (url.encodedPath) {
                 // 仅在无网络权限的验收包内使用，模拟第二页失败和跨类型收藏的相邻关系。
                 "/api/auth/login/hash" -> """{"token":"fixture"}"""
                 "/api/auth/logout" -> "{}"

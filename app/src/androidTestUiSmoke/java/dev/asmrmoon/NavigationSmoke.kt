@@ -49,6 +49,7 @@ class NavigationSmoke : Instrumentation() {
             automation = requireNotNull(getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES))
             val app = targetContext.applicationContext as SmokeApp
             when (stage) {
+                "comments-data" -> app.verifyCommentData { step = it }
                 "local-migration" -> app.verifyLibraryMigration(context.assets) { step = it }
                 "local-playback", "local-restore", "local-library", "local-library-restore" -> {
                     // 只在显式选择时访问通过系统选择器授权给验收包的两份静音样本。

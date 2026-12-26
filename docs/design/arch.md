@@ -34,7 +34,7 @@
 
 ### 1.6 [评论与消息通知](community.md)
 
-`CommentRepository` 分别管理作品讨论和个人社区票据。页面按站点开关、用户身份及单条评论权限决定可用操作。`InboxState` 同步未读数，后台提醒按账号启用。
+`CommentRepository` 分别管理作品讨论和个人社区票据。`Discussion` 按父评论与游标缓存分页，`ReplyPage` 将站点预览与直接回复合并。页面按站点开关、用户身份及单条评论权限决定可用操作。`InboxState` 同步未读数，后台提醒按账号启用。
 
 ### 1.7 [网络与外部接口](network.md)
 
