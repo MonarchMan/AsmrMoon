@@ -249,6 +249,7 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, inboxRequest: B
         } else if (!root) nav.popBackStack("root", false) else ui.scrollToTop.tryEmit(Unit)
     }
     LaunchedEffect(vm) { vm.downloadNotices.collect { ui.message(it) } }
+    LaunchedEffect(vm) { vm.device.messages.collect { ui.message(it) } }
     LaunchedEffect(vm) { vm.account.accountMessage.collect { ui.message(it) } }
     val link by vm.link.collectAsStateWithLifecycle()
     LaunchedEffect(link, tab, entry, authBusy) {
@@ -411,6 +412,7 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, inboxRequest: B
                                         BrowseScreen(latest, Location(e.arguments?.getString("path") ?: "/"))
                                     }
                                     moonPage(nav, "settings") { SettingsScreen(latest) }
+                                    moonPage(nav, "device") { dev.asmrmoon.ui.library.DeviceMediaScreen(latest) }
                                     moonPage(nav, "downloads") { dev.asmrmoon.ui.mine.DownloadsScreen(latest) }
                                     moonPage(nav, "downloadSettings") { dev.asmrmoon.ui.settings.DownloadSettings(latest) }
                                     moonPage(nav, "subscriptions") { dev.asmrmoon.ui.settings.SubscriptionScreen(latest) }

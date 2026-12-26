@@ -31,7 +31,11 @@ android {
     }
     buildFeatures { compose = true }
     // 仪器测试始终只安装到独立测试包，避免覆盖正在使用的播放器。
-    if (smoke) testBuildType = "uiSmoke"
+    if (smoke) {
+        testBuildType = "uiSmoke"
+        // 只给仪器测试包提供旧版建表语句，正常应用不打包历史结构。
+        sourceSets.getByName("androidTest").assets.directories.add("schemas")
+    }
     buildTypes {
         if (smoke) create("uiSmoke") {
             initWith(getByName("debug"))

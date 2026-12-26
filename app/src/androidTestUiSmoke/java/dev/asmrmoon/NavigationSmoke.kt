@@ -49,7 +49,9 @@ class NavigationSmoke : Instrumentation() {
             automation = requireNotNull(getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES))
             val app = targetContext.applicationContext as SmokeApp
             when (stage) {
+                "local-migration" -> app.verifyLibraryMigration(context.assets) { step = it }
                 null, "1" -> {
+                    if (stage == null) app.verifyLibraryMigration(context.assets) { step = it }
                     step = "验证发布恢复、移动保护、目录汇总和增量修复"
                     app.verifyDownloads()
                     if (stage == null) exerciseApp() else retention(app)

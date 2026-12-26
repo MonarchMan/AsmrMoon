@@ -112,6 +112,11 @@ internal fun MineScreen(shell: Shell) {
                     GroupDivider()
                     MenuRow(Icons.Rounded.History, "播放历史", recent.size.toString()) { shell.nav.navigate("library/history") }
                     GroupDivider()
+                    val device by vm.device.index.collectAsStateWithLifecycle()
+                    MenuRow(Icons.Rounded.LibraryMusic, "本地媒体", device?.size?.toString().orEmpty(), skyTint) {
+                        shell.nav.navigate("device") { launchSingleTop = true }
+                    }
+                    GroupDivider()
                     MenuRow(Icons.Rounded.Download, "本地下载",
                         if (downloads.isEmpty()) files.size.toString() else "${downloads.size} 个任务", skyTint) {
                         shell.nav.navigate("downloads") { launchSingleTop = true }

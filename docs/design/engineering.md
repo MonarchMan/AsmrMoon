@@ -33,7 +33,7 @@ app/src/main/java/dev/asmrmoon/
   util/                            媒体类型、路径、时间格式
 ```
 
-[数据库快照](../../app/schemas/) 随数据库类的包路径保存。资料库为版本 6，资源缓存库为版本 1。历史沿用 `queue` 的 `recent` 键。世界根目录固定使用列表，其余资源页共用布局偏好。网格开关优先读 `grid_enabled`，缺失时沿用 `grid_authors`。目录和队列保留站点顺序。
+[数据库快照](../../app/schemas/) 随数据库类的包路径保存。资料库为版本 7，资源缓存库为版本 1。历史沿用 `queue` 的 `recent` 键。世界根目录固定使用列表，其余资源页共用布局偏好。网格开关优先读 `grid_enabled`，缺失时沿用 `grid_authors`。目录和队列保留站点顺序。
 
 用 draw.io 编辑 `figures/*.drawio`，按原画布导出同名 2 倍 PNG。源图与预览一起更新。
 
@@ -92,6 +92,8 @@ adb -s "$ANDROID_SERIAL" install -r -t app/build/outputs/apk/uiSmoke/app-uiSmoke
 adb -s "$ANDROID_SERIAL" install -r -t app/build/outputs/apk/androidTest/uiSmoke/app-uiSmoke-androidTest.apk
 adb -s "$ANDROID_SERIAL" shell am instrument -w dev.asmrmoon.uitest.test/dev.asmrmoon.NavigationSmoke
 ```
+
+可在 `am instrument -w` 后加入 `-e stage local-migration` 单独验证 v6 到 v7。测试按已发布的 v6 快照创建临时库，通过 Room 迁移并核对原六张表，再写入本机文件和目录，重开数据库检查关联。
 
 通过时输出 `ASMRMOON_UI_OK`。再次执行最后一条命令可重复回归。
 

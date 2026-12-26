@@ -28,11 +28,13 @@ open class MoonApp : Application(), ImageLoaderFactory {
     internal val library by lazy {
         androidx.room.Room.databaseBuilder(this, LibraryDatabase::class.java, "library.db")
             .addMigrations(LibraryDatabase.FROM_2_TO_3, LibraryDatabase.FROM_3_TO_4, LibraryDatabase.FROM_4_TO_5,
-                LibraryDatabase.FROM_5_TO_6)
+                LibraryDatabase.FROM_5_TO_6, LibraryDatabase.FROM_6_TO_7)
             // 仅允许个人开发期的 v1 资料库重建，后续升级仍需显式选择迁移策略。
             .fallbackToDestructiveMigrationFrom(true, 1).build()
     }
     internal val downloads by lazy { dev.asmrmoon.data.repository.OfflineLibrary(this, library.offline()) }
+    /** 用户授权的原件单独索引，不参与下载清理。 */
+    internal val deviceMedia by lazy { dev.asmrmoon.data.repository.DeviceMediaRepository(this, library) }
     /** 离线 UI 验收可替换公开客户端，保留真实的仓库、导航、偏好和服务。 */
     open val http by lazy { NetworkClient.publicClient() }
     /** 图片复用公开连接池，独立排队。首屏头像并发加载不占用站点接口的调度名额，也不携带账号头。 */
