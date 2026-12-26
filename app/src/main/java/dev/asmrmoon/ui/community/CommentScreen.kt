@@ -1,6 +1,8 @@
 package dev.asmrmoon.ui.community
 
 import android.net.Uri
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -8,6 +10,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import dev.asmrmoon.data.repository.CommentRepository
 import dev.asmrmoon.data.repository.Discussion
@@ -19,6 +24,8 @@ import dev.asmrmoon.ui.components.FullPage
 import dev.asmrmoon.ui.components.RefreshArea
 import dev.asmrmoon.ui.components.RetryHint
 import dev.asmrmoon.ui.components.SegmentedPicker
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 
 /** 资源的整场讨论只占一个导航层。主楼和所有展开的回复共用同一个滚动容器。 */
 @Composable
@@ -52,6 +59,39 @@ fun Comments(chat: CommentRepository, path: String, signedIn: Boolean, focusId: 
         }
     }
 
+    val reveal = with(LocalDensity.current) { 116.dp.toPx() }
+    var movement by remember { mutableStateOf<Job?>(null) }
+
+    // 1.a、只移动必要的距离。先等本帧列表插入，用户已经滚动或父项离屏时不打断阅读。
+    fun toggle(item: Comment) {
+        movement?.cancel()
+        state.toggle(item)
+        if (state.branches[item.id]?.expanded != true) return
+        movement = scope.launch {
+            withFrameNanos { }
+            val list = state.scroll
+            if (list.isScrollInProgress) return@launch
+            val info = list.layoutInfo
+            val post = info.visibleItemsInfo.firstOrNull { it.key == "post:${item.id}" } ?: return@launch
+            val room = info.viewportEndOffset - post.offset - post.size
+            val delta = minOf(reveal, info.viewportSize.height * .46f) - room
+            if (delta > 0) list.animateScrollBy(delta, tween(220))
+        }
+    }
+
+    // 1.b、从长楼底部收起时先找到原楼，防止移除当前可见项后跳到下一条主楼。
+    fun collapse(parent: Long) {
+        movement?.cancel()
+        val branch = state.branches[parent]?.takeIf { it.expanded } ?: return
+        val index = rows.indexOfFirst { it.key == "post:$parent" }
+        if (index < 0) return
+        val position = state.scroll.layoutInfo.visibleItemsInfo.firstOrNull { it.key == "post:$parent" }
+        if (position == null || position.offset < 0) {
+            state.scroll.requestScrollToItem(index + if (current != null && !writable) 1 else 0)
+        }
+        state.branches[parent] = branch.copy(expanded = false)
+    }
+
     // 2、排序仅作用于主楼。只读说明随列表滚动，为横屏和大字保留正文空间。
     FullPage(close, "评论 · ${current?.rights?.comment_count ?: "…"}", actions = {
         if (writable) TextButton({ target = null; action = "发表" }) { Text("写评论") }
@@ -73,22 +113,30 @@ fun Comments(chat: CommentRepository, path: String, signedIn: Boolean, focusId: 
                             is ThreadRow.Footer -> "footer"
                         }
                     }) { row ->
+                        // 主楼只移动位置，楼内回复随列表回流淡入淡出。排序切换不交叠两批主楼。
+                        val main = row is ThreadRow.Post && !row.reply
+                        val motion = Modifier.animateItem(
+                            fadeInSpec = if (main) null else tween(170),
+                            placementSpec = tween(230),
+                            fadeOutSpec = if (main) null else tween(125),
+                        )
                         when (row) {
                             is ThreadRow.Post -> {
                                 val item = row.item
                                 val branch = state.branches[item.id]
                                 val count = maxOf(item.reply_count, item.children.orEmpty().size, branch?.page?.rows?.size ?: 0,
                                     if (item.more_children > 0) 1 else 0)
-                                Column {
+                                Column(motion) {
                                     if (!row.reply && item.id != state.roots.firstOrNull()?.id) HorizontalDivider(
                                         color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = .45f))
                                     CommentRow(item, row.reply, branch?.expanded == true, count, signedIn, writable,
-                                        path, onToggle = { state.toggle(item) }, onCard = { card = it },
+                                        path, onToggle = { toggle(item) }, onCard = { card = it },
                                         onContext = { anchor = it }, onAction = { target = item; action = it })
                                 }
                             }
                             is ThreadRow.Footer -> state.branches[row.parent]?.let { branch ->
-                                BranchFooter(branch) { state.moreReplies(row.parent) }
+                                BranchFooter(motion, branch, row.visible,
+                                    more = { state.moreReplies(row.parent) }, collapse = { collapse(row.parent) })
                             }
                         }
                     }
@@ -101,17 +149,23 @@ fun Comments(chat: CommentRepository, path: String, signedIn: Boolean, focusId: 
 
 /** 单个楼层的失败只允许重试自己的游标，不能改变其他楼层的状态。 */
 @Composable
-private fun BranchFooter(branch: Branch, more: () -> Unit) {
-    if (!branch.page.hasMore && branch.page.rows.isNotEmpty()) return
-    Column(Modifier.fillMaxWidth().threadSurface(true).padding(horizontal = 12.dp)) {
-        when {
-            branch.loading -> LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 12.dp))
-            branch.error != null -> {
-                Text(branch.error, color = MaterialTheme.colorScheme.error)
-                TextButton(more) { Text("重试") }
+private fun BranchFooter(modifier: Modifier, branch: Branch, visible: Int, more: () -> Unit, collapse: () -> Unit) {
+    if (!branch.page.hasMore && visible in 1..4) return
+    Column(modifier.fillMaxWidth().threadSurface(true).padding(horizontal = 6.dp)) {
+        if (branch.error != null) Text(branch.error, Modifier.padding(top = 8.dp),
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f)) {
+                when {
+                    branch.loading -> CircularProgressIndicator(
+                        Modifier.padding(start = 12.dp).size(18.dp).semantics { contentDescription = "正在加载回复" },
+                        strokeWidth = 2.dp)
+                    branch.error != null -> TextButton(more) { Text("重试") }
+                    branch.page.hasMore -> TextButton(more) { Text("查看更多回复") }
+                    visible == 0 -> Text("暂无回复", style = MaterialTheme.typography.bodyMedium)
+                }
             }
-            branch.page.hasMore -> TextButton(more) { Text("查看更多回复") }
-            else -> Text("暂无回复", Modifier.padding(vertical = 12.dp))
+            if (visible >= 5) TextButton(collapse) { Text("收起回复") }
         }
     }
 }

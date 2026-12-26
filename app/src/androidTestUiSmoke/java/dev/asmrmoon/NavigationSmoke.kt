@@ -51,6 +51,7 @@ class NavigationSmoke : Instrumentation() {
             when (stage) {
                 "comments-data" -> app.verifyCommentData { step = it }
                 "comments-inline" -> app.withCommentFixture(::commentsInline)
+                "comments-motion" -> app.withCommentFixture(::commentsMotion, failSecondPage = true)
                 "local-migration" -> app.verifyLibraryMigration(context.assets) { step = it }
                 "local-playback", "local-restore", "local-library", "local-library-restore" -> {
                     // 只在显式选择时访问通过系统选择器授权给验收包的两份静音样本。
@@ -296,15 +297,48 @@ class NavigationSmoke : Instrumentation() {
         back("搜索当前目录")
     }
 
+    /** 验证长楼翻页和尾部收起。离线失败仅注入第二页，已有正文必须保留在原位置附近。 */
+    private fun commentsMotion(requests: List<String>) {
+        openComments()
+        // 1、待展开动效结束，从预览补齐首批。
+        tap("展开 12 条回复")
+        revealComment("查看更多回复")
+        tap("查看更多回复")
+        revealComment("第3条回复")
+        // 第四条带有长文和配图，矮屏可能需要滚动多次才能找到首批末尾。
+        revealComment("第10条回复", maxSwipes = 14)
+        revealComment("查看更多回复")
+        tap("查看更多回复")
+        revealComment("重试")
+        step = "第二页失败仅展示楼内重试，保留第一批末条回复"
+        check(requests == listOf("page", "roots:newest", "replies:100:0", "replies:100:10"))
+        revealComment("第10条回复", forward = false)
+        revealComment("重试")
+        tap("重试")
+        revealComment("第12条回复")
+        step = "楼内重试只请求失败的游标"
+        check(requests.drop(4) == listOf("replies:100:10"))
+
+        // 2、当前视口在第十二条附近，收起操作来自楼尾，结果必须使主楼重新可见。
+        revealComment("收起回复")
+        tap("收起回复")
+        expect("雨声很轻")
+        expect("展开 12 条回复")
+        step = "收起长楼后恢复主楼且不刷新整个评论区"
+        check(requests.size == 5 && find(checkNotNull(automation.rootInActiveWindow), "适合夜晚") { true } == null)
+        back("搜索当前目录")
+    }
+
     /** 只在目标尚未显示时滚动当前应用，适配小屏、长文与大字体。每次先重读 Compose 节点。 */
-    private fun revealComment(label: String, forward: Boolean = true) {
+    private fun revealComment(label: String, forward: Boolean = true, maxSwipes: Int = 6) {
         step = "在当前楼层查找「$label」"
         val bounds = android.graphics.Rect()
-        repeat(6) {
+        repeat(maxSwipes + 1) { attempt ->
             if (android.os.Build.VERSION.SDK_INT >= 34) automation.clearCache()
             val root = checkNotNull(automation.rootInActiveWindow)
             check(root.packageName?.toString() == targetContext.packageName)
             if (find(root, label) { true } != null) return
+            if (attempt == maxSwipes) throw TimeoutException()
             root.getBoundsInScreen(bounds)
             val x = bounds.centerX()
             val top = bounds.centerY()
@@ -315,7 +349,6 @@ class NavigationSmoke : Instrumentation() {
             android.os.ParcelFileDescriptor.AutoCloseInputStream(command).use { it.readBytes() }
             idle()
         }
-        throw TimeoutException()
     }
 
     /** 仅在隔离包操作模拟账号，校验分页请求次数、切换标签后的开关和排序参数。 */
@@ -928,7 +961,13 @@ class NavigationSmoke : Instrumentation() {
         repeat(5) {
             val target = awaitNode(label) { it.isEnabled && (if (longPress) it.isLongClickable else it.isClickable) }
             if (target.performAction(action)) {
+                val clickedAt = SystemClock.uptimeMillis()
                 idle()
+                // Compose 若尚未派发首个事件，系统可能立即报告空闲。评论过渡至少等到动画尾帧。
+                if (stage == "comments-inline" || stage == "comments-motion") {
+                    val remaining = clickedAt + 300 - SystemClock.uptimeMillis()
+                    if (remaining > 0) SystemClock.sleep(remaining)
+                }
                 return
             }
             SystemClock.sleep(120)

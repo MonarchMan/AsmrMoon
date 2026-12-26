@@ -12,7 +12,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /** 仅在独立评论用例启用。手写站点字段，避免用同一套模型序列化和反序列化掩盖字段拼写错误。 */
-internal class CommentFixture(private val writable: Boolean = false) {
+internal class CommentFixture(private val writable: Boolean = false, private val failSecondPage: Boolean = false) {
     val path = "/回归目录"
     val requests = CopyOnWriteArrayList<String>()
 
@@ -97,7 +97,11 @@ internal class CommentFixture(private val writable: Boolean = false) {
             "next-$parent" -> 10
             else -> throw IOException("回复游标不匹配")
         }
-        requests.add("replies:$parent:$offset")
+        val page = "replies:$parent:$offset"
+        requests.add(page)
+        // 只让主楼第二页首次失败。若界面改为重拉首页、跳过游标或连续自动重试，请求轨迹都会不同。
+        if (failSecondPage && parent == 100 && offset == 10 && requests.count { it == page } == 1)
+            throw IOException("主楼第二页暂时不可用")
         val pending = rows.filter { it.parent == parent }.drop(offset)
         return JSONObject().apply {
             put("items", JSONArray(pending.take(10).map { it.json() }))
@@ -107,9 +111,9 @@ internal class CommentFixture(private val writable: Boolean = false) {
 }
 
 /** UI 用例只读取请求轨迹，所有评论样本与界面一同结束，避免向其他验收场景提供额外接口。 */
-fun SmokeApp.withCommentFixture(block: (List<String>) -> Unit) {
+fun SmokeApp.withCommentFixture(block: (List<String>) -> Unit, failSecondPage: Boolean = false) {
     check(packageName == "dev.asmrmoon.uitest" && commentFixture == null)
-    val sample = CommentFixture()
+    val sample = CommentFixture(failSecondPage = failSecondPage)
     commentFixture = sample
     try {
         block(sample.requests)

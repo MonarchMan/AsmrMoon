@@ -1,15 +1,20 @@
 package dev.asmrmoon.ui.community
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.layout.ContentScale
@@ -58,7 +63,13 @@ internal fun CommentRow(
         }
         // 大字体下操作换行，避免横向滑动才能找到「更多」。
         FlowRow(Modifier.fillMaxWidth()) {
-            if (count > 0) CommentButton(if (expanded) "收起回复" else "展开 ${count} 条回复", onToggle)
+            if (count > 0) {
+                val angle by animateFloatAsState(if (expanded) 180f else 0f, tween(180), label = "回复展开状态")
+                TextButton(onToggle, Modifier.heightIn(min = 48.dp), contentPadding = PaddingValues(horizontal = 4.dp)) {
+                    Icon(Icons.Rounded.KeyboardArrowDown, null, Modifier.size(18.dp).rotate(angle))
+                    Text(if (expanded) "收起回复" else "展开 ${count} 条回复")
+                }
+            }
             if (writable) CommentButton("回复") { onAction("回复") }
             CommentMenu(item, writable, path, onContext, onAction)
         }
