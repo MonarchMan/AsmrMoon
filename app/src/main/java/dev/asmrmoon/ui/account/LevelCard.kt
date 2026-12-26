@@ -5,7 +5,6 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
@@ -24,6 +23,7 @@ import androidx.compose.ui.unit.dp
 import dev.asmrmoon.data.remote.dto.Listening
 import dev.asmrmoon.domain.levelInfo
 import dev.asmrmoon.ui.components.Label
+import dev.asmrmoon.ui.components.rowPress
 import dev.asmrmoon.ui.components.TierIcon
 import dev.asmrmoon.ui.theme.colors
 import dev.asmrmoon.util.duration
@@ -85,7 +85,7 @@ internal fun LevelCard(stats: Listening) {
             }
             if (info != null && info.steps.isNotEmpty()) {
                 HorizontalDivider()
-                Row(Modifier.fillMaxWidth().clickable { open = !open }.heightIn(min = 48.dp),
+                Row(Modifier.fillMaxWidth().rowPress { open = !open }.heightIn(min = 48.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     Text("等级详情", Modifier.weight(1f))
                     Icon(if (open) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, if (open) "收起" else "展开")

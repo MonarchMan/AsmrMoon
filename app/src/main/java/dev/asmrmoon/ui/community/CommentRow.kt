@@ -44,6 +44,10 @@ import dev.asmrmoon.data.repository.validUser
 import dev.asmrmoon.domain.commentUrl
 import dev.asmrmoon.model.Comment
 import dev.asmrmoon.ui.components.NameText
+import dev.asmrmoon.ui.components.artworkPress
+import dev.asmrmoon.ui.components.pressClick
+import dev.asmrmoon.ui.components.rememberPress
+import dev.asmrmoon.ui.components.textAction
 import dev.asmrmoon.ui.components.TierIcon
 import dev.asmrmoon.ui.detail.shareResource
 import dev.asmrmoon.ui.theme.colors
@@ -127,16 +131,17 @@ private fun CommentHeader(item: Comment, reply: Boolean, parent: Comment?, signe
     val name = author?.name?.trim().orEmpty().ifBlank { "匿名" }
     val nameSize = if (reply) 13.sp else 14.sp
     val uuid = remember(author?.uuid) { author?.uuid?.takeIf(::validUser) }
-    val card = if (signedIn && uuid != null) Modifier.clickable(onClickLabel = "查看${name}的资料") {
-        onCard(uuid)
-    } else Modifier
+    val press = if (signedIn && uuid != null) rememberPress(uuid) else null
+    val card = if (press != null && uuid != null)
+        Modifier.pressClick(press, onClickLabel = "查看${name}的资料") { onCard(uuid) } else Modifier
     val height = if (reply) 24.dp else 32.dp
     val line = if (reply) 18.sp else 20.sp
     // 系统把 48 dp 热区对称补齐。底部增加两倍偏移，使顶部留白从 8 dp 缩到 4 dp。
     Row(Modifier.authorSpacing(reply, writable, previousLikes).then(card)
         .padding(bottom = if (reply) 0.dp else AuthorTouchShift * 2).heightIn(min = height),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        CommentAvatar(author?.pic, name, if (reply) 24.dp else 32.dp, if (reply) 12.sp else 15.sp)
+        CommentAvatar(author?.pic, name, height, if (reply) 12.sp else 15.sp,
+            if (press != null) Modifier.artworkPress(press, CircleShape) else Modifier)
         Row(Modifier.weight(1f, fill = false), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(if (reply) 2.dp else 4.dp)) {
             NameText(name, Modifier.weight(1f, fill = false), color = colors.onSurface,
@@ -146,7 +151,7 @@ private fun CommentHeader(item: Comment, reply: Boolean, parent: Comment?, signe
                 Text("回复", color = colors.onSurfaceVariant, fontSize = nameSize, lineHeight = line)
                 val target = parent.author?.name?.trim().orEmpty().ifBlank { "匿名" }
                 NameText(target, Modifier.weight(1f, fill = false)
-                    .clickable(onClickLabel = "定位被回复评论") { onContext(parent.id) }
+                    .textAction(onClickLabel = "定位被回复评论") { onContext(parent.id) }
                     .sizeIn(minWidth = 48.dp, minHeight = height), color = colors.primary,
                     fontSize = nameSize, lineHeight = line)
             }
@@ -156,10 +161,10 @@ private fun CommentHeader(item: Comment, reply: Boolean, parent: Comment?, signe
 
 /** 只请求已通过站点域名校验的头像。缺图、加载中和加载失败时按完整 Unicode 码点取首字。 */
 @Composable
-internal fun CommentAvatar(pic: String?, name: String, size: Dp, fontSize: TextUnit) {
+internal fun CommentAvatar(pic: String?, name: String, size: Dp, fontSize: TextUnit, modifier: Modifier = Modifier) {
     val url = remember(pic) { chatImage(pic) }
     var loaded by remember(url) { mutableStateOf(false) }
-    Box(Modifier.size(size).clip(CircleShape).background(colors.primaryContainer),
+    Box(Modifier.size(size).then(modifier).clip(CircleShape).background(colors.primaryContainer),
         contentAlignment = Alignment.Center) {
         if (!loaded) Text(name.take(Character.charCount(name.codePointAt(0))), Modifier.clearAndSetSemantics { },
             color = colors.onPrimaryContainer, fontSize = fontSize, lineHeight = fontSize * 1.15f, maxLines = 1)

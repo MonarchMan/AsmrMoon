@@ -1,7 +1,6 @@
 package dev.asmrmoon.ui.mine
 
 import android.text.format.Formatter
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
@@ -144,7 +143,7 @@ private fun TransferLine(shell: Shell, entry: MediaEntry?, title: String, status
         running -> "下载中"
         else -> "等待下载"
     }
-    val click = if (action == null) Modifier else Modifier.clickable(
+    val click = if (action == null) Modifier else Modifier.rowPress(
         onClickLabel = when (open) { true -> "收起明细"; false -> "展开明细"; null -> "播放" }, onClick = action)
     Column(Modifier.fillMaxWidth().then(click).padding(vertical = 9.dp)) {
         Row(Modifier.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {

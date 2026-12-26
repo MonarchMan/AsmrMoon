@@ -40,7 +40,7 @@ internal fun SubscriptionEditor(shell: Shell, path: String, current: Subscriptio
                 SegmentedPicker(titles, option) { option = it }
                 SettingsChoice(Icons.Rounded.Download, "每次最多", batches, batch, { "$it 项" }, compact = true) { batch = it }
                 if (current == null) {
-                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(history, role = Role.Checkbox) {
+                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).rowContour().toggleable(history, role = Role.Checkbox) {
                         history = it
                     }, verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(history, null)

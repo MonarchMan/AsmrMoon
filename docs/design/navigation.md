@@ -89,7 +89,11 @@ sequenceDiagram
     participant P as 播放服务
     participant L as 设备存储
     U->>V: 创建状态持有者
-    par 身份恢复
+    par 恢复外观
+    V->>L: 异步读取本地外观
+    L-->>V: 跟随系统、晨光或月夜
+    V-->>U: 确定主题后创建导航并绘制首页
+    and 身份恢复
     V->>A: restore
     A->>L: 读取加密令牌
     A-->>V: 发布身份
@@ -106,7 +110,7 @@ sequenceDiagram
     V-->>U: 按分区更新
 ```
 
-1. Activity 创建入口 ViewModel。先展示听听的本机内容。
+1. Activity 创建入口 ViewModel。SettingsState 用空值标记外观尚未就绪，MoonScreen 此时只保留窗口底色。首次取得外观后再创建导航，展示听听的本机内容并处理待打开的链接或通知。未设置、选项无效或读取出现 I/O 错误时跟随系统。外观切换沿用同一导航栈。
 2. 账号恢复在后台运行，不阻塞其他分支。
 3. 仅在存在令牌时执行 `me`，恢复身份或进入待核验状态。
 4. 游客、已核验和暂时离线的功能范围不同。

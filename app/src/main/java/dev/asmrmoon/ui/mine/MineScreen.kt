@@ -2,6 +2,7 @@ package dev.asmrmoon.ui.mine
 
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Settings
@@ -34,6 +35,9 @@ import dev.asmrmoon.ui.components.Label
 import dev.asmrmoon.ui.components.MenuRow
 import dev.asmrmoon.ui.components.PageList
 import dev.asmrmoon.ui.components.Section
+import dev.asmrmoon.ui.components.artworkPress
+import dev.asmrmoon.ui.components.pressClick
+import dev.asmrmoon.ui.components.rememberPress
 import dev.asmrmoon.ui.player.icon
 import dev.asmrmoon.ui.navigation.Panel
 import dev.asmrmoon.ui.navigation.Shell
@@ -72,10 +76,15 @@ internal fun MineScreen(shell: Shell) {
         item {
             val short = dev.asmrmoon.ui.components.isShortLandscape()
             val account: @Composable () -> Unit = {
-                Row(Modifier.fillMaxWidth().clickable(enabled = !busy) { shell.account() }.padding(vertical = if (short) 6.dp else 16.dp),
+                val press = rememberPress(user)
+                Row(Modifier.fillMaxWidth().pressClick(press, enabled = !busy) { shell.account() }
+                    .padding(vertical = if (short) 6.dp else 16.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                     val level = remember(stats) { stats?.levelInfo() }
-                    if (user == null) AccountMark(Modifier.size(56.dp)) else LevelRing(level?.progress) { Avatar(user, profile) }
+                    if (user == null) AccountMark(Modifier.size(56.dp).artworkPress(press, RoundedCornerShape(23)))
+                    else LevelRing(level?.progress) {
+                        Box(Modifier.artworkPress(press, CircleShape)) { Avatar(user, profile) }
+                    }
                     Column(Modifier.weight(1f)) {
                         NameText(when { busy -> "正在验证账号"; user == "已保存的账号" -> "账号待验证"
                             else -> user ?: "登录 ASMR Moon" }, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)

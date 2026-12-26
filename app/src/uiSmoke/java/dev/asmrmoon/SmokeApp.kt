@@ -112,6 +112,29 @@ class SmokeApp : MoonApp() {
     fun localFavoritePaths() = runBlocking { library.favorites().observe().first().map { it.path }.toSet() }
     fun favoriteGrid(enabled: Boolean) = runBlocking { preferences.setGrid(enabled) }
 
+    /** 仅在离线包暂存首页样本，直接写历史，不启动播放。父目录的子项排在最前，用于验证先归组再截取。 */
+    fun withListenPreview(checkUi: () -> Unit) = runBlocking {
+        check(packageName == "dev.asmrmoon.uitest")
+        val dao = library.favorites()
+        val saved = dao.observe().first()
+        val recent = history.recent.value
+        val now = System.currentTimeMillis()
+        val rows = listOf(
+            Favorite("/听听验收/收藏1/归组子项.mp3", MediaType.AUDIO, now),
+            Favorite("/听听验收/收藏1", MediaType.FOLDER, now - 1),
+        ) + (2..12).map { Favorite("/听听验收/列表/收藏$it.mp3", MediaType.AUDIO, now - it) }
+        try {
+            for (row in rows) dao.add(row)
+            history.clearRecent()
+            for (i in 18 downTo 1) history.record("/听听验收/作者$i/作品$i.mp3")
+            checkUi()
+        } finally {
+            for (row in rows) if (saved.none { it.path == row.path }) dao.remove(row.path)
+            history.clearRecent()
+            recent.asReversed().forEach(history::record)
+        }
+    }
+
     /** 临时固定为本地收藏，确保从站点列表打开的详情不会误用全局默认值。 */
     fun seedFavoriteGroups(recovery: Boolean = false) = runBlocking {
         check(packageName == "dev.asmrmoon.uitest" && favoriteGroups == null)

@@ -11,13 +11,28 @@ class QueueWindowTest {
         val queue = List(500) { "作品$it" }
         val window = queueWindow(queue, 490, Mode.ORDER, listOf(queue[490]) + queue.take(45).reversed())
         assertEquals(queue.subList(25, 45), window.history)
-        assertEquals(queue.drop(491) + queue.take(21), window.upcoming)
+        assertEquals(queue.drop(491) + queue.take(20), window.upcoming)
+        assertEquals(29, window.upcoming.size)
+        assertEquals(50, window.size)
         assertEquals(500, queue.size)
+    }
+
+    /** 标题计数跟随实际展示行数。历史不足时待播仍限 29 条，不从后续作品借位。 */
+    @Test fun countIncludesOnlyVisibleRowsAcrossModes() {
+        val queue = List(60) { "作品$it" }
+        for (mode in Mode.entries) {
+            val first = queueWindow(queue, 0, mode, emptyList())
+            assertEquals(30, first.size)
+            assertEquals(queue.subList(1, 30), first.upcoming)
+            assertEquals(33, queueWindow(queue, 3, mode, queue.take(4).reversed()).size)
+            assertEquals(1, queueWindow(queue.take(1), 0, mode, emptyList()).size)
+            assertEquals(0, queueWindow(emptyList(), -1, mode, queue).size)
+        }
     }
 
     @Test fun historyIsChronologicalAndTheCurrentItemIsExcludedEvenBeforePlayback() {
         val queue = listOf("B", "D", "A", "C")
-        assertEquals(QueueWindow(listOf("B", "C", "A"), listOf("A", "C", "B")),
+        assertEquals(QueueWindow(listOf("B", "C", "A"), "D", listOf("A", "C", "B")),
             queueWindow(queue, 1, Mode.ORDER, listOf("D", "A", "C", "B")))
         assertEquals(listOf("B", "D", "A"), queueWindow(queue, 3, Mode.ORDER,
             listOf("A", "D", "B")).history)

@@ -6,6 +6,7 @@ import dev.asmrmoon.model.title
 import dev.asmrmoon.playback.queuePaths
 import dev.asmrmoon.ui.library.LibraryMedia
 import dev.asmrmoon.ui.listen.authorCapacity
+import dev.asmrmoon.ui.listen.recentAuthors
 import dev.asmrmoon.ui.player.speedLabel
 import dev.asmrmoon.util.clock
 import dev.asmrmoon.util.media
@@ -26,6 +27,17 @@ class MoonlightTest {
     private val video = MediaEntry("/中文音声/青屿/风声.mp4", MediaType.VIDEO)
     private val stream = MediaEntry("/中文音声/青屿/雨.m3u8", MediaType.HLS)
     private val rows = listOf(audio, folder, stream, video)
+
+    /** 同一作者连续播放超过一屏，仍从完整历史补足 15 位不同作者。 */
+    @Test fun authorRowDeduplicatesBeforeApplyingItsOwnLimit() {
+        val repeated = List(16) { audio.copy(path = "${folder.path}/专辑/$it.mp3") }
+        val others = List(18) { audio.copy(path = "/中文音声/作者$it/片段.mp3") }
+        val authors = recentAuthors(repeated + others, others.last())
+        assertEquals(listOf("青屿") + List(14) { "作者$it" }, authors.map { it.name })
+        assertEquals(listOf(folder), recentAuthors(listOf(video), audio))
+        assertEquals(listOf(folder), recentAuthors(emptyList(), audio))
+        assertTrue(recentAuthors(emptyList(), null).isEmpty())
+    }
 
     @Test fun filtersExcludeFoldersAndKeepQueueOrder() {
         assertEquals(rows, filterEntries(rows, 0))

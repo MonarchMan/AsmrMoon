@@ -151,9 +151,9 @@ private fun NoticeRow(item: Notice, enabled: Boolean, click: () -> Unit) {
     val tint by androidx.compose.animation.animateColorAsState(
         if (item.read) colors.surface else dev.asmrmoon.ui.theme.selectedSurface(colors.surface),
         androidx.compose.animation.core.tween(200), label = "消息已读")
-    Surface(shape = MaterialTheme.shapes.large, color = tint) {
-        Row(Modifier.fillMaxWidth().clickable(enabled = enabled && (!item.read || item.path != null), onClick = click)
-            .padding(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    Surface(Modifier.cardPress(enabled = enabled && (!item.read || item.path != null), onClick = click),
+        shape = MaterialTheme.shapes.large, color = tint) {
+        Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Icon(icon, null, tint = colors.primary)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                 Text(listOfNotNull(item.actor, title).joinToString(" "), style = MaterialTheme.typography.titleSmall)

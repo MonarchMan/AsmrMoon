@@ -18,6 +18,7 @@ import dev.asmrmoon.model.MediaEntry
 import dev.asmrmoon.ui.components.MoonArt
 import dev.asmrmoon.ui.components.NameText
 import dev.asmrmoon.ui.components.Cover
+import dev.asmrmoon.ui.components.cardPress
 import dev.asmrmoon.ui.components.isShortLandscape
 import dev.asmrmoon.ui.theme.colors
 
@@ -25,8 +26,8 @@ import dev.asmrmoon.ui.theme.colors
 @Composable
 internal fun AuthorHeader(folder: MediaEntry, onClick: () -> Unit) {
     val compact = isShortLandscape()
-    Box(Modifier.fillMaxWidth().heightIn(min = if (compact) 104.dp else 204.dp).clip(RoundedCornerShape(22.dp))
-        .clickable(onClick = onClick)) {
+    Box(Modifier.fillMaxWidth().heightIn(min = if (compact) 104.dp else 204.dp)
+        .cardPress(onClick = onClick).clip(RoundedCornerShape(22.dp))) {
         // 主页横幅统一使用落日山水，站点头像只展示在独立头像位。
         MoonArt(null, Modifier.matchParentSize())
         val base = colors.background

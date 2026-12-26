@@ -39,6 +39,7 @@ import dev.asmrmoon.ui.components.Label
 import dev.asmrmoon.ui.components.MoonArt
 import dev.asmrmoon.ui.components.NameText
 import dev.asmrmoon.ui.components.isShortLandscape
+import dev.asmrmoon.ui.components.rowContour
 import dev.asmrmoon.ui.navigation.Panel
 import dev.asmrmoon.ui.navigation.Shell
 import dev.asmrmoon.ui.settings.CachePanel
@@ -50,7 +51,7 @@ internal val playbackSpeeds = listOf(.5f, .75f, 1f, 1.25f, 1.5f, 2f, 3f, 4f)
 /** 分列的选项把勾放在同一格内紧邻名称的位置，避免被误读为下一项的标记。 */
 @Composable
 private fun Choice(title: String, selected: Boolean, icon: ImageVector? = null, cell: Boolean = false, action: () -> Unit) {
-    val tile = if (!cell) Modifier else Modifier.clip(RoundedCornerShape(12.dp))
+    val tile = if (!cell) Modifier.rowContour() else Modifier.clip(RoundedCornerShape(12.dp))
         .then(if (selected) Modifier.background(selectedSurface(colors.surface)) else Modifier)
     Row(Modifier.fillMaxWidth().then(tile).clickable(onClick = action).heightIn(min = if (cell) 48.dp else 54.dp),
         horizontalArrangement = if (cell) Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally) else Arrangement.Start,
@@ -85,6 +86,16 @@ private fun NumberChoices(labels: List<String>, selected: Int = -1, choose: (Int
     }
 }
 
+/** 常规面板的标题行，队列额外提供保存歌单入口。 */
+@Composable
+private fun PanelTitle(title: String, action: (@Composable () -> Unit)? = null) {
+    Row(Modifier.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(title, Modifier.weight(1f), fontSize = 21.sp, fontWeight = FontWeight.Bold,
+            maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+        action?.invoke()
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun PlayerSheet(shell: Shell, panel: Panel) {
@@ -93,7 +104,6 @@ internal fun PlayerSheet(shell: Shell, panel: Panel) {
     val options by vm.player.options.collectAsStateWithLifecycle()
     val timer by vm.player.timer.collectAsStateWithLifecycle()
     val short = isShortLandscape()
-    val shortQueue = panel == Panel.Queue && state.controller != null && short
     // 保存点击瞬间的队列，旋转切换标题布局时继续保留歌单选择框。
     var selection by remember(panel) { mutableStateOf<List<String>?>(null) }
     val saveQueue: @Composable () -> Unit = {
@@ -117,14 +127,9 @@ internal fun PlayerSheet(shell: Shell, panel: Panel) {
             // 2、所有面板通过下拉、点按外部或返回收起。保留标题高度，避免正文紧贴标题。
             if (short) Box(Modifier.align(Alignment.CenterHorizontally).padding(top = 8.dp, bottom = 2.dp)
                 .size(32.dp, 4.dp).background(colors.onSurfaceVariant.copy(alpha = .65f), RoundedCornerShape(2.dp)))
-            if (!shortQueue) Row(Modifier.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(panel.title + if (panel == Panel.Queue) " · " + state.queue.size else "",
-                    Modifier.weight(1f), fontSize = 21.sp, fontWeight = FontWeight.Bold,
-                    maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                if (panel == Panel.Queue) saveQueue()
-            }
+            if (panel != Panel.Queue) PanelTitle(panel.title)
             selection?.let { paths -> dev.asmrmoon.ui.library.AddToPlaylist(shell, paths) { selection = null } }
-            if (panel == Panel.Queue) QueueContent(shell, save = if (shortQueue) saveQueue else null, close = ::close)
+            if (panel == Panel.Queue) QueueContent(shell, save = saveQueue, close = ::close)
             else Column(Modifier.verticalScroll(rememberScrollState())) {
                 when (panel) {
                     Panel.ModePicker -> Mode.entries.forEach { value ->
@@ -145,7 +150,7 @@ internal fun PlayerSheet(shell: Shell, panel: Panel) {
                         }
                         val actions: @Composable () -> Unit = {
                             Label(if (timer == SleepTimer.Off) "到时暂停，保留播放进度" else "当前定时 · " + timerLabel(timer))
-                            Row(Modifier.fillMaxWidth().toggleable(fade, role = Role.Switch, onValueChange = vm.player::setSleepFade)
+                            Row(Modifier.fillMaxWidth().rowContour().toggleable(fade, role = Role.Switch, onValueChange = vm.player::setSleepFade)
                                 .heightIn(min = 54.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Text("最后 30 秒渐弱", Modifier.weight(1f))
                                 Switch(checked = fade, onCheckedChange = null)
@@ -202,7 +207,7 @@ private fun CustomSleepDialog(dismiss: () -> Unit, start: (Int) -> Unit) {
         dismissButton = { TextButton(dismiss) { Text("取消") } })
 }
 
-/** 全屏小窗与常规面板共享选曲、移除和撤销逻辑。小窗省略封面，保留当前项和曲序。 */
+/** 全屏小窗与常规面板共用连续列表和窗口计数。保存歌单仍读取完整时间线。 */
 @Composable
 internal fun QueueContent(shell: Shell, compact: Boolean = false, save: (@Composable () -> Unit)? = null, close: () -> Unit) {
     val state = shell.playback
@@ -214,20 +219,22 @@ internal fun QueueContent(shell: Shell, compact: Boolean = false, save: (@Compos
     val window = remember(state.queue, state.index, options.mode, recent) {
         queueWindow(state.queue, state.index, options.mode, recent)
     }
-    val priorRows = if (compact || save != null) 1 else 2
-    val start = if (window.history.size <= priorRows) 0 else window.history.size + 1 - priorRows
+    val merged = compact || isShortLandscape()
+    val priorRows = if (merged) 1 else 2
+    val start = (window.history.size - priorRows).coerceAtLeast(0)
     val list = rememberLazyListState(start)
     val drag = rememberQueueDrag(list, window.upcoming, state.path)
     val scrolling by list.interactionSource.collectIsDraggedAsState()
     var browsing by remember { mutableStateOf(false) }
     LaunchedEffect(scrolling, drag.active) { if (scrolling || drag.active != null) browsing = true }
     LaunchedEffect(state.path, start) { if (!browsing && !list.isScrollInProgress) list.requestScrollToItem(start) }
-    val merged = compact || save != null
     var removed by remember { mutableStateOf<Pair<Int, String>?>(null) }
+    val title = "${Panel.Queue.title} · ${window.size}"
+    if (!merged) PanelTitle(title, save)
     Row(verticalAlignment = Alignment.CenterVertically) {
         // 横屏面板把工具入口并入标题行，给列表多留一行；全屏小窗仍然点图标直接切换。
         if (merged) {
-            Text("播放队列 · ${state.queue.size}", Modifier.weight(1f).padding(start = 10.dp),
+            Text(title, Modifier.weight(1f).padding(start = 10.dp),
                 style = if (compact) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleMedium,
                 maxLines = 1,
                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
@@ -248,28 +255,25 @@ internal fun QueueContent(shell: Shell, compact: Boolean = false, save: (@Compos
             if (merged) Glyph(Icons.AutoMirrored.Rounded.Undo, "撤销移除", action = undo)
             else TextButton(undo) { Text("撤销移除") }
         }
-        save?.invoke()
+        if (merged) save?.invoke()
     }
-    // 2、历史和待播可能包含同一文件，分区使用不同的键。只有待播行参与长按调序。
+    // 2、用当前作品自然分隔历史与待播。两侧可能包含同一文件，行键仍须独立。
     LazyColumn(state = list, modifier = Modifier.heightIn(max = 460.dp)) {
-        if (window.history.isNotEmpty()) {
-            item(key = "history") { QueueSection("播放历史", compact) }
-            items(window.history, key = { "history:$it" }) { path ->
-                val entry = shell.resolve(path) ?: return@items
-                Row(Modifier.animateItem().fillMaxWidth().clip(RoundedCornerShape(14.dp))
-                    .clickable { shell.access(entry) { player.replay(path); close() } }
-                    .heightIn(min = if (compact) 48.dp else 60.dp).padding(horizontal = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    if (!compact) Box(Modifier.alpha(.7f)) { MoonArt(entry, Modifier.size(40.dp), cachedOnly = true) }
-                    Column(Modifier.weight(1f)) {
-                        NameText(entry.title, color = colors.onSurfaceVariant)
-                        if (!compact) (entry.device?.artist ?: authorOf(entry)?.name)?.let { Label(it) }
-                    }
-                    Icon(Icons.Rounded.History, "回听", Modifier.size(18.dp), tint = colors.onSurfaceVariant)
+        items(window.history, key = { "history:$it" }) { path ->
+            val entry = shell.resolve(path) ?: return@items
+            Row(Modifier.animateItem().fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                .clickable { shell.access(entry) { player.replay(path); close() } }
+                .heightIn(min = if (compact) 48.dp else 64.dp).padding(horizontal = 10.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (!compact) Box(Modifier.alpha(.7f)) { MoonArt(entry, Modifier.size(44.dp), cachedOnly = true) }
+                Column(Modifier.weight(1f)) {
+                    NameText(entry.title, color = colors.onSurfaceVariant)
+                    if (!compact) (entry.device?.artist ?: authorOf(entry)?.name)?.let { Label(it) }
                 }
+                Icon(Icons.Rounded.History, "回听", Modifier.size(18.dp), tint = colors.onSurfaceVariant)
             }
         }
-        state.path?.let { path ->
+        window.current?.let { path ->
             item(key = "current:$path") {
                 val entry = shell.resolve(path) ?: return@item
                 Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(selectedSurface(colors.surface))
@@ -285,7 +289,6 @@ internal fun QueueContent(shell: Shell, compact: Boolean = false, save: (@Compos
                 }
             }
         }
-        if (drag.preview.isNotEmpty()) item(key = "upcoming") { QueueSection("接下来播放", compact) }
         itemsIndexed(drag.preview, key = { _, path -> path }) { index, path ->
             val entry = shell.resolve(path) ?: return@itemsIndexed
             val moving = path == drag.active
@@ -299,8 +302,7 @@ internal fun QueueContent(shell: Shell, compact: Boolean = false, save: (@Compos
                     if (!compact) MoonArt(entry, Modifier.size(44.dp), cachedOnly = player.localOnly(path))
                     Column(Modifier.weight(1f)) {
                         NameText(entry.title, previewOnHold = !moving)
-                        if (!compact) Label(listOfNotNull((index + 1).toString(),
-                            entry.device?.artist ?: authorOf(entry)?.name).joinToString(" · "))
+                        if (!compact) (entry.device?.artist ?: authorOf(entry)?.name)?.let { Label(it) }
                     }
                 }
                 Glyph(Icons.Rounded.Close, "移出队列", enabled = drag.active == null) {
@@ -311,11 +313,4 @@ internal fun QueueContent(shell: Shell, compact: Boolean = false, save: (@Compos
             }
         }
     }
-}
-
-/** 用轻量标题区分历史与待播，全屏小窗保留更多行高给作品。 */
-@Composable
-private fun QueueSection(title: String, compact: Boolean) {
-    Text(title, Modifier.padding(horizontal = 10.dp, vertical = if (compact) 4.dp else 8.dp),
-        color = colors.onSurfaceVariant, style = MaterialTheme.typography.labelMedium)
 }

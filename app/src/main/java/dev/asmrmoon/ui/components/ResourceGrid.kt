@@ -4,6 +4,7 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.selection.toggleable
@@ -14,7 +15,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.composed
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -73,7 +74,9 @@ internal fun RememberGridAnchor(list: LazyListState, columns: Int, headerCount: 
 /** 选择模式下整项作为复选框，禁用独立播放、导航或菜单入口。 */
 internal class ResourceSelection(val checked: Set<String>, val allowed: Set<String>,
     private val progress: State<Float>, val toggle: (String) -> Unit) {
-    fun Modifier.target(path: String): Modifier = toggleable(
+    @Composable
+    fun Modifier.target(path: String, source: MutableInteractionSource?): Modifier = toggleable(
+        interactionSource = source, indication = if (source == null) LocalIndication.current else null,
         value = path in checked, enabled = path in allowed, role = Role.Checkbox, onValueChange = { toggle(path) })
 
     @Composable
@@ -90,13 +93,17 @@ internal class ResourceSelection(val checked: Set<String>, val allowed: Set<Stri
     }
 }
 
-private const val SELECTION_HOLD_MS = 2_000L
+private const val SELECTION_HOLD_MS = 1_000L
 
-/** 只延长进入多选的触摸手势。保留原生点击反馈、键盘操作和无障碍长按指令。 */
-internal fun Modifier.selectionClick(path: String, select: () -> Unit, open: () -> Unit, role: Role? = null) = composed {
+/** 只延长进入多选的触摸手势。列表保留原生反馈，网格与作者名自行绘制按压状态。 */
+@Composable
+internal fun Modifier.selectionClick(path: String, select: () -> Unit, open: () -> Unit, role: Role? = null,
+    source: MutableInteractionSource? = null): Modifier {
     val haptics = LocalHapticFeedback.current
     val selectLatest by rememberUpdatedState(select)
-    clickable(role = role, onClick = open).semantics {
+    val click = if (source == null) clickable(role = role, onClick = open)
+        else pressClick(source, role = role, onClick = open)
+    return click.semantics {
         onLongClick("选中并多选") { selectLatest(); true }
     }.pointerInput(path) {
         awaitEachGesture {
@@ -124,10 +131,12 @@ internal fun Modifier.selectionClick(path: String, select: () -> Unit, open: () 
 }
 
 /** 浏览页长按首选，资料库沿用单击。多选中整项只切换勾选，避免松手后误播放。 */
+@Composable
 internal fun Modifier.resourceTarget(path: String, selection: ResourceSelection?,
-    select: (() -> Unit)?, open: () -> Unit): Modifier = when {
-    selection != null -> with(selection) { target(path) }
-    select != null -> selectionClick(path, select, open)
+    select: (() -> Unit)?, open: () -> Unit, source: MutableInteractionSource? = null): Modifier = when {
+    selection != null -> with(selection) { target(path, source) }
+    select != null -> selectionClick(path, select, open, source = source)
+    source != null -> pressClick(source, onClick = open)
     else -> clickable(onClick = open)
 }
 
@@ -156,15 +165,20 @@ internal fun LazyListScope.resources(
                     val open = resourceOpen(entry, shell, rows, cloud, groups)
                     val select = onSelect?.let { start -> { start(entry) } }
                     val active = selection?.checked?.contains(entry.path) ?: (entry.path == shell.playback.path)
+                    val press = rememberPress(entry.path)
                     Column(Modifier.weight(1f).clip(RoundedCornerShape(12.dp))
                         .then(if (active) Modifier.background(selectedSurface()) else Modifier)
-                        .resourceTarget(entry.path, selection, select, open),
+                        .resourceTarget(entry.path, selection, select, open, press),
                         horizontalAlignment = Alignment.CenterHorizontally) {
                         val art = if (author) Modifier.widthIn(max = 68.dp) else Modifier
                         Box(art.fillMaxWidth().aspectRatio(1f)) {
-                            MoonArt(entry, Modifier.matchParentSize().then(if (selection == null && select == null)
-                                Modifier.combinedClickable(onClick = open, onLongClickLabel = "更多操作",
-                                    onLongClick = { shell.ui.actions = anchor }) else Modifier), author)
+                            // 封面和整格共用一份反馈。长按菜单与选择勾仍有各自的触控范围。
+                            val menu = if (selection == null && select == null)
+                                Modifier.combinedClickable(interactionSource = press, indication = null,
+                                    onClick = open, onLongClickLabel = "更多操作",
+                                    onLongClick = { shell.ui.actions = anchor }) else Modifier
+                            MoonArt(entry, Modifier.matchParentSize().then(menu)
+                                .artworkPress(press, if (author) CircleShape else RoundedCornerShape(12.dp)), author)
                             if (selection != null) selection.Mark(entry.path, Modifier.align(Alignment.TopEnd)
                                 .padding(3.dp).background(colors.surface.copy(alpha = .94f), RoundedCornerShape(7.dp)).padding(2.dp))
                             else if (!author || select == null) Box(Modifier.align(Alignment.TopEnd)) {

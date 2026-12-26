@@ -8,13 +8,18 @@ import android.app.UiAutomation
 import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Rect
 import android.os.Bundle
 import android.os.SystemClock
+import android.view.InputDevice
+import android.view.MotionEvent
+import android.view.ViewConfiguration
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.core.net.toUri
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import dev.asmrmoon.data.repository.HistoryRepository
+import dev.asmrmoon.model.Appearance
 import dev.asmrmoon.playback.PlaybackService
 import dev.asmrmoon.playback.queueItem
 import java.io.File
@@ -59,6 +64,11 @@ class NavigationSmoke : Instrumentation() {
             automation = requireNotNull(getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES))
             val app = targetContext.applicationContext as SmokeApp
             when (stage) {
+                "theme-system" -> checkAppearance(Appearance.SYSTEM, Appearance.NIGHT)
+                "theme-night" -> checkAppearance(Appearance.NIGHT, Appearance.DAY)
+                "theme-day" -> checkAppearance(Appearance.DAY, Appearance.SYSTEM)
+                "listen-preview" -> app.withListenPreview(::listenPreview)
+                "listen-press" -> app.withListenPreview { listenPress(app) }
                 "queue-window" -> queueWindow(app)
                 "queue-rewind" -> queueRewind(app)
                 "queue-restore" -> queueRewind(app, restore = true)
@@ -163,6 +173,168 @@ class NavigationSmoke : Instrumentation() {
                 controller.release()
             }
         }
+    }
+
+    /** 每次在新进程先核对上次保存的外观，再为下一次冷启动切换，避免预读偏好掩盖首帧问题。 */
+    private fun checkAppearance(saved: Appearance, next: Appearance) {
+        launchFixture()
+        tap("我的")
+        tap("设置")
+        tap("外观")
+        step = "冷启动恢复「${saved.title}」"
+        awaitNode(saved.title) { it.isSelected || it.isChecked }
+        tap(next.title)
+        expect("网格视图")
+        tap("外观")
+        step = "设置切换到「${next.title}」"
+        awaitNode(next.title) { it.isSelected || it.isChecked }
+        back("网格视图")
+        back("登录 ASMR Moon")
+        back("睡眠定时")
+    }
+
+    /** 1、横滑两行至末项。先测作者，避免作品下方的同名作者造成误判。2、上滑到底检查收藏归组和截取。 */
+    private fun listenPreview() {
+        launchFixture()
+        expect("收藏1")
+        val window = android.graphics.Rect()
+        checkNotNull(automation.rootInActiveWindow).getBoundsInScreen(window)
+        fun swipe(points: String) {
+            check(automation.rootInActiveWindow?.packageName?.toString() == targetContext.packageName)
+            val command = automation.executeShellCommand("input swipe $points 240")
+            android.os.ParcelFileDescriptor.AutoCloseInputStream(command).use { it.readBytes() }
+            idle()
+        }
+        fun absent(label: String) {
+            step = "预览不应出现「$label」"
+            if (android.os.Build.VERSION.SDK_INT >= 34) automation.clearCache()
+            check(find(checkNotNull(automation.rootInActiveWindow), label) { true } == null)
+        }
+        absent("归组子项")
+        for (type in listOf("作者", "作品")) {
+            step = "横滑$type 预览"
+            val row = android.graphics.Rect()
+            awaitNode("${type}1") { it.isClickable }.getBoundsInScreen(row)
+            val inset = window.width() / 8
+            val y = row.centerY()
+            repeat(if (type == "作者") 4 else 7) {
+                swipe("${window.right - inset} $y ${window.left + inset} $y")
+            }
+            expect("${type}15")
+            absent("${type}16")
+        }
+        step = "上滑至本地收藏末尾"
+        val x = window.centerX()
+        val inset = window.height() / 4
+        repeat(3) { swipe("$x ${window.bottom - inset} $x ${window.top + inset}") }
+        expect("收藏10")
+        absent("收藏11")
+        absent("收藏12")
+        inspectFixture()
+    }
+
+    /** 竖屏下按住截断名称、头像和封面。只操作验收包，截图仅在内存中取样，不保存整屏内容。 */
+    private fun listenPress(app: SmokeApp) {
+        val author = "用来检查按住后完整显示的超长作者名称"
+        val title = "长按查看完整作品名称松开后不应自动开始播放的静音样本"
+        app.history.record("/听听验收/$author/$title.wav")
+        val history = app.history.recent.value
+        launchFixture()
+        expect("最近播放")
+        // 冷启动会异步恢复外观。等启动窗口消失和页首渐变稳定，再比较同一主题下的像素。
+        idle()
+        val reads = app.downloadsRead.get()
+        val dp = targetContext.resources.displayMetrics.density
+        fun bounds(label: String, clickable: Boolean = true) = Rect().also { rect ->
+            awaitNode(label) { !clickable || it.isClickable }.getBoundsInScreen(rect)
+        }
+        // 一次取一排采样点，避免单个像素恰好落在图标或文字上。每次触屏和取样都先核对窗口。
+        fun pixels(x: Int, y: Int, count: Int = 8): List<Int> {
+            check(automation.rootInActiveWindow?.packageName?.toString() == targetContext.packageName)
+            val image = checkNotNull(automation.takeScreenshot())
+            return try { List(count) { image.getPixel(x + (it * dp).toInt(), y) } }
+            finally { image.recycle() }
+        }
+        for (label in listOf(author, title)) {
+            val kind = if (label == author) "作者" else "作品"
+            val tile = bounds(label)
+            val name = bounds(label, clickable = false)
+            // 1、气泡在字上方，横跨相邻项。取相邻项上方的变化，排除本项封面缩放造成的误判。
+            step = "长按${kind}名应显示全名"
+            fun neighbour() = pixels(tile.right + (20 * dp).toInt(), name.top - (20 * dp).toInt())
+            var original = neighbour()
+            val deadline = SystemClock.uptimeMillis() + 4_000L
+            while (true) {
+                SystemClock.sleep(350)
+                val current = neighbour()
+                if (current == original) break
+                check(SystemClock.uptimeMillis() < deadline)
+                original = current
+            }
+            holdListen(name.centerX(), name.centerY()) {
+                check(neighbour() != original)
+            }
+            step = "松开${kind}名后应撤下全名浮层"
+            // Popup 属于独立窗口，节点空闲后仍可能等待系统完成最后一帧合成。
+            val closedBy = SystemClock.uptimeMillis() + 2_000L
+            var restored = neighbour()
+            while (restored != original && SystemClock.uptimeMillis() < closedBy) {
+                SystemClock.sleep(100)
+                restored = neighbour()
+            }
+            check(restored == original)
+            expect("睡眠定时", "松开${kind}名后仍在听听页")
+
+            // 2、取图外左上角内缩 1～2 dp 的点及图片内部。旧版整格水波纹会改变图外底色。
+            step = "按住${kind}图片应保持图外底色"
+            val x = tile.centerX()
+            val y = tile.top + (name.top - tile.top) / 2
+            fun corner() = pixels(tile.left + dp.toInt(), tile.top + dp.toInt(), count = 2)
+            val outside = corner()
+            val inside = pixels(x, y)
+            val next = kind + "1"
+            val before = bounds(next)
+            holdListen(x, y, tile.left) {
+                check(corner() == outside)
+                step = "按住${kind}图片应保留图内反馈"
+                check(pixels(x, y) != inside)
+            }
+            // 3、验证手势确实滚动列表，且没有导航、取流或改动播放历史。
+            step = "按住${kind}后横滑应取消点击"
+            check(bounds(next).left < before.left)
+            expect("睡眠定时", "横滑${kind}后仍在听听页")
+            step = "按住${kind}后横滑不能取流或改动历史"
+            check(app.downloadsRead.get() == reads && app.history.recent.value == history)
+        }
+        inspectFixture()
+    }
+
+    /** 真实触摸保持至系统长按阈值之后。横拖后先停稳再抬手，避免惯性滑动带走下一项。 */
+    private fun holdListen(x: Int, y: Int, dragTo: Int? = null, held: () -> Unit) {
+        check(automation.rootInActiveWindow?.packageName?.toString() == targetContext.packageName)
+        val started = SystemClock.uptimeMillis()
+        fun send(action: Int, at: Int) {
+            val event = MotionEvent.obtain(started, SystemClock.uptimeMillis(), action, at.toFloat(), y.toFloat(), 0)
+            event.source = InputDevice.SOURCE_TOUCHSCREEN
+            try { check(automation.injectInputEvent(event, true)) } finally { event.recycle() }
+        }
+        send(MotionEvent.ACTION_DOWN, x)
+        try {
+            SystemClock.sleep(ViewConfiguration.getLongPressTimeout() + 300L)
+            held()
+            if (dragTo != null) {
+                for (i in 1..8) {
+                    send(MotionEvent.ACTION_MOVE, x + (dragTo - x) * i / 8)
+                    SystemClock.sleep(24)
+                }
+                SystemClock.sleep(180)
+            }
+            send(MotionEvent.ACTION_UP, dragTo ?: x)
+        } catch (failure: Throwable) {
+            send(MotionEvent.ACTION_CANCEL, x)
+            throw failure
+        }
+        idle()
     }
 
     /** 仪器退出会结束本次进程。可选地保留现场，手动检查后在验收包 files 下创建 end-inspection 提前结束。 */
@@ -1241,11 +1413,11 @@ class NavigationSmoke : Instrumentation() {
         check(root.packageName?.toString() == targetContext.packageName)
         check(find(root, "多选") { it.isClickable } == null)
 
-        // 无障碍长按会直接执行语义动作。用真实触摸时长覆盖列表和网格的两秒门槛。
-        holdResource("夜风", 1_000)
+        // 无障碍长按会直接执行语义动作。用真实触摸时长覆盖列表和网格的一秒门槛。
+        holdResource("夜风", 750)
         expect("播放全部")
         check(find(checkNotNull(automation.rootInActiveWindow), "已选 1") { true } == null)
-        holdResource("夜风", 2_250)
+        holdResource("夜风", 1_250)
         expect("已选 1")
         tap("细雨")
         expect("已选 2")

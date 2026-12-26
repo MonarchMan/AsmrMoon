@@ -1,6 +1,5 @@
 package dev.asmrmoon.ui.library
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.material3.*
@@ -15,6 +14,7 @@ import dev.asmrmoon.ui.components.FullPage
 import dev.asmrmoon.ui.components.RefreshArea
 import dev.asmrmoon.ui.components.RetryHint
 import dev.asmrmoon.ui.components.describe
+import dev.asmrmoon.ui.components.rowPress
 import dev.asmrmoon.ui.navigation.Shell
 import kotlinx.coroutines.CancellationException
 
@@ -67,7 +67,7 @@ internal fun LibraryPanel(target: LibraryTarget, shell: Shell, close: () -> Unit
                 }
                 rows.isEmpty() && error == null -> item { Text("此标签下暂无作品") }
                 else -> items(rows) { row ->
-                    Column(Modifier.fillMaxWidth().clickable {
+                    Column(Modifier.fillMaxWidth().rowPress {
                         if (row.kind == MediaType.FOLDER) shell.folder(row) else shell.start(row, rows)
                         close()
                     }.padding(vertical = 12.dp)) {

@@ -119,7 +119,7 @@ private fun AttachmentBrowser(shell: Shell, parent: String, owner: String?, vide
                     Label(label, Modifier.padding(vertical = 18.dp), lines = 2)
                 }
                 items(paths, key = { it }) { path ->
-                    Row(Modifier.fillMaxWidth().clickable(enabled = !working) {
+                    Row(Modifier.fillMaxWidth().rowPress(enabled = !working) {
                         error = null
                         if (video == null) open(path) else choosing = path
                     }.heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically,

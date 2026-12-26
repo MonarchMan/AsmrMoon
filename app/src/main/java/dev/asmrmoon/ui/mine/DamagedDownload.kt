@@ -1,6 +1,5 @@
 package dev.asmrmoon.ui.mine
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -18,6 +17,7 @@ import dev.asmrmoon.ui.components.FormDialog
 import dev.asmrmoon.ui.components.Glyph
 import dev.asmrmoon.ui.components.MenuIcon
 import dev.asmrmoon.ui.components.NameText
+import dev.asmrmoon.ui.components.rowPress
 import dev.asmrmoon.ui.navigation.Shell
 import dev.asmrmoon.ui.theme.colors
 
@@ -28,7 +28,7 @@ internal fun DamagedDownload(shell: Shell, file: Offline, task: Transfer?, check
     val entry = file.entry
     val parent = file.path.substringBeforeLast('/', "")
     var confirm by remember(file.uri) { mutableStateOf(false) }
-    val selection = if (checked == null) Modifier else Modifier.clickable(onClick = toggle)
+    val selection = if (checked == null) Modifier else Modifier.rowPress(onClick = toggle)
     Row(Modifier.fillMaxWidth().then(selection).heightIn(min = 66.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         MenuIcon(Icons.Rounded.ErrorOutline, colors.error)

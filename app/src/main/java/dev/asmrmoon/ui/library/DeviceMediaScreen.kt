@@ -123,7 +123,7 @@ internal fun DeviceMediaScreen(shell: Shell, parent: String? = null) {
             confirmButton = { TextButton({ removing = null; state.remove(item) }, enabled = !busy) { Text("移除") } },
             dismissButton = { TextButton({ removing = null }) { Text("取消") } })
     }
-    // 2、复用资料库的搜索、网格与两秒多选，批量操作仅接收当前可见的可读媒体。
+    // 2、复用资料库的搜索、网格与长按多选，批量操作仅接收当前可见的可读媒体。
     BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
         val width = maxWidth.value.toInt()
         val columns = columnsFor(shell, width)

@@ -32,7 +32,7 @@ import dev.asmrmoon.ui.navigation.Shell
 @Composable
 internal fun SettingsScreen(shell: Shell) {
     val vm = shell.vm
-    val appearance by vm.settings.appearance.collectAsStateWithLifecycle()
+    val appearance = vm.settings.appearance.collectAsStateWithLifecycle().value ?: return
     val sync by vm.settings.sync.collectAsStateWithLifecycle()
     val grid by vm.settings.grid.collectAsStateWithLifecycle()
     val user by vm.account.username.collectAsStateWithLifecycle()

@@ -81,18 +81,20 @@ internal fun ResourceMeta(entry: MediaEntry, shell: Shell, previewOnHold: Boolea
     entry.bytes?.let { Label(android.text.format.Formatter.formatShortFileSize(androidx.compose.ui.platform.LocalContext.current, it)) }
 }
 
+/** 首页预览按实际展示行数绘制首尾圆角，完整列表按来源总数绘制。 */
 @Composable
 internal fun TrackRow(entry: MediaEntry, shell: Shell, source: List<MediaEntry>, modifier: Modifier = Modifier, subtitle: String? = null,
-    cloud: Boolean = false, showAuthor: Boolean = true, groupIndex: Int? = null, preview: Boolean = false,
+    cloud: Boolean = false, showAuthor: Boolean = true, groupIndex: Int? = null, previewCount: Int? = null,
     selection: ResourceSelection? = null, select: (() -> Unit)? = null, groups: ResourceGroups? = null) {
     val folder = entry.kind == MediaType.FOLDER
     val active = selection?.checked?.contains(entry.path) ?: (shell.playback.path == entry.path)
     val author = authorOf(entry)
     val open = resourceOpen(entry, shell, source, cloud, groups)
     val grouped = groupIndex != null
+    val preview = previewCount != null
     val coverSize = if (grouped) 46.dp else 52.dp
     val container = if (groupIndex == null) Modifier.clip(RoundedCornerShape(14.dp))
-        else Modifier.resourceGroup(groupIndex, if (preview) minOf(3, source.size) else source.size)
+        else Modifier.resourceGroup(groupIndex, previewCount ?: source.size)
     Row(modifier.fillMaxWidth().then(container)
         .then(if (active) Modifier.background(selectedSurface(if (grouped) colors.surface else colors.background)) else Modifier)
         .resourceTarget(entry.path, selection, select, open)
@@ -111,7 +113,9 @@ internal fun TrackRow(entry: MediaEntry, shell: Shell, source: List<MediaEntry>,
             val description = groups?.label(entry) ?: subtitle ?: if (folder || !showAuthor) null else author?.name ?: entry.name.substringAfterLast('.').uppercase()
             if (!description.isNullOrBlank()) {
                 if (!folder && selection == null && showAuthor && author != null && author.path != entry.path) {
-                    NameText(description, Modifier.resourceTarget(entry.path, null, select) { shell.folder(author) },
+                    val press = rememberPress(entry.path)
+                    NameText(description, Modifier.resourceTarget(entry.path, null, select, { shell.folder(author) }, press)
+                        .textPress(press),
                         previewOnHold = previewOnHold,
                         color = colors.onSurfaceVariant, fontSize = MaterialTheme.typography.bodySmall.fontSize)
                 } else Label(description)

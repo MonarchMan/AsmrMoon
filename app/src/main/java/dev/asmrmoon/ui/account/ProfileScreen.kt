@@ -1,7 +1,6 @@
 package dev.asmrmoon.ui.account
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import dev.asmrmoon.ui.components.Group
@@ -28,6 +27,9 @@ import dev.asmrmoon.ui.components.Label
 import dev.asmrmoon.ui.components.NameText
 import dev.asmrmoon.ui.components.RefreshArea
 import dev.asmrmoon.ui.components.RetryHint
+import dev.asmrmoon.ui.components.artworkPress
+import dev.asmrmoon.ui.components.pressClick
+import dev.asmrmoon.ui.components.rememberPress
 import dev.asmrmoon.ui.components.describe
 import dev.asmrmoon.ui.components.isShortLandscape
 import dev.asmrmoon.ui.navigation.Shell
@@ -71,7 +73,9 @@ internal fun ProfileScreen(shell: Shell) {
         RefreshArea(loading, { refresh++ }) {
             val identity: @Composable () -> Unit = {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(15.dp)) {
-                    Box(Modifier.clickable { shell.nav.navigate("security") }) { Avatar(user, account) }
+                    val press = rememberPress(user)
+                    Box(Modifier.pressClick(press) { shell.nav.navigate("security") }
+                        .artworkPress(press, CircleShape)) { Avatar(user, account) }
                     Column(Modifier.weight(1f)) {
                         ProvideTextStyle(MaterialTheme.typography.headlineSmall) { NameText(account?.username ?: user) }
                         Label("个人账号")

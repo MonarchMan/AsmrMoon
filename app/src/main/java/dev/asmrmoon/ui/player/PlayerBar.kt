@@ -71,6 +71,10 @@ import dev.asmrmoon.ui.components.Glyph
 import dev.asmrmoon.ui.components.Label
 import dev.asmrmoon.ui.components.MoonArt
 import dev.asmrmoon.ui.components.NameText
+import dev.asmrmoon.ui.components.artworkPress
+import dev.asmrmoon.ui.components.pressClick
+import dev.asmrmoon.ui.components.rememberPress
+import dev.asmrmoon.ui.components.textAction
 import dev.asmrmoon.ui.navigation.Panel
 import dev.asmrmoon.ui.navigation.Shell
 import dev.asmrmoon.ui.theme.colors
@@ -218,9 +222,11 @@ internal fun MiniPlayer(shell: Shell, item: MediaEntry, compact: Boolean = false
         }.graphicsLayer { translationX = translation }
         .miniSurface(state.playing)) {
         Row(Modifier.fillMaxWidth().heightIn(min = if (compact) 56.dp else 64.dp).padding(start = 10.dp, end = 3.dp), verticalAlignment = Alignment.CenterVertically) {
-            Row(Modifier.weight(1f).clickable { shell.ui.expanded = true }.padding(vertical = if (compact) 5.dp else 9.dp),
+            val press = rememberPress(item.path)
+            Row(Modifier.weight(1f).pressClick(press) { shell.ui.expanded = true }.padding(vertical = if (compact) 5.dp else 9.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Crossfade(item, Modifier.size(if (compact) 40.dp else 44.dp).coverAnchor(mini = true), animationSpec = tween(180), label = "迷你封面") {
+                Crossfade(item, Modifier.size(if (compact) 40.dp else 44.dp).coverAnchor(mini = true)
+                    .artworkPress(press), animationSpec = tween(180), label = "迷你封面") {
                     MoonArt(it.takeUnless { track -> track.kind == MediaType.AUDIO && track.device == null }, Modifier.fillMaxSize(),
                         cachedOnly = shell.vm.player.localOnly(it.path))
                 }
@@ -287,7 +293,7 @@ internal fun SeekBar(state: PlaybackState, player: Player, inlineTime: Boolean =
         remaining -> "−" + clock((total - shown).coerceAtLeast(0))
         else -> clock(total)
     }
-    val toggleTime = Modifier.clickable { remaining = !remaining }
+    val toggleTime = Modifier.textAction { remaining = !remaining }
     if (inlineTime) {
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val timeWidth = Modifier.widthIn(max = ((maxWidth - 80.dp) / 2).coerceAtLeast(48.dp))
@@ -423,7 +429,7 @@ internal fun FullPlayer(shell: Shell, item: MediaEntry, progress: State<Float>, 
                         }
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
-                                NameText(item.title, Modifier.clickable { shell.ui.selectPlayerTab(0) },
+                                NameText(item.title, Modifier.textAction { shell.ui.selectPlayerTab(0) },
                                     fontSize = if (landscape) 18.sp else 24.sp,
                                     lineHeight = if (landscape) 23.sp else 30.sp,
                                     fontWeight = FontWeight.Bold)
@@ -431,7 +437,7 @@ internal fun FullPlayer(shell: Shell, item: MediaEntry, progress: State<Float>, 
                                 if (sources[item.path] == true && state.error == null)
                                     Text("本地播放", style = MaterialTheme.typography.labelSmall, color = colors.primary)
                                 item.device?.artist?.let { Label(it) }
-                                if (author != null) NameText(author.name + " ›", Modifier.clickable { shell.folder(author) }.padding(vertical = if (landscape) 2.dp else 6.dp),
+                                if (author != null) NameText(author.name + " ›", Modifier.textAction { shell.folder(author) }.padding(vertical = if (landscape) 2.dp else 6.dp),
                                     fontSize = if (landscape) 13.sp else androidx.compose.ui.unit.TextUnit.Unspecified,
                                     lineHeight = if (landscape) 17.sp else androidx.compose.ui.unit.TextUnit.Unspecified,
                                     color = colors.onSurfaceVariant)

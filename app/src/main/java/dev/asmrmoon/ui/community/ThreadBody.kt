@@ -1,6 +1,5 @@
 package dev.asmrmoon.ui.community
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
@@ -16,6 +15,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.asmrmoon.ui.components.pressClick
+import dev.asmrmoon.ui.components.rememberPress
+import dev.asmrmoon.ui.components.textAction
+import dev.asmrmoon.ui.components.textPress
 import dev.asmrmoon.ui.theme.colors
 
 /** 按实际宽度与字号决定折叠。操作栏使用同一次测量结果，首帧就给可点击的全文留出独立热区。 */
@@ -39,7 +42,7 @@ internal fun ThreadBody(html: String?, reply: Boolean, expanded: Boolean, toggle
                 val lineHeight = with(LocalDensity.current) { style.lineHeight.toDp() }
                 Box {
                     Column(Modifier.padding(bottom = lineHeight)) { CommentBody(source) }
-                    Text("收起全文", Modifier.align(Alignment.BottomStart).clickable(role = Role.Button, onClick = toggle)
+                    Text("收起全文", Modifier.align(Alignment.BottomStart).textAction(role = Role.Button, onClick = toggle)
                         .sizeIn(minWidth = 48.dp, minHeight = 48.dp).wrapContentSize(Alignment.BottomStart),
                         color = colors.primary, fontWeight = FontWeight.Medium, fontSize = 14.sp)
                 }
@@ -53,12 +56,13 @@ internal fun ThreadBody(html: String?, reply: Boolean, expanded: Boolean, toggle
                 val actionStart = (last - 2).coerceAtLeast(0)
                 val from = preview.getLineStart(actionStart)
                 if (from > 0) Text(summary.substring(0, from).removeSuffix("\n"), maxLines = actionStart)
-                Column(Modifier.clickable(role = Role.Button, onClickLabel = "展开全文", onClick = toggle)) {
+                val press = rememberPress(source)
+                Column(Modifier.pressClick(press, role = Role.Button, onClickLabel = "展开全文", onClick = toggle)) {
                     if (last > actionStart) Text(summary.substring(from, start).removeSuffix("\n"),
                         maxLines = last - actionStart)
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Text("$tail…", Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text("展开全文", Modifier.padding(start = 4.dp), color = colors.primary,
+                        Text("展开全文", Modifier.padding(start = 4.dp).textPress(press), color = colors.primary,
                             fontWeight = FontWeight.Medium, fontSize = 14.sp)
                     }
                 }

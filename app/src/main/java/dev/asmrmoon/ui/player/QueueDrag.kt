@@ -37,7 +37,7 @@ internal class QueueDrag(private val list: LazyListState, private val queue: Lis
     fun moveBy(delta: Float) {
         if (active == null) return
         center += delta
-        // 上方还有历史、当前作品和标题。只在待播行中命中目标，拖动浮层也不能越过分界。
+        // 上方还有历史和当前作品。只在待播行中命中目标，拖动浮层也不能越过分界。
         val rows = list.layoutInfo.visibleItemsInfo.filter { it.key in queue }
         val first = rows.firstOrNull() ?: return
         if (first.key == preview.first()) center = center.coerceAtLeast(first.offset + first.size / 2f)

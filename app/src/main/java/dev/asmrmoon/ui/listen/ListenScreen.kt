@@ -38,9 +38,20 @@ import dev.asmrmoon.ui.components.MoonArt
 import dev.asmrmoon.ui.components.NameText
 import dev.asmrmoon.ui.components.Section
 import dev.asmrmoon.ui.components.TrackRow
+import dev.asmrmoon.ui.components.artworkPress
+import dev.asmrmoon.ui.components.pressClick
+import dev.asmrmoon.ui.components.rememberPress
 import dev.asmrmoon.ui.navigation.Panel
 import dev.asmrmoon.ui.navigation.Shell
 import dev.asmrmoon.util.clock
+
+private const val RECENT_LIMIT = 15
+private const val FAVORITE_PREVIEW_LIMIT = 10
+
+/** 两行各取最近 15 项。作者先按目录去重，避免连续收听同一作者时漏掉更早的作者。 */
+internal fun recentAuthors(recent: List<MediaEntry>, active: MediaEntry?): List<MediaEntry> =
+    (recent.asSequence() + listOfNotNull(active)).mapNotNull(::authorOf)
+        .distinctBy { it.path }.take(RECENT_LIMIT).toList()
 
 /** 首帧不能用仅含站点作品的半份历史替换原队列。无历史时同样等待本机队列预览。 */
 internal fun pendingListenIndex(history: List<String>, queue: List<String>, device: Map<String, MediaEntry>?) =
@@ -57,13 +68,15 @@ internal fun ListenScreen(shell: Shell, favorites: List<MediaEntry>, explore: ()
     }
     val hierarchy = remember(favorites) { ResourceHierarchy(favorites) }
     val roots = hierarchy.childrenOf()
+    // 先归组再截取。预览行数只控制首页展示，点播和打开子目录仍使用完整收藏。
+    val favoritePreview = remember(hierarchy) { roots.take(FAVORITE_PREVIEW_LIMIT) }
     val groups = ResourceGroups(hierarchy) { folder ->
         shell.nav.navigate("library/local/" + android.net.Uri.encode(folder.path))
     }
     val active = shell.playback.path?.let(shell::resolve)?.takeUnless { it.unavailable }
-    val authors = remember(recent, active) {
-        (recent + listOfNotNull(active)).mapNotNull(::authorOf).distinctBy { it.path }
-    }
+    val authors = remember(recent, active) { recentAuthors(recent, active) }
+    // 首页只截取展示内容。点播时仍用完整的可播放历史建立队列。
+    val recentTiles = remember(recent) { recent.take(RECENT_LIMIT) }
     val list = rememberLazyListState()
     val compact by compactHeader(list)
     val short = isShortLandscape()
@@ -88,11 +101,13 @@ internal fun ListenScreen(shell: Shell, favorites: List<MediaEntry>, explore: ()
                     val capacity = if (short) ((maxWidth.value + 10) / 88).toInt().coerceAtLeast(1)
                         else authorCapacity(maxWidth.value.toInt())
                     val tileWidth = (maxWidth - 10.dp * (capacity - 1)) / capacity
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        authors.take(capacity).forEach { entry ->
+                    LazyRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        items(authors, key = { it.path }) { entry ->
+                            val press = rememberPress(entry.path)
                             Column(Modifier.width(tileWidth)
-                                .clickable { shell.folder(entry) }, horizontalAlignment = Alignment.CenterHorizontally) {
-                                MoonArt(entry, Modifier.size(if (short) 52.dp else 64.dp).shadow(2.dp, CircleShape)
+                                .pressClick(press) { shell.folder(entry) }, horizontalAlignment = Alignment.CenterHorizontally) {
+                                MoonArt(entry, Modifier.size(if (short) 52.dp else 64.dp)
+                                    .artworkPress(press, CircleShape).shadow(2.dp, CircleShape)
                                     .border(1.5.dp, colors.surface.copy(alpha = .68f), CircleShape), true)
                                 NameText(entry.name, Modifier.padding(top = 6.dp), fontSize = 13.sp)
                             }
@@ -102,8 +117,8 @@ internal fun ListenScreen(shell: Shell, favorites: List<MediaEntry>, explore: ()
             }
             val queuePreview = !pending && recent.isEmpty() && shell.playback.queue.size > 1
             val tiles = if (queuePreview) shell.playback.queue.asSequence().filter { it != active?.path }
-                .mapNotNull(shell::resolve).filterNot { it.unavailable }.take(5).toList() else recent.take(5)
-            if (tiles.isNotEmpty()) item {
+                .mapNotNull(shell::resolve).filterNot { it.unavailable }.take(5).toList() else recentTiles
+            if (tiles.isNotEmpty()) item(if (queuePreview) "queuePreview" else "recent") {
                 Section(if (queuePreview) "播放队列" else "最近播放") {
                     TextButton({
                         if (queuePreview) shell.panel(Panel.Queue) else shell.nav.navigate("library/history")
@@ -115,7 +130,8 @@ internal fun ListenScreen(shell: Shell, favorites: List<MediaEntry>, explore: ()
                     val tileWidth = if (short) ((maxWidth + 12.dp) / columns - 12.dp).coerceAtMost(256.dp) else tileSize
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         items(tiles, key = { it.path }) { entry ->
-                            val open = Modifier.width(tileWidth).clickable {
+                            val press = rememberPress(entry.path)
+                            val open = Modifier.width(tileWidth).pressClick(press) {
                                 if (queuePreview) {
                                     vm.player.jump(shell.playback.queue.indexOf(entry.path))
                                     shell.ui.expanded = true
@@ -130,7 +146,8 @@ internal fun ListenScreen(shell: Shell, favorites: List<MediaEntry>, explore: ()
                                 val ms = vm.library.resumeAt(entry.path)
                                 if (ms > 0) Label("已听 " + clock(ms))
                             }
-                            val art = Modifier.size(tileSize).clip(RoundedCornerShape(15.dp))
+                            val shape = RoundedCornerShape(15.dp)
+                            val art = Modifier.size(tileSize).artworkPress(press, shape).clip(shape)
                             if (short) Row(open, verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 MoonArt(entry, art)
@@ -154,12 +171,12 @@ internal fun ListenScreen(shell: Shell, favorites: List<MediaEntry>, explore: ()
                     }
                 }
             }
-            if (roots.isNotEmpty()) {
+            if (favoritePreview.isNotEmpty()) {
                 item { Section("本地收藏") { TextButton({ shell.nav.navigate("library/local") }) { Text("全部 ›") } } }
-                itemsIndexed(roots.take(3), key = { _, item -> item.path }) { index, item ->
+                itemsIndexed(favoritePreview, key = { _, item -> item.path }) { index, item ->
                     CompositionLocalProvider(LocalLibrarySection provides LibrarySection.FAVORITES) {
                         TrackRow(item, shell, roots, subtitle = item.device?.let { it.artist ?: "本地媒体" },
-                            groupIndex = index, preview = true, groups = groups)
+                            groupIndex = index, previewCount = favoritePreview.size, groups = groups)
                     }
                 }
             }
@@ -167,5 +184,5 @@ internal fun ListenScreen(shell: Shell, favorites: List<MediaEntry>, explore: ()
     }
 }
 
-// Each author needs a 64 dp avatar and a 10 dp gap between adjacent tiles.
+/** 每个头像占 64 dp，相邻间距 10 dp。容量只决定可见宽度，不截断横向列表。 */
 internal fun authorCapacity(widthDp: Int) = ((widthDp + 10) / 74).coerceAtLeast(1)

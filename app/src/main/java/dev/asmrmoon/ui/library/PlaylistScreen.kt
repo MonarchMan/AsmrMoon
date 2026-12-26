@@ -79,7 +79,7 @@ internal fun AddToPlaylist(shell: Shell, paths: List<String>, close: () -> Unit)
             LazyColumn(Modifier.heightIn(max = 320.dp)) {
                 item { MenuRow(Icons.Rounded.Add, "新建歌单") { creating = true } }
                 items(items, key = { it.id }) { item ->
-                    Row(Modifier.fillMaxWidth().clickable {
+                    Row(Modifier.fillMaxWidth().rowPress {
                         state.add(item.id, paths, shell.ui.message)
                         close()
                     }.heightIn(min = 54.dp).padding(horizontal = 14.dp),

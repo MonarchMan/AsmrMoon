@@ -1,9 +1,12 @@
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <string name="app_name" translatable="false">AsmrMoon</string>
     <color name="launcher_background">#302B55</color>
+    <!-- 桌面入口和页面宿主共用月夜底色，等待本地外观时保持窗口连续。 -->
+    <color name="startup_background">#101119</color>
     <style name="Theme.AsmrMoon" parent="android:style/Theme.Material.NoActionBar">
         <item name="android:fontFamily">sans</item>
-        <item name="android:windowBackground">#10121B</item>
+        <item name="android:windowBackground">@color/startup_background</item>
+        <item name="android:windowSplashScreenBackground" tools:targetApi="31">@color/startup_background</item>
         <item name="android:colorAccent">#C2B5FF</item>
     </style>
 </resources>

@@ -2,7 +2,6 @@ package dev.asmrmoon.ui.mine
 
 import android.net.Uri
 import android.text.format.Formatter
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
@@ -230,7 +229,7 @@ private fun DownloadsContent(shell: Shell, folder: String, columns: Int) {
         if (showFolders) items(folders.keys.toList(), key = { "folder:$it" }) { path ->
             val children = folders.getValue(path)
             val name = path.substringAfterLast('/')
-            Row(Modifier.fillMaxWidth().clickable {
+            Row(Modifier.fillMaxWidth().rowPress {
                 if (selecting) toggle(children) else shell.nav.navigate("downloads/" + Uri.encode(path))
             }.heightIn(min = 64.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -265,10 +264,11 @@ private fun DownloadsContent(shell: Shell, folder: String, columns: Int) {
                     }
                     val size = Formatter.formatShortFileSize(context, file.size)
                     if (grid) {
-                        Column(Modifier.weight(1f).clickable { open() }.padding(vertical = 6.dp),
+                        val press = rememberPress(file.path)
+                        Column(Modifier.weight(1f).pressClick(press) { open() }.padding(vertical = 6.dp),
                             horizontalAlignment = Alignment.CenterHorizontally) {
                             Box(Modifier.fillMaxWidth().aspectRatio(1f), contentAlignment = Alignment.Center) {
-                                MoonArt(entry, Modifier.fillMaxSize(), cachedOnly = true)
+                                MoonArt(entry, Modifier.fillMaxSize().artworkPress(press), cachedOnly = true)
                                 Box(Modifier.align(Alignment.TopEnd)) {
                                     ResourceMenu(shell, entry, playable, placement = MenuPlacement.CORNER, localOnly = true)
                                 }
@@ -277,7 +277,7 @@ private fun DownloadsContent(shell: Shell, folder: String, columns: Int) {
                             Label(size)
                         }
                     } else {
-                        Row(Modifier.weight(1f).clickable { open() }.heightIn(min = 66.dp),
+                        Row(Modifier.weight(1f).rowPress { open() }.heightIn(min = 66.dp),
                             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             if (entry == null) MenuIcon(Icons.Rounded.Description, skyTint) else MoonArt(entry, Modifier.size(46.dp), cachedOnly = true)
                             Column(Modifier.weight(1f)) {
