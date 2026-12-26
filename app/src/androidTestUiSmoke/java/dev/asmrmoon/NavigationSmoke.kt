@@ -77,6 +77,10 @@ class NavigationSmoke : Instrumentation() {
                 "6-search" -> landscapeSearch()
                 "favorites" -> favoriteGroups(app)
                 "favorite-recovery" -> favoriteRecovery(app)
+                "offline-update" -> {
+                    launchFixture()
+                    withController { player -> app.verifyOfflineUpdate(player) { step = it } }
+                }
                 else -> error("未知验收阶段")
             }
             sendStatus(0, report)

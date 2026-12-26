@@ -47,6 +47,7 @@ class SmokeApp : MoonApp() {
     val shareRequests = AtomicInteger()
     val streams = AtomicInteger()
     val downloadsRead = AtomicInteger()
+    internal val hlsSample = OfflineHlsSample()
     val pageAttempts = AtomicInteger()
     @Volatile var replies = false
     @Volatile var reorderBody = ""
@@ -139,6 +140,7 @@ class SmokeApp : MoonApp() {
             val url = request.url
             if (url.host !in setOf("asmrmoon.com", "moonchat.asmrmoon.com") || !url.isHttps)
                 throw IOException("测试只响应预置接口")
+            hlsSample.response(request)?.let { return@addInterceptor it }
             if (url.encodedPath.startsWith("/api/public/share/")) shareRequests.incrementAndGet()
             if (url.encodedPath == "/sample.wav") {
                 downloadsRead.incrementAndGet()
@@ -209,8 +211,9 @@ class SmokeApp : MoonApp() {
                 "/api/fs/get" -> {
                     val buffer = Buffer()
                     request.body?.writeTo(buffer)
-                    val ext = JSONObject(buffer.readUtf8()).getString("path").substringAfterLast('.')
-                    """{"raw_url":"https://asmrmoon.com/sample.$ext"}"""
+                    val path = JSONObject(buffer.readUtf8()).getString("path")
+                    if (path == hlsSample.path) hlsSample.metadata()
+                    else """{"raw_url":"https://asmrmoon.com/sample.${path.substringAfterLast('.')}"}"""
                 }
                 "/api/fs/search" -> """{"content":[{"name":"moonlight.wav","parent":"/回归目录"}],"total":1}"""
                 "/api/fs/list" -> {

@@ -11,7 +11,7 @@ import java.io.IOException
 import java.io.InterruptedIOException
 import java.io.File
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
-import dev.asmrmoon.data.repository.OfflineLibrary
+import dev.asmrmoon.data.repository.OfflineLease
 
 /** 离线入口绝不静默消耗流量。 */
 internal class OfflineMissing : IOException()
@@ -20,7 +20,7 @@ internal class OfflineMissing : IOException()
 @androidx.annotation.OptIn(UnstableApi::class)
 internal class PlaybackDataSource(
     private val upstream: DataSource, private val resolver: MediaUrlResolver,
-    private val library: OfflineLibrary, private val root: File,
+    private val lease: OfflineLease?, private val root: File,
     private val blocks: dev.asmrmoon.data.cache.MediaBlocks,
     private val opened: OpenedSources,
     private val protected: (String) -> Boolean, private val owner: () -> String?,
@@ -110,8 +110,9 @@ internal class PlaybackDataSource(
         }
         if (uri.scheme != "moon") throw OfflineMissing()
         val path = uri.path?.takeIf { it.startsWith('/') } ?: throw IOException("缺少媒体路径")
-        // 2、Media3 加载线程查索引并保留 Range。HLS 返回真实文件 URI 以便解析子清单。
-        val file = try { runBlocking { library.find(path) } }
+        // 2、同一媒体源重开 Range 与读取 HLS 分片期间固定版本。非 moon 来源不能借用离线索引。
+        val binding = lease ?: throw OfflineMissing()
+        val file = try { runBlocking { binding.find(path) } }
         catch (_: InterruptedException) { throw InterruptedIOException() }
         if (file != null) {
             val source = if (file.storage.isEmpty()) file.uri.toUri() else android.net.Uri.fromFile(File(file.storage))

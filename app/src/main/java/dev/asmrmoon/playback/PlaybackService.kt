@@ -2,7 +2,6 @@ package dev.asmrmoon.playback
 
 import android.app.PendingIntent
 import android.content.Intent
-import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.HttpDataSource
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
@@ -15,7 +14,6 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.mediacodec.MediaCodecDecoderException
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import java.util.concurrent.ConcurrentHashMap
-import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import dev.asmrmoon.MainActivity
@@ -81,9 +79,9 @@ class PlaybackService : MediaSessionService(), Player.Listener {
     override fun onCreate() {
         super.onCreate()
         val http = OkHttpDataSource.Factory(app.http)
-        val data = DataSource.Factory {
+        val sources = playbackSources({ app.downloads.newLease() }) { lease ->
             PlaybackDataSource(androidx.media3.datasource.DefaultDataSource(this, http.createDataSource()),
-                app.resolver, app.downloads, java.io.File(filesDir, "offline"), app.mediaBlocks,
+                app.resolver, lease, java.io.File(filesDir, "offline"), app.mediaBlocks,
                 memory.opened, app.account.access::protected) { app.account.username.value }
         }
         val renderers = DefaultRenderersFactory(this).setEnableDecoderFallback(true).setMediaCodecSelector { mime, secure, tunneling ->
@@ -96,7 +94,7 @@ class PlaybackService : MediaSessionService(), Player.Listener {
         val duration = app.preferences.bufferDuration.stateIn(scope, SharingStarted.Eagerly, BufferDuration.THREE)
         player = ExoPlayer.Builder(this, renderers)
             .setLoadControl(streamLoadControl { duration.value })
-            .setMediaSourceFactory(DefaultMediaSourceFactory(data))
+            .setMediaSourceFactory(sources)
             .setAudioAttributes(AudioAttributes.DEFAULT, true)
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_LOCAL)

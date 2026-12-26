@@ -35,6 +35,7 @@ internal class OfflineLibrary(
 ) {
     private val destination = DownloadDestination(app)
     private val journal = PublicationJournal(app.filesDir)
+    private val versions = OfflineVersions()
     private val gate = Mutex()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val root get() = File(app.filesDir, "offline")
@@ -66,6 +67,8 @@ internal class OfflineLibrary(
                 catch (_: java.io.IOException) { /* 存储暂不可用，重新领取前再查。 */ }
                 catch (_: SecurityException) { /* 不覆盖无法核验的文件。 */ }
             }
+            // 上个进程的媒体源已全部释放，不再有读者。只处理可验证的旧版，不扫描删除其他文件。
+            for (marker in journal.retired()) journal.read(marker)?.previous?.let { reclaim(it) }
             checkpoints.reconcile(days, cold = true, queue.occupied())
         }
     }
@@ -149,10 +152,28 @@ internal class OfflineLibrary(
     /** 播放线程独立查询数据库，冷启动不依赖界面订阅或账号恢复。 */
     suspend fun find(path: String) = dao.find(path)
 
+    /** 1、播放与发布使用同一把锁。只在首次实际读取时固定副本，不为尚未点播的队列项占用空间。 */
+    fun newLease() = OfflineLease(scope, gate,
+        acquire = { path -> dao.find(path)?.also(versions::acquire) },
+        release = { row -> if (versions.release(row)) reclaim(row) })
+
+    /** 2、回收前核对索引，防止迟到的释放操作删除仍在使用的文件。失败时保留记录供冷启动重试。 */
+    private suspend fun reclaim(old: Offline) {
+        val current = dao.find(old.path)
+        if (current?.uri == old.uri || old.storage.isNotEmpty() && current?.storage == old.storage) return
+        try {
+            if (old.storage.isNotEmpty() || destination.published(old.uri.toUri())) removeFile(old)
+            journal.retiredMarker(old).delete()
+        } catch (e: Exception) {
+            currentCoroutineContext().ensureActive()
+            app.downloadNotices.tryEmit("旧版文件暂时无法清理")
+        }
+    }
+
     /** 已分类的断点允许按需释放，操作时再次检查写入者和实际归属。 */
     suspend fun space(clean: SpaceGroup? = null) = withContext(Dispatchers.IO) {
         checkExpiry()
-        gate.withLock { checkpoints.space(clean, queue.occupied()) }
+        gate.withLock { checkpoints.space(clean, queue.occupied(), versions.inUse()) }
     }
 
     /** 删除只针对索引中准确匹配的文件。优先移除清单引用的分片。 */
@@ -256,7 +277,8 @@ internal class OfflineLibrary(
         val row = record.next
         val current = dao.find(row.path)
         val status = dao.childStatus(record.task, row.path)
-        val committed = current == row && status == "done"
+        // 文件与子项在一个事务内提交，任务本身可能已在崩溃前结算移除。
+        val committed = current == row && (status == "done" || status == null)
         if (!committed && (current != record.previous || status != "queued")) {
             marker.delete()
             return false
@@ -278,11 +300,18 @@ internal class OfflineLibrary(
     private fun cleanupPublication(record: Publication) {
         folders?.include(record.next)
         val old = record.previous
+        var clearMarker = true
         if (old != null && old.uri != record.next.uri) {
-            runCatching { removeFile(old) }.onFailure { app.downloadNotices.tryEmit("更新完成，旧文件未能清理") }
+            if (versions.retire(old)) {
+                // 改名失败时仍保留原记录，让下次冷启动从已提交的发布记录继续对账。
+                clearMarker = journal.defer(record)
+            } else runCatching { removeFile(old) }.onFailure {
+                clearMarker = false
+                app.downloadNotices.tryEmit("更新完成，旧文件未能清理")
+            }
         }
         checkpoints.discard(WorkKey(record.task, record.next.path))
-        journal.marker(record.task, record.next.path).delete()
+        if (clearMarker) journal.marker(record.task, record.next.path).delete()
     }
 
     /** 4、领取后再次按路径检查旧文件，避免单项和目录交叉排队时重复传输。 */

@@ -14,7 +14,8 @@
 | [PlaybackService](../../app/src/main/java/dev/asmrmoon/playback/PlaybackService.kt) | 创建会话和播放器，应用音频焦点、切歌、定时、断点和统计策略 | 不持有页面或视频窗口引用 |
 | MediaSession / ExoPlayer | 分派控制命令、管理时间线、缓冲和解码 | 播放器线程执行控制，页面只附着画面输出 |
 | [MediaUrlResolver](../../app/src/main/java/dev/asmrmoon/playback/MediaUrlResolver.kt) | 首次打开时按逻辑路径请求 HTTPS 地址，短时间重开由数据源决定是否复用，并向统计器提供签名 | 最多暂存 12 个签名，不落盘 |
-| ResolvingDataSource | 将 `moon://track/…` 的路径换成临时 HTTPS 地址 | Media3 加载线程。HLS 后续分段和密钥 URL 原样通过 |
+| [PlaybackSources](../../app/src/main/java/dev/asmrmoon/playback/PlaybackSources.kt) | 为每个应用内媒体源单独管理本次读取的离线版本 | 预读和当前曲目独立引用，切离、停止或替换后释放，分享预览独立处理 |
+| [PlaybackDataSource](../../app/src/main/java/dev/asmrmoon/playback/PlaybackDataSource.kt) | 把逻辑路径解析为离线副本或临时 HTTPS 地址 | Media3 加载线程。HLS 分片以实际打开的清单为基址 |
 | [PlaybackMemory](../../app/src/main/java/dev/asmrmoon/playback/PlaybackMemory.kt) | 断点、队列、同步偏好、定时状态 | 进程共享，只有定时保留在内存 |
 | [ListeningTracker](../../app/src/main/java/dev/asmrmoon/playback/ListeningTracker.kt) | 计量真实播放、串行发送会话事件 | 统计错误不阻断解码 |
 
@@ -106,6 +107,8 @@ sequenceDiagram
    - 单项加入或插队时保留原有离线限制，来自本地下载的同路径请求收紧限制。队列保存每项的来源策略，实际读取结果只留在内存中。
    - 数据源打开成功后按路径公布本地或在线状态，失效和停止时撤销。播放提示、听音上报和下载让行共用这份状态，预读下一首不会切换当前项的提示。
 4. 仅解析 moon 协议，HLS 按原始文件扩展名设置类型。
+   - 第一次读取时在发布锁内确定本次使用的离线副本。在线起播后下载完成也不在同一媒体源中拼接不同版本。清单读完、暂停和拖动不释放引用。
+   - 队列仍保留的曲目切离后释放子源，切回时按最新索引重新准备，等待新清单给出时长。多个媒体源并行使用同一文件时，由最后一个释放者触发回收。
 5. 用逻辑路径请求文件详情，站点凭据留在站点请求中。
 6. 检查 HTTPS，必要的签名仅短期保存在内存。
 7. 用替换 URI 后的数据请求保留范围信息，后续 HLS 分段和密钥不重复解析。

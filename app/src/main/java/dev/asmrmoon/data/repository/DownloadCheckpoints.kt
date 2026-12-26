@@ -2,6 +2,7 @@ package dev.asmrmoon.data.repository
 
 import dev.asmrmoon.data.local.DownloadDestination
 import dev.asmrmoon.data.local.dao.OfflineDao
+import dev.asmrmoon.data.local.entity.Offline
 import dev.asmrmoon.data.local.entity.Transfer
 import dev.asmrmoon.data.local.entity.TransferFile
 import dev.asmrmoon.model.MediaType
@@ -112,7 +113,7 @@ internal class DownloadCheckpoints(
     }
 
     /** 4、按文件归属统计或清理。已发布作品、正在传输的文件和单独的播放缓存始终受保护。 */
-    suspend fun space(clean: SpaceGroup?, writing: Set<WorkKey>): DownloadSpace {
+    suspend fun space(clean: SpaceGroup?, writing: Set<WorkKey>, playing: List<Offline> = emptyList()): DownloadSpace {
         require(clean != SpaceGroup.ACTIVE)
         val tasks = dao.tasks().first().associateBy { it.id }
         val rows = dao.children().first().associateBy { temp(it.taskId, it.path) }
@@ -142,7 +143,7 @@ internal class DownloadCheckpoints(
             if (clean != null && task == null && writing.none { it.id == dir.name }) dir.delete()
         }
         // 已发布的 HLS 必须整棵跳过，不能把内部清单和分片视为孤立文件。
-        val keep = dao.files().filter { it.storage.isNotEmpty() }.mapTo(hashSetOf()) {
+        val keep = (dao.files() + playing).filter { it.storage.isNotEmpty() }.mapTo(hashSetOf()) {
             val file = File(it.storage)
             if (it.entry?.kind == MediaType.HLS) file.parentFile!! else file
         }

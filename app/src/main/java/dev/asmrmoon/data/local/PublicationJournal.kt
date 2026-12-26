@@ -35,6 +35,14 @@ internal class PublicationJournal(home: File) {
 
     fun entries() = dir.listFiles().orEmpty().filter { it.extension == "record" }
 
+    /** 复用已落盘的发布记录。进程被终止时，下一次冷启动只回收记录中的上一版。 */
+    fun retired() = dir.listFiles().orEmpty().filter { it.extension == "retired" }
+
+    fun retiredMarker(row: Offline) = File(dir, UUID.nameUUIDFromBytes(row.uri.toByteArray()).toString() + ".retired")
+
+    fun defer(record: Publication): Boolean =
+        marker(record.task, record.next.path).renameTo(retiredMarker(requireNotNull(record.previous)))
+
     /** 损坏记录不参与恢复，也不允许据此清理任何媒体。 */
     fun read(file: File): Publication? = try {
         DataInputStream(file.inputStream().buffered()).use { input ->
@@ -42,7 +50,8 @@ internal class PublicationJournal(home: File) {
             val next = input.row()
             val old = if (input.readBoolean()) input.row() else null
             Publication(task, next, old).takeIf {
-                file == marker(task, next.path) && (old == null || old.path == next.path) &&
+                (file == marker(task, next.path) || old != null && file == retiredMarker(old)) &&
+                    (old == null || old.path == next.path) &&
                     next.size > 0 && next.path.startsWith("/") && input.read() == -1
             }
         }
