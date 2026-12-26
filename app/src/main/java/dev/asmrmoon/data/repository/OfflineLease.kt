@@ -15,20 +15,26 @@ internal class OfflineLease(
     private val gate: Mutex,
     private val acquire: suspend (String) -> Offline?,
     private val release: suspend (Offline) -> Unit,
+    private val verify: suspend (Offline) -> Boolean = { true },
 ) : Closeable {
     private val closed = AtomicBoolean()
+    private val reading = Mutex()
     private var selected: String? = null
     private var file: Offline? = null
+    private var available: Boolean? = null
 
     /** 查索引与登记引用共享发布锁。首次未命中也固定在线来源，避免下载刚完成时混用两版字节。 */
-    suspend fun find(path: String): Offline? = gate.withLock {
+    suspend fun find(path: String): Offline? = reading.withLock {
         if (closed.get() || selected != null && path != selected) throw InterruptedIOException()
-        if (selected == null) {
+        if (selected == null) gate.withLock {
+            if (closed.get()) throw InterruptedIOException()
             file = acquire(path)
             selected = path
         }
+        // 校验只占用当前媒体源，不持有下载锁。Range 重开与预读共用本次结果。
+        if (available == null) available = file?.let { verify(it) } ?: false
         if (closed.get()) throw InterruptedIOException()
-        file
+        file.takeIf { available == true }
     }
 
     /** Media3 释放线程不等待磁盘。即使查询尚未完成，锁内也能准确归还一次引用。 */

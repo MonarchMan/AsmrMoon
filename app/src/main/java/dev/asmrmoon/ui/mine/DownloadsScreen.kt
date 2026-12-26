@@ -39,9 +39,15 @@ internal fun DownloadsScreen(shell: Shell, folder: String = "") {
 private fun DownloadsContent(shell: Shell, folder: String, columns: Int) {
     val vm = shell.vm
     val context = LocalContext.current
+    val files by vm.downloadIndex.collectAsStateWithLifecycle()
+    val damage by vm.damagedDownloads.collectAsStateWithLifecycle()
+    // 1、同一地址可能刚发布新副本。校验结果只对原版本有效。
+    val damaged = remember(files, damage) { damage.filter { (path, row) -> row.sameFile(files[path]) }.keys }
     var preview by rememberSaveable(folder) { mutableStateOf<String?>(null) }
-    preview?.let { dev.asmrmoon.ui.detail.AttachmentPreview(shell, it, true) { preview = null } }
-    val files by vm.offline.collectAsStateWithLifecycle()
+    preview?.let { path ->
+        if (path in damaged) LaunchedEffect(path) { preview = null }
+        else if (path in files) dev.asmrmoon.ui.detail.AttachmentPreview(shell, path, true) { preview = null }
+    }
     val tasks by vm.downloads.collectAsStateWithLifecycle()
     var expanded by rememberSaveable { mutableStateOf<String?>(null) }
     var tab by rememberSaveable { mutableIntStateOf(if (folder.isEmpty() && tasks.isNotEmpty()) 1 else 0) }
@@ -64,7 +70,7 @@ private fun DownloadsContent(shell: Shell, folder: String, columns: Int) {
             else -> rows.sortedByDescending { it.date }
         }
     }
-    // 1、搜索范围限定于当前子树，所有批量操作与播放仅使用匹配项。
+    // 1.a、搜索范围限定于当前子树，所有批量操作与播放仅使用匹配项。
     val searching = query.isNotBlank()
     val all = remember(source, query) {
         if (!searching) source else source.filter { it.path.contains(query.trim(), ignoreCase = true) }
@@ -81,18 +87,22 @@ private fun DownloadsContent(shell: Shell, folder: String, columns: Int) {
             else -> searching || row.childFolder(folder) == null
         }
     } }
-    val playable = remember(rows) { rows.mapNotNull { it.entry } }
+    // 1.b、保留完整分组和删除范围。损坏项独占一行，不能进入点播队列、附件预览或分享菜单。
+    val (repairs, usable) = remember(rows, damaged) { rows.partition { it.path in damaged } }
+    val playable = remember(usable) { usable.mapNotNull { it.entry } }
     val count = if (selecting) 1 else columns
-    val groups = remember(rows, count) {
-        rows.filter { it.entry != null }.chunked(count) + rows.filter { it.entry == null }.map { listOf(it) }
+    val groups = remember(usable, count) {
+        usable.filter { it.entry != null }.chunked(count) + usable.filter { it.entry == null }.map { listOf(it) }
     }
     val showFolders = (filter == 0 && !searching) || filter == 3
     if (tab == 0) {
         val headers = 1 + (if (folder.isEmpty()) 1 else 0) + (if (showFolders) folders.size else 0)
-        RememberGridAnchor(list, count, headers, playable.size)
+        RememberGridAnchor(list, count, headers + repairs.size, playable.size)
     }
     val choices = if (filter == 0) all else if (filter == 3) folders.values.flatten() else rows
-    val available = if (filter == 0 || filter == 3) choices.mapNotNull { it.entry } else playable
+    val available = remember(choices, damaged) {
+        choices.mapNotNull { if (it.path in damaged) null else it.entry }
+    }
     fun reset() { selected = emptySet(); selecting = false }
     fun toggle(group: List<Offline>) {
         val paths = group.map { it.path }
@@ -228,11 +238,17 @@ private fun DownloadsContent(shell: Shell, folder: String, columns: Int) {
                 Column(Modifier.weight(1f)) {
                     NameText(name)
                     if (names.getValue(name) > 1) Label(path.substringBeforeLast('/').ifEmpty { "/" })
-                    Label("${children.size} 个作品 · " + Formatter.formatShortFileSize(context, children.sumOf { it.size }))
+                    val broken = children.count { it.path in damaged }
+                    if (broken > 0) Label("${children.size} 个作品 · $broken 个损坏")
+                    else Label("${children.size} 个作品 · " + Formatter.formatShortFileSize(context, children.sumOf { it.size }))
                 }
                 if (selecting) Checkbox(children.all { it.path in selected }, null)
                 else Icon(Icons.Rounded.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
+        }
+        items(repairs, key = { it.path }) { file ->
+            DamagedDownload(shell, file, tasks.firstOrNull { it.path == file.path },
+                (file.path in selected).takeIf { selecting }, { toggle(listOf(file)) }, { deleting = listOf(file) })
         }
         items(groups, key = { it.first().path }) { group ->
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {

@@ -67,6 +67,18 @@ class OfflineLeaseTest {
         local.close()
     }
 
+    @Test fun damagedVersionIsCheckedOnlyOnceAndReleasedAfterFallback() = runBlocking {
+        var checks = 0
+        var releases = 0
+        coroutineScope {
+            val source = OfflineLease(this, Mutex(), { old }, { releases++ }, { checks++; false })
+            repeat(4) { assertNull(source.find(old.path)) }
+            source.close()
+        }
+        assertEquals(1, checks)
+        assertEquals(1, releases)
+    }
+
     @Test fun restartSeparatesRetiredFilesFromUncommittedPublications() {
         val journal = PublicationJournal(home.root)
         val record = Publication("update", next, old)

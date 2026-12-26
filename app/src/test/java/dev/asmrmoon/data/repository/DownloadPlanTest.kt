@@ -90,8 +90,24 @@ class DownloadPlanTest {
         assertFalse(row.sourceChanged(SourceInfo(index.length(), null)))
         assertTrue(row.copy(sourceSize = 3).sourceChanged(SourceInfo(4, null)))
         assertTrue(row.isIntact { _, _ -> false })
+        val cache = PlaylistFiles()
+        assertTrue(row.isIntact(cache) { _, _ -> false })
+        val references = cache.references(index)
+        assertSame(references, cache.references(index))
         assertTrue(segment.delete())
+        assertFalse(row.isIntact(cache) { _, _ -> false })
         assertFalse(row.isIntact { _, _ -> true })
+        segment.writeText("x")
+        index.appendText("\n#EXTINF:4,\n999.ts\n")
+        val modified = row.copy(size = index.length() + segment.length())
+        assertFalse(modified.isIntact(cache) { _, _ -> false })
+    }
+
+    @Test fun regroupPreservesDamageButRepublishingAtSameAddressDoesNot() {
+        assertTrue(file.sameFile(file.copy(folder = "作者")))
+        assertFalse(file.sameFile(file.copy(date = file.date + 1)))
+        assertFalse(file.sameFile(file.copy(size = file.size + 1)))
+        assertFalse(file.sameFile(null))
     }
 
     /** 公共文件须能读取，私有文件须实际存在且完整。 */

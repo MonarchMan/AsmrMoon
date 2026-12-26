@@ -40,12 +40,21 @@ internal fun Transfer.covers(target: String, user: String?): Boolean =
         (target == path || kind == MediaType.FOLDER && target.startsWith("$path/"))
 
 /** 3、普通文件校验实际长度，HLS 逐级核对引用及总大小。损坏的包不能按“已下载”跳过。 */
-internal fun Offline.isIntact(publicReadable: (String, Long) -> Boolean): Boolean {
+internal fun Offline.isIntact(playlists: PlaylistFiles? = null, publicReadable: (String, Long) -> Boolean): Boolean {
     if (storage.isEmpty()) return publicReadable(uri, size)
     val file = File(storage)
     if (!file.isFile || !file.canRead()) return false
     return if (entry?.kind == MediaType.HLS) {
-        try { validatePlaylist(file).sumOf { it.length() } == size }
+        try {
+            val parts = playlists?.references(file) ?: validatePlaylist(file)
+            var total = 0L
+            for (part in parts) {
+                val length = part.length()
+                if (length <= 0L || !part.isFile || !part.canRead()) return false
+                total += length
+            }
+            total == size
+        }
         catch (_: IOException) { false }
     } else file.length() == size && size > 0
 }

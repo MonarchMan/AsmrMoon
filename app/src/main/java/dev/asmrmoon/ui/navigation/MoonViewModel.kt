@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import coil.imageLoader
 import dev.asmrmoon.MoonApp
 import dev.asmrmoon.download.scheduleSubscriptions
+import dev.asmrmoon.data.local.entity.Offline
 import dev.asmrmoon.data.local.entity.Subscription
 import dev.asmrmoon.data.cache.CacheGroup
 import dev.asmrmoon.data.cache.DAY
@@ -28,6 +29,9 @@ class MoonViewModel(application: android.app.Application) : AndroidViewModel(app
     private val app = application as MoonApp
     internal val downloadNotices = app.downloadNotices.asSharedFlow()
     internal val downloadAvatars = app.downloads.authorImages
+    // 管理页保留损坏条目以便删除或修复。播放器和其他入口只使用可用副本。
+    internal val downloadIndex = app.downloads.indexed
+    internal val damagedDownloads: StateFlow<Map<String, Offline>> = app.downloads.damaged
     internal val offline = app.downloads.files
     internal val downloads = app.downloads.tasks.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     internal val progress = app.downloads.progress

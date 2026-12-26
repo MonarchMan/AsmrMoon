@@ -1,5 +1,6 @@
 package dev.asmrmoon.download
 
+import dev.asmrmoon.data.repository.DownloadDrain
 import kotlinx.coroutines.*
 import org.junit.Assert.*
 import org.junit.Test
@@ -16,6 +17,7 @@ class SubscriptionRunsTest {
                 runs.start(id, { finished.add(id) }) {
                     entered.complete(Unit)
                     gate.await()
+                    false
                 }.also { entered.await() }
             }
             assertTrue(runs.stop(7343))
@@ -46,12 +48,58 @@ class SubscriptionRunsTest {
                 }
             }
             entered.await()
-            val next = runs.start(7343, { finished.add("new") }) { old.join() }
+            val next = runs.start(7343, { finished.add("new") }) { old.join(); false }
             release.complete(Unit)
             next.join()
             assertTrue(old.isCancelled)
             assertEquals(listOf("new"), finished)
             assertFalse(runs.stop(7343))
+        }
+    }
+
+    /** 同一轮扫描只登记一个续传任务。网络仍受限时重试现有任务，最终传完才结束。 */
+    @Test fun wifiTransferReschedulesWithoutScanningOrReplacingItself() = runBlocking {
+        withTimeout(5_000) {
+            val runs = SubscriptionRuns(this)
+            var scans = 0
+            var registrations = 0
+            val finished = mutableListOf<Boolean>()
+            suspend fun dispatch(id: Int, result: DownloadDrain) {
+                runs.start(id, { finished.add(it) }) {
+                    runSubscriptions(id, { scans++ }, { result }, { registrations++ })
+                }.join()
+            }
+            dispatch(PERIODIC_SCAN, DownloadDrain.WAITING_FOR_WIFI)
+            dispatch(WIFI_TRANSFER, DownloadDrain.WAITING_FOR_WIFI)
+            dispatch(WIFI_TRANSFER, DownloadDrain.FINISHED)
+            assertEquals(1, scans)
+            assertEquals(1, registrations)
+            assertEquals(listOf(false, true, false), finished)
+        }
+    }
+
+    /** 正常结束无需登记。已被系统停止的周期任务也不能在延迟响应后补登记。 */
+    @Test fun completedOrStoppedScanDoesNotRegisterWifi() = runBlocking {
+        withTimeout(5_000) {
+            val runs = SubscriptionRuns(this)
+            var registrations = 0
+            val finished = mutableListOf<Boolean>()
+            val entered = CompletableDeferred<Unit>()
+            val release = CompletableDeferred<Unit>()
+            assertFalse(runSubscriptions(PERIODIC_SCAN, {}, { DownloadDrain.FINISHED }, { registrations++ }))
+            val stopped = runs.start(PERIODIC_SCAN, { finished.add(it) }) {
+                runSubscriptions(PERIODIC_SCAN, {}, {
+                    entered.complete(Unit)
+                    withContext(NonCancellable) { release.await() }
+                    DownloadDrain.WAITING_FOR_WIFI
+                }, { registrations++ })
+            }
+            entered.await()
+            assertTrue(runs.stop(PERIODIC_SCAN))
+            release.complete(Unit)
+            stopped.join()
+            assertEquals(0, registrations)
+            assertTrue(finished.isEmpty())
         }
     }
 

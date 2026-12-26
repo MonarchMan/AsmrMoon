@@ -36,11 +36,19 @@ internal class OfflineLibrary(
     private val destination = DownloadDestination(app)
     private val journal = PublicationJournal(app.filesDir)
     private val versions = OfflineVersions()
+    private val playlists = PlaylistFiles()
+    private val refreshing = Mutex()
     private val gate = Mutex()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val root get() = File(app.filesDir, "offline")
     private val checkpoints = DownloadCheckpoints(app.filesDir, dao, destination)
-    val files = dao.observe().map { rows -> rows.associateBy { it.path } }.stateIn(scope, SharingStarted.Eagerly, emptyMap())
+    /** 下载页保留损坏项供原地修复，播放、歌单和世界页只使用可读的版本。 */
+    val indexed = dao.observe().map { rows -> rows.associateBy { it.path } }.stateIn(scope, SharingStarted.Eagerly, emptyMap())
+    private val broken = MutableStateFlow<Map<String, Offline>>(emptyMap())
+    val damaged = broken.asStateFlow()
+    val files = combine(indexed, damaged) { entries, failed ->
+        if (failed.isEmpty()) entries else entries.filterValues { !it.sameFile(failed[it.path]) }
+    }.stateIn(scope, SharingStarted.Eagerly, emptyMap())
     val tasks = dao.tasks()
     private var folders: DownloadFolders? = null
     private val queue = DownloadQueue(app, dao, gate, network, links, checkpoints, ::download) { folders = null }
@@ -135,17 +143,39 @@ internal class OfflineLibrary(
             gate.withLock { checkpoints.reconcile(days, cold = false, queue.occupied()) }
     }
 
-    /** 1、只核对已入库的站点资源，未登记的文件不参与扫描导入。 */
+    /** 1、只核对已入库的站点资源。锁外逐项校验，防止大目录阻塞暂停、发布与播放。 */
     suspend fun refresh() = withContext(Dispatchers.IO) {
         checkExpiry()
-        gate.withLock {
+        refreshing.withLock {
             val known = dao.files()
             val public = if (known.any { it.storage.isEmpty() }) destination.publishedUris() else emptySet()
-            val (missing, available) = known.partition { if (it.storage.isEmpty()) it.uri !in public else !File(it.storage).isFile }
-            missing.forEach { dao.remove(it) }
-            val changed = regroupedFiles(available)
-            if (changed.isNotEmpty()) dao.save(changed)
-            folders = null
+            val missing = hashSetOf<String>()
+            val failed = mutableMapOf<String, Offline>()
+            for (row in known) {
+                ensureActive()
+                val gone = if (row.storage.isEmpty()) row.uri !in public else {
+                    val file = File(row.storage)
+                    !file.isFile && !(row.entry?.kind == MediaType.HLS && file.parentFile?.isDirectory == true)
+                }
+                if (gone) missing.add(row.uri)
+                else if (!row.intact(public)) failed[row.path] = row
+            }
+            // 1.a、刷新期间可能完成增量更新。相同逻辑路径下，旧版检查结果不能覆盖新文件或归属。
+            gate.withLock {
+                val checked = known.associateBy { it.path }
+                val (removed, remaining) = dao.files().partition { it.uri in missing && checked[it.path] == it }
+                removed.forEach { dao.remove(it) }
+                val changed = regroupedFiles(remaining)
+                if (changed.isNotEmpty()) dao.save(changed)
+                val invalid = broken.value
+                broken.value = buildMap {
+                    for (row in remaining) {
+                        val result = if (row.sameFile(checked[row.path])) failed else invalid
+                        if (row.sameFile(result[row.path])) put(row.path, row)
+                    }
+                }
+                folders = null
+            }
         }
     }
 
@@ -155,7 +185,24 @@ internal class OfflineLibrary(
     /** 1、播放与发布使用同一把锁。只在首次实际读取时固定副本，不为尚未点播的队列项占用空间。 */
     fun newLease() = OfflineLease(scope, gate,
         acquire = { path -> dao.find(path)?.also(versions::acquire) },
-        release = { row -> if (versions.release(row)) reclaim(row) })
+        release = { row -> if (versions.release(row)) reclaim(row) },
+        verify = ::readableForPlayback)
+
+    /** 播放前独立校验所选副本。返回 false 后由播放入口决定回退站点或坚持仅离线。 */
+    private suspend fun readableForPlayback(row: Offline): Boolean = withContext(Dispatchers.IO) {
+        val valid = try {
+            val owned = row.storage.isNotEmpty() || destination.published(row.uri.toUri())
+            owned && row.intact(setOf(row.uri))
+        } catch (_: java.io.IOException) { return@withContext false }
+        catch (_: SecurityException) { return@withContext false }
+        val previouslyValid = !row.sameFile(damaged.value[row.path])
+        if (previouslyValid != valid) gate.withLock {
+            if (row.sameFile(dao.find(row.path))) {
+                broken.value = if (valid) broken.value - row.path else broken.value + (row.path to row)
+            }
+        }
+        valid
+    }
 
     /** 2、回收前核对索引，防止迟到的释放操作删除仍在使用的文件。失败时保留记录供冷启动重试。 */
     private suspend fun reclaim(old: Offline) {
@@ -184,6 +231,7 @@ internal class OfflineLibrary(
                 if (dao.find(row.path) != row) continue
                 removeFile(row)
                 dao.remove(row)
+                broken.value -= row.path
             }
         }
     }
@@ -235,8 +283,10 @@ internal class OfflineLibrary(
         return TransferFile(id, path, info.size, info.modified)
     }
 
-    private fun Offline.canReuse(info: SourceInfo, public: Set<String>) =
-        !sourceChanged(info) && isIntact { uri, size -> uri in public && destination.readable(uri.toUri(), size) }
+    private fun Offline.intact(public: Set<String>) =
+        isIntact(playlists) { uri, size -> uri in public && destination.readable(uri.toUri(), size) }
+
+    private fun Offline.canReuse(info: SourceInfo, public: Set<String>) = !sourceChanged(info) && intact(public)
 
     /** 单项操作明确提示冲突。批次直接跳过已有任务，不恢复用户暂停的下载。 */
     private suspend fun prepareTask(item: MediaEntry, owner: String?, existing: List<Transfer>, batch: Boolean): Transfer? {
@@ -286,7 +336,7 @@ internal class OfflineLibrary(
         val public = if (row.storage.isEmpty()) destination.publishedUris() else emptySet()
         if (!committed) {
             if (row.storage.isNotEmpty() && !File(row.storage).canonicalFile.startsWith(root.canonicalFile)) return false
-            if (!row.isIntact { uri, size -> uri in public && destination.readable(uri.toUri(), size) }) {
+            if (!row.intact(public)) {
                 marker.delete()
                 return false
             }
@@ -299,6 +349,7 @@ internal class OfflineLibrary(
     /** 3.b、只在索引已提交后清理原副本，系统文件需仍位于本应用的下载区域。 */
     private fun cleanupPublication(record: Publication) {
         folders?.include(record.next)
+        broken.value -= record.next.path
         val old = record.previous
         var clearMarker = true
         if (old != null && old.uri != record.next.uri) {
@@ -340,6 +391,7 @@ internal class OfflineLibrary(
                     else dao.regroup(path, row.uri, group, row.sourceSize, row.sourceModified) == 1
                 if (valid) {
                     folders?.include(row)
+                    broken.value -= row.path
                     dao.mark(task.id, path, "reused")
                 }
                 valid

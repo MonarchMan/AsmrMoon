@@ -15,6 +15,10 @@ data class Offline(
     val sourceSize: Long? = null, val sourceModified: Long? = null
 ) {
     @get:androidx.room.Ignore val entry: MediaEntry? get() = classify(name, false)?.let { MediaEntry(path, it) }
+
+    /** 同一地址可重新发布。移动逻辑分组不换版本，重新写入的文件不继承上一版的校验结论。 */
+    fun sameFile(other: Offline?) = other != null && path == other.path && uri == other.uri &&
+        storage == other.storage && date == other.date && size == other.size
 }
 
 /** 仅保存任务元数据，恢复时按当前身份重新鉴权，不落盘临时地址。 */

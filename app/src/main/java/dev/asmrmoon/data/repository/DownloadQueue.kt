@@ -28,6 +28,9 @@ internal fun TransferFile.savedProgress() = if (downloadedBytes > 0L && status i
 /** 服务运行时观察默认网络，切换 VPN 时只检查当前应用能用的线路。 */
 internal enum class DownloadLink { OFFLINE, WIFI, OTHER }
 
+/** 当前消费窗口可退出的原因。等待 Wi-Fi 仅表示仍有本账号可续传的订阅，普通暂停项不触发唤醒。 */
+internal enum class DownloadDrain { FINISHED, WAITING_FOR_WIFI }
+
 internal fun ConnectivityManager.networks() = callbackFlow {
     fun sendState() {
         val caps = getNetworkCapabilities(activeNetwork)
@@ -154,16 +157,21 @@ internal class DownloadQueue(
     }
 
     /** 2、只在任务或网络条件发生变化时重排。旧服务和新服务不能同时领取同一任务。 */
-    suspend fun drain(notify: (String, Long) -> Unit, automaticOnly: Boolean = false) {
+    suspend fun drain(notify: (String, Long) -> Unit, automaticOnly: Boolean = false): DownloadDrain {
         if (!automaticOnly) {
             foreground.incrementAndGet()
             wakeUp()
         }
-        try { worker.withLock { consume(notify, automaticOnly) } }
+        try {
+            val result = worker.withLock { consume(notify, automaticOnly) }
+            // 前台服务自行登记唤醒。后台返回等待原因，由系统任务决定登记新任务还是重调度自身。
+            if (!automaticOnly && result == DownloadDrain.WAITING_FOR_WIFI) app.awaitSubscriptionWifi()
+            return result
+        }
         finally { if (!automaticOnly) foreground.decrementAndGet() }
     }
 
-    private suspend fun consume(notify: (String, Long) -> Unit, automaticOnly: Boolean) {
+    private suspend fun consume(notify: (String, Long) -> Unit, automaticOnly: Boolean): DownloadDrain =
         coroutineScope {
             val ready = CompletableDeferred<Unit>()
             val persist = launch {
@@ -199,22 +207,23 @@ internal class DownloadQueue(
             try {
                 // 第一帧也要等待偏好读取完成，防止仅 Wi-Fi 用户在移动网络发出请求。
                 ready.await()
+                var result: DownloadDrain?
                 while (true) {
-                    val more = gate.withLock { schedule(this@coroutineScope, notify, automaticOnly) }
-                    if (!more) break
+                    result = gate.withLock { schedule(this@coroutineScope, notify, automaticOnly) }
+                    if (result != null) break
                     waiting.value?.let { notify(it, 0) }
                     wake.receive()
                 }
+                result
             } finally { persist.cancel(); watch.cancel(); waiting.value = null }
         }
-    }
 
-    /** 3、置顶、单文件、普通目录按序竞争空位。同一路径在整个队列中只有一个写入者。 */
-    private suspend fun schedule(scope: CoroutineScope, notify: (String, Long) -> Unit, automaticOnly: Boolean): Boolean {
+    /** 3、同一路径只能有一个写入者。返回空表示仍有工作，须等下一次事件或写入者退出。 */
+    private suspend fun schedule(scope: CoroutineScope, notify: (String, Long) -> Unit, automaticOnly: Boolean): DownloadDrain? {
         // 手动下载唤起服务后，后台检查交还调度权，保留已写入的缓存和断点。
         if (automaticOnly && foreground.get() > 0) {
             jobs.values.forEach { it.cancel() }
-            return false
+            return DownloadDrain.FINISHED
         }
         val limit = if (app.playbackPressure.value > 0) 1 else options.limit
         var pending = false
@@ -224,10 +233,6 @@ internal class DownloadQueue(
             if (jobs.size >= limit) break
             if (automaticOnly && task.subscriptionId == null) continue
             if (task.subscriptionId != null && task.owner != app.account.username.value) continue
-            if (task.subscriptionId != null && !wifi.value) {
-                needsWifi = true
-                continue
-            }
             val id = task.id
             val busy = jobs.keys.any { it.id == id }
             val rows = dao.candidates(id)
@@ -237,6 +242,11 @@ internal class DownloadQueue(
                     settle(task, finished)
                     continue
                 }
+            }
+            // 即使在最后一片发布时切网，也应先结算已完成、失败或手动暂停的子项。
+            if (task.subscriptionId != null && !wifi.value) {
+                needsWifi = true
+                continue
             }
             pending = true
             if (waiting.value != null) continue
@@ -252,9 +262,11 @@ internal class DownloadQueue(
             }
         }
         permitted.value = jobs.keys.filter { it.path.isNotEmpty() }.take(limit).toSet()
-        // 仅剩受限订阅时释放前台通知。网络恢复交给系统，周期任务继续兜底。
-        if (!pending && jobs.isEmpty() && needsWifi && !automaticOnly) app.awaitSubscriptionWifi()
-        return pending || jobs.isNotEmpty()
+        return when {
+            pending || jobs.isNotEmpty() -> null
+            needsWifi -> DownloadDrain.WAITING_FOR_WIFI
+            else -> DownloadDrain.FINISHED
+        }
     }
 
     /** 4、取消时只撤销领取。磁盘断点由取消命令清除，服务退出、网络切换与暂停都保留。 */

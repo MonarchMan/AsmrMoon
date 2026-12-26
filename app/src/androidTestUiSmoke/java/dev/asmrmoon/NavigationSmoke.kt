@@ -72,7 +72,7 @@ class NavigationSmoke : Instrumentation() {
                 }
                 "6" -> {
                     step = "验证周期订阅与等待 Wi-Fi 的独立取消"
-                    verifyJobScheduling()
+                    app.verifyJobScheduling()
                 }
                 "6-search" -> landscapeSearch()
                 "favorites" -> favoriteGroups(app)
@@ -80,6 +80,18 @@ class NavigationSmoke : Instrumentation() {
                 "offline-update" -> {
                     launchFixture()
                     withController { player -> app.verifyOfflineUpdate(player) { step = it } }
+                }
+                "offline-repair" -> {
+                    launchFixture()
+                    tap("我的")
+                    withController { player ->
+                        app.verifyOfflineRepair(player, { step = it }) { name ->
+                            if (name == "update.m3u8") tap("本地下载")
+                            expect(name)
+                            expect("文件损坏")
+                            tap("重新下载")
+                        }
+                    }
                 }
                 else -> error("未知验收阶段")
             }
