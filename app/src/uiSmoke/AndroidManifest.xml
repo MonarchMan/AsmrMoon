@@ -4,6 +4,9 @@
     <uses-permission android:name="android.permission.INTERNET" tools:node="remove" />
     <application android:name=".SmokeApp" android:label="AsmrMoon UI 验收"
         tools:replace="android:name,android:label">
-        <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTop" tools:node="replace" />
+        <!-- 保留正常版的旋转配置，避免横屏退出时重建任务入口并重复转发启动动作。 -->
+        <activity android:name=".MainActivity">
+            <intent-filter tools:node="removeAll" />
+        </activity>
     </application>
 </manifest>

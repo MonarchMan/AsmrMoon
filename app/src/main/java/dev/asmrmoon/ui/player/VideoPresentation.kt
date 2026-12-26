@@ -1,6 +1,5 @@
 package dev.asmrmoon.ui.player
 
-import android.content.pm.ActivityInfo
 import android.graphics.Rect
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.*
@@ -74,30 +73,9 @@ internal fun Modifier.videoBounds(ui: ShellState) = onGloballyPositioned {
     if (!rect.isEmpty) ui.videoBounds = rect
 }
 
-/** 竖向和方形视频在手机上使用竖屏，横向视频允许左右横转。画幅尚未确定时保持现状。 */
-internal fun fullscreenOrientation(aspect: Float?): Int? = when {
-    aspect == null -> null
-    aspect <= 1f -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
-    else -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-}
-
-/** 全屏和小窗共用播放会话。播放层只管理屏幕方向，系统栏由页面外壳统一管理。 */
+/** 全屏和小窗共用播放会话。页面外壳在视频层撤下后继续处理方向和系统栏。 */
 @Composable
 internal fun VideoTheatre(activity: MoonActivity, shell: Shell, pip: Boolean) {
-    // 1、只在进入全屏时记录原有方向，连播切换画幅不覆盖原值。
-    DisposableEffect(activity, pip) {
-        val old = activity.requestedOrientation
-        onDispose {
-            if (!pip) activity.requestedOrientation = old
-        }
-    }
-    // 2、已知画幅即可确定方向，未知时等待取帧或播放器回报。小窗的方向由系统控制。
-    val orientation = fullscreenOrientation(shell.playback.videoAspect)
-    LaunchedEffect(activity, pip, orientation) {
-        if (!pip && orientation != null && activity.requestedOrientation != orientation) {
-            activity.requestedOrientation = orientation
-        }
-    }
     BackHandler(!pip) { shell.ui.fullscreenVideo = false }
     val player = shell.playback.controller ?: return
     if (pip) VideoSurface(player, Modifier.fillMaxSize().background(Color.Black), playing = shell.playback.playing)

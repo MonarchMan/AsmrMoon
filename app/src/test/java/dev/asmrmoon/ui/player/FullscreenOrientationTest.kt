@@ -1,6 +1,8 @@
 package dev.asmrmoon.ui.player
 
 import android.content.pm.ActivityInfo
+import android.content.res.Configuration
+import android.view.Surface
 import dev.asmrmoon.playback.PlaybackState
 import dev.asmrmoon.playback.videoAspectRatio
 import org.junit.Assert.assertEquals
@@ -33,5 +35,30 @@ class FullscreenOrientationTest {
         assertNull(videoAspectRatio(1080, 0, 1f))
         assertNull(videoAspectRatio(1080, 1920, Float.NaN))
         assertNull(videoAspectRatio(1080, 1920, Float.POSITIVE_INFINITY))
+    }
+
+    /** 手机既能从竖屏进入，也可能从左横屏或右横屏进入。 */
+    @Test fun lockedPhoneRestoresTheSameEdge() {
+        assertEquals(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT,
+            fixedOrientation(Configuration.ORIENTATION_PORTRAIT, Surface.ROTATION_0))
+        assertEquals(ActivityInfo.SCREEN_ORIENTATION_REVERSE_PORTRAIT,
+            fixedOrientation(Configuration.ORIENTATION_PORTRAIT, Surface.ROTATION_180))
+        assertEquals(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE,
+            fixedOrientation(Configuration.ORIENTATION_LANDSCAPE, Surface.ROTATION_90))
+        assertEquals(ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE,
+            fixedOrientation(Configuration.ORIENTATION_LANDSCAPE, Surface.ROTATION_270))
+    }
+
+    /** 横向为自然朝向时，零度和半圈均是横屏，窗口方向未知时不猜测。 */
+    @Test fun naturallyWideDisplayUsesItsOwnRotation() {
+        assertEquals(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE,
+            fixedOrientation(Configuration.ORIENTATION_LANDSCAPE, Surface.ROTATION_0))
+        assertEquals(ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE,
+            fixedOrientation(Configuration.ORIENTATION_LANDSCAPE, Surface.ROTATION_180))
+        assertEquals(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT,
+            fixedOrientation(Configuration.ORIENTATION_PORTRAIT, Surface.ROTATION_270))
+        assertEquals(ActivityInfo.SCREEN_ORIENTATION_REVERSE_PORTRAIT,
+            fixedOrientation(Configuration.ORIENTATION_PORTRAIT, Surface.ROTATION_90))
+        assertNull(fixedOrientation(Configuration.ORIENTATION_UNDEFINED, Surface.ROTATION_0))
     }
 }

@@ -62,6 +62,7 @@ import dev.asmrmoon.ui.player.PlayerSheet
 import dev.asmrmoon.ui.player.CoverMotion
 import dev.asmrmoon.ui.player.LocalCoverMotion
 import dev.asmrmoon.ui.player.MovingDisc
+import dev.asmrmoon.ui.player.VideoOrientation
 import dev.asmrmoon.ui.player.playerStatusBarCoverage
 import androidx.compose.ui.layout.onPlaced
 import dev.asmrmoon.ui.player.rememberVideoPresentation
@@ -368,6 +369,7 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, inboxRequest: B
     val dark = backdrop.luminance() < .45f
     val playerAtBottom by remember(playerDepth) { derivedStateOf { playerDepth.value > .015f } }
     SystemBarAppearance(dark, wide, fullscreen = theatre, pip = pip, darkNavigation = dark || playerAtBottom && overlay == null)
+    VideoOrientation(activity, theatre, pip, playback.videoAspect)
     val showNavigation = !WindowInsets.isImeVisible && !ui.selectingResources
     val topAndSides = contentInsets.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
     // 播放器底图覆盖整个窗口。普通页面仍在原来的安全区内布局，避免底栏和唱片转场的坐标跳变。
