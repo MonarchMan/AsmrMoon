@@ -6,8 +6,8 @@ plugins {
 
 // 应用版本只维护这三个分量。次版本和修订号各占两位，避免不同版本产生相同的安装序号。
 val major = 0
-val minor = 3
-val patch = 2
+val minor = 4
+val patch = 1
 require(major >= 0 && minor in 0..99 && patch in 0..99) {
     "主版本不能为负，次版本和修订号必须在 0 到 99 之间"
 }
