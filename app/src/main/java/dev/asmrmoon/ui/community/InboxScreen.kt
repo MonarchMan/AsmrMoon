@@ -37,7 +37,7 @@ internal fun InboxBell(shell: Shell) {
 
 /** 通知列表仅在点击具体消息或确认全部已读后写回站点。 */
 @Composable
-internal fun InboxScreen(shell: Shell, session: InboxSession, visible: Boolean) {
+internal fun InboxScreen(shell: Shell, session: InboxSession, visible: Boolean, embedded: Boolean = false) {
     val vm = shell.vm
     val scope = rememberCoroutineScope()
     val count by vm.inbox.count.collectAsStateWithLifecycle()
@@ -48,13 +48,13 @@ internal fun InboxScreen(shell: Shell, session: InboxSession, visible: Boolean) 
     val rows = pages.rows
     val request = pages.request
     val loading = pages.loading
-    var saving by remember { mutableStateOf(false) }
+    val saving = session.saving
     var confirm by remember { mutableStateOf(false) }
     var markError by remember(request) { mutableStateOf<String?>(null) }
     val error = markError ?: pages.error?.takeIf { request.cursor == null }
     val moreError = pages.error?.takeIf { request.cursor != null }
     LaunchedEffect(request, visible) {
-        // 1、评论转场会销毁并重建消息界面。只接续未完成的页，已成功或失败的页都不重放。
+        // 1、切回消息标签或从评论返回时只接续未完成的页，已成功或失败的页都不重放。
         if (!visible || !pages.loading) return@LaunchedEffect
         if (request.cursor == null) launch { vm.inbox.refresh(user) }
         try {
@@ -67,8 +67,12 @@ internal fun InboxScreen(shell: Shell, session: InboxSession, visible: Boolean) 
         }
     }
 
+    // 2、回写期间用户可能已经离开，结果只允许当前账号仍可见的入口发起跳转。
+    fun ownsPage() = active && vm.account.username.value == user &&
+        (if (embedded) shell.ui.community else shell.ui.inbox)
+
     fun open(item: Notice) {
-        if (!active || !shell.ui.inbox || vm.account.username.value != user) return
+        if (!ownsPage()) return
         val path = item.path ?: return
         if (item.commentId != null) {
             shell.ui.openComments(path, item.commentId)
@@ -79,39 +83,43 @@ internal fun InboxScreen(shell: Shell, session: InboxSession, visible: Boolean) 
     }
 
     fun mark(target: ReadTarget, item: Notice? = null) {
-        if (!active || pages.loading || saving) return
-        saving = true
+        if (!ownsPage() || pages.loading || session.saving) return
+        session.saving = true
         scope.launch {
             try {
                 vm.inbox.read(user, target)
                 ensureActive()
-                // 2、先提交已读结果，再进入目标页，返回时不用再次向站点写入。
+                // 3、先提交已读结果，再进入目标页，返回时不用再次向站点写入。
                 pages.marked(target)
                 markError = null
                 item?.let(::open)
             } catch (e: Exception) {
                 ensureActive()
                 markError = "未能标为已读，请下拉刷新后重试"
-            } finally { saving = false }
+            } finally { session.saving = false }
         }
     }
 
-    if (confirm) AlertDialog(onDismissRequest = { confirm = false }, title = { Text("全部标为已读？") },
+    if (visible && confirm) AlertDialog(onDismissRequest = { confirm = false }, title = { Text("全部标为已读？") },
         text = { Text("所有设备上的社区消息都会同步为已读。") },
         confirmButton = { TextButton({ confirm = false; mark(ReadTarget.All) }) { Text("全部已读") } },
         dismissButton = { TextButton({ confirm = false }) { Text("取消") } })
 
-    FullPage({ if (active) shell.ui.inbox = false }, "消息通知", actions = {
-        TextButton({ confirm = true }, enabled = !loading && !saving && ((count ?: 0) > 0 || rows.any { !it.read })) {
+    val readAll: @Composable () -> Unit = {
+        TextButton({ confirm = true }, enabled = visible && !loading && !saving && ((count ?: 0) > 0 || rows.any { !it.read })) {
             Text("全部已读")
         }
-    }) {
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            FilterChip(!only, { session.select(false) }, { Text("全部") }, enabled = !saving)
-            FilterChip(only, { session.select(true) }, { Text(count?.let { "未读 · $it" } ?: "未读") }, enabled = !saving)
+    }
+    val content: @Composable () -> Unit = {
+        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            SegmentedPicker(listOf("全部", count?.let { "未读 · $it" } ?: "未读"),
+                if (only) 1 else 0, enabled = visible && !saving) { session.select(it == 1) }
+            if (embedded) readAll()
         }
         if (saving) LinearProgressIndicator(Modifier.fillMaxWidth())
-        RefreshArea(loading && request.cursor == null, { if (!saving && !loading) pages.refresh() }) {
+        RefreshArea(visible && loading && request.cursor == null, {
+            if (ownsPage() && !saving && !loading) pages.refresh()
+        }) {
             key(only) {
                 LazyColumn(Modifier.fillMaxSize(), state = pages.scroll, verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     error?.let { item { RetryHint(it) } }
@@ -123,13 +131,13 @@ internal fun InboxScreen(shell: Shell, session: InboxSession, visible: Boolean) 
                         }
                     }
                     items(rows, key = { it.id.asString }) { item ->
-                        NoticeRow(item, !loading && !saving) {
+                        NoticeRow(item, visible && !loading && !saving) {
                             if (item.read) open(item) else mark(ReadTarget.One(item.id), item)
                         }
                     }
                     if (pages.hasMore) item {
                         moreError?.let { Text(it, color = colors.error) }
-                        TextButton(pages::more, enabled = !saving && !loading, modifier = Modifier.fillMaxWidth()) {
+                        TextButton(pages::more, enabled = visible && !saving && !loading, modifier = Modifier.fillMaxWidth()) {
                             Text(if (loading) "正在加载" else "加载更多")
                         }
                     }
@@ -137,6 +145,9 @@ internal fun InboxScreen(shell: Shell, session: InboxSession, visible: Boolean) 
             }
         }
     }
+    // 社区只替换正文。铃铛和系统提醒直接进入时才需要独立标题与返回键。
+    if (embedded) content() else FullPage({ if (active) shell.ui.inbox = false }, "消息通知",
+        actions = { readAll() }) { content() }
 }
 
 /** 分类、来源和未读标记独立展示，缺少作品信息的系统消息仍可阅读。 */

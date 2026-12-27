@@ -11,8 +11,12 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ThumbUp
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.ThumbDown
 import androidx.compose.material.icons.rounded.ThumbUp
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -43,6 +47,8 @@ import dev.asmrmoon.data.repository.chatImage
 import dev.asmrmoon.data.repository.validUser
 import dev.asmrmoon.domain.commentUrl
 import dev.asmrmoon.model.Comment
+import dev.asmrmoon.ui.components.ActionItem
+import dev.asmrmoon.ui.components.MoonMenu
 import dev.asmrmoon.ui.components.NameText
 import dev.asmrmoon.ui.components.artworkPress
 import dev.asmrmoon.ui.components.pressClick
@@ -293,15 +299,20 @@ private fun CommentMenu(item: Comment, writable: Boolean, liking: Boolean, path:
         Box(Modifier.commentAction(inset) { menu = true }, contentAlignment = Alignment.Center) {
             Icon(Icons.Rounded.MoreVert, "更多", Modifier.size(20.dp), tint = colors.onSurfaceVariant)
         }
-        DropdownMenu(menu, { menu = false }) {
-            if (shareable) DropdownMenuItem({ Text("分享评论") }, {
+        MoonMenu("评论操作", menu, { menu = false }) {
+            if (shareable) ActionItem(Icons.Rounded.Share, "分享评论") {
                 menu = false
                 shareResource(context, path, item.id)
-            })
+            }
             if (writable) {
-                val actions = listOf("踩", "举报") + if (item.can?.delete == true) listOf("删除") else emptyList()
-                actions.forEach { action ->
-                    DropdownMenuItem({ Text(action) }, { menu = false; onAction(action) }, enabled = !liking)
+                fun perform(action: String) {
+                    menu = false
+                    onAction(action)
+                }
+                ActionItem(Icons.Rounded.ThumbDown, "踩", enabled = !liking) { perform("踩") }
+                ActionItem(Icons.Rounded.Flag, "举报", enabled = !liking) { perform("举报") }
+                if (item.can?.delete == true) {
+                    ActionItem(Icons.Rounded.DeleteOutline, "删除", enabled = !liking, destructive = true) { perform("删除") }
                 }
             }
         }

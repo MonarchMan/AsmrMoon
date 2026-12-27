@@ -8,6 +8,7 @@ import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
 import androidx.navigationevent.compose.rememberNavigationEventDispatcherOwner
 import androidx.compose.animation.*
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Transition
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.FastOutLinearInEasing
@@ -260,7 +261,7 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, inboxRequest: B
     }
     var tab by rememberSaveable { mutableIntStateOf(0) }
     // 消息页被讨论或详情覆盖时保留状态。关闭消息页或切换账号即释放原会话。
-    val inbox = if (ui.inbox) username?.let { user -> remember(user) { InboxSession(user) } } else null
+    val inbox = if (ui.inbox || ui.community) username?.let { user -> remember(user) { InboxSession(user) } } else null
     LaunchedEffect(inboxRequest, authBusy, username) {
         if (inboxRequest && !authBusy) {
             ui.navigation.cancel()
@@ -273,7 +274,7 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, inboxRequest: B
             ui.discussion = null
             // 从系统提醒再次进入时有新消息，主动刷新。普通返回不触发这个分支。
             inbox?.pages?.refresh()
-            ui.inbox = username != null
+            if (ui.community) inbox?.requestInbox = true else ui.inbox = username != null
             if (username == null) ui.message("请先登录后查看消息")
             consumed()
         }
@@ -374,12 +375,13 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, inboxRequest: B
     val playerOpen = playerMotion.animateFloat({
         if (targetState) tween(320, easing = LinearOutSlowInEasing) else tween(260, easing = FastOutLinearInEasing)
     }, label = "播放器展开") { if (it) 1f else 0f }
-    val overlay = ui.share?.let(Overlay::Share)
+    // 社区与独立消息页共用同一层。打开评论或详情时保留原页，返回时只移走上层。
+    val community = inbox?.let { if (ui.community) Overlay.Community(it) else Overlay.Inbox(it) }
+    val foreground = ui.share?.let(Overlay::Share)
         ?: ui.detail?.let(Overlay::Detail)
         ?: ui.discussion?.let(Overlay::Discussion)
         ?: ui.libraryPanel?.let(Overlay::Library)
-        ?: inbox?.let(Overlay::Inbox)
-        ?: Overlay.Community.takeIf { ui.community && username != null }
+    val overlay = foreground ?: community
     val activity = androidx.activity.compose.LocalActivity.current as dev.asmrmoon.MoonActivity
     val pip by activity.smallWindow
     val visibleVideo = full && playerTabs.currentPage == 1 && ui.actions == null && overlay == null && ui.panel == null && playback.videoReady && !audioOnly
@@ -389,11 +391,17 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, inboxRequest: B
         if (!pip) activity.prepareTaskPreview(current?.title?.takeIf { visibleVideo })
     }
     LaunchedEffect(full, videoItem, audioOnly) { if (!full || !videoItem || audioOnly) ui.fullscreenVideo = false }
-    val pages = updateTransition(overlay, label = "全屏页面")
-    val depth by pages.animateFloat({ tween(PageMillis, easing = LinearOutSlowInEasing) },
+    val communityPages = updateTransition<Overlay?>(community, label = "社区页面")
+    val communityDepth by communityPages.animateFloat({ tween(PageMillis, easing = LinearOutSlowInEasing) },
+        label = "社区景深") { if (it == null) 0f else 1f }
+    val pages = updateTransition<Overlay?>(foreground, label = "全屏页面")
+    val topDepth by pages.animateFloat({ tween(PageMillis, easing = LinearOutSlowInEasing) },
         label = "全屏景深") { if (it == null) 0f else 1f }
+    val depth = maxOf(topDepth, communityDepth)
+    val pageVisible = foreground != null || pages.currentState != null
+    val communityVisible = community != null || communityPages.currentState != null
     // NavHost 使用独立的返回分发器。详情可见或正在退场时，禁止下层目录消费同一次手势。
-    val browsing = !full && !playerMotion.currentState && overlay == null && pages.currentState == null &&
+    val browsing = !full && !playerMotion.currentState && !pageVisible && !communityVisible &&
         ui.actions == null && ui.panel == null
     // 最先注册兜底回调，让目录、弹层和播放器优先处理自己的返回。
     RootExitHandler(browsing && tab == 0 && root && !pip && ui.accessRequest == null, notices) {
@@ -401,15 +409,21 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, inboxRequest: B
     }
     val browseBack = rememberNavigationEventDispatcherOwner(enabled = browsing)
     BackHandler(browsing && tab != 0 && root) { switch(0) }
-    BackHandler((!full && playerMotion.currentState || overlay == null && pages.currentState != null) && ui.panel == null) { }
+    BackHandler((!full && playerMotion.currentState || foreground == null && pageVisible ||
+        community == null && communityVisible) && ui.panel == null) { }
     val playerBack = remember { mutableFloatStateOf(0f) }
+    val communityBack = remember { Animatable(0f) }
     val overlayBack = remember { Animatable(0f) }
     val detailDrag = remember { mutableFloatStateOf(0f) }
     val manualBack = androidx.compose.animation.core.animateFloatAsState(detailDrag.floatValue,
         if (detailDrag.floatValue == 0f) tween(150) else androidx.compose.animation.core.snap(), label = "详情返回")
-    LaunchedEffect(pages.currentState, overlay) {
-        if (pages.currentState == null && overlay == null) detailDrag.floatValue = 0f
+    LaunchedEffect(pageVisible) {
+        if (!pageVisible) {
+            detailDrag.floatValue = 0f
+            overlayBack.snapTo(0f)
+        }
     }
+    LaunchedEffect(communityVisible) { if (!communityVisible) communityBack.snapTo(0f) }
     val playerGesture = remember { Animatable(0f) }
     val openness = remember(playerOpen) { derivedStateOf { playerOpen.value * (1f - playerGesture.value) } }
     val playerDepth = remember(openness) { derivedStateOf { openness.value * (1f - playerBack.floatValue) } }
@@ -442,8 +456,9 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, inboxRequest: B
     val pageInsets = if (wide || theatre || pip) Modifier else Modifier.windowInsetsPadding(portraitInsets)
     Box(Modifier.fillMaxSize().background(backdrop).clipToBounds()) {
         CompositionLocalProvider(LocalContentColor provides colors.onBackground, LocalCoverMotion provides cover) {
-            Box(Modifier.fillMaxSize().pageDepth(hideWhenCovered = true) { depth * (1f - maxOf(overlayBack.value, manualBack.value)) }
-                .then(if (overlay != null) Modifier.clearAndSetSemantics { } else Modifier)) {
+            Box(Modifier.fillMaxSize().pageDepth(hideWhenCovered = true) {
+                maxOf(communityDepth * (1f - communityBack.value), topDepth * (1f - maxOf(overlayBack.value, manualBack.value)))
+            }.then(if (pageVisible || communityVisible) Modifier.clearAndSetSemantics { } else Modifier)) {
                 Column(Modifier.fillMaxSize().pageDepth(hideWhenCovered = true, shrink = false) { playerDepth.value }
                     .onPlaced { cover?.miniRoot = it }
                     .then(pageInsets)
@@ -536,42 +551,34 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, inboxRequest: B
                     }
                 }
                 if (current != null && cover != null) MovingDisc(current, cover)
-                LayerBackHandler(full && overlay == null && !theatre && !pip && ui.panel == null && ui.actions == null, playerGesture) { ui.expanded = false }
+                LayerBackHandler(full && !pageVisible && !communityVisible && !theatre && !pip && ui.panel == null && ui.actions == null, playerGesture) { ui.expanded = false }
 
                 ui.panel?.let { panel ->
                     if (full) PlayerTheme { PlayerSheet(shell, panel) } else PlayerSheet(shell, panel)
                 }
             }
-            LayerBackHandler(overlay != null && ui.actions == null, overlayBack) {
-                when (overlay) {
-                    Overlay.Community -> ui.community = false
-                    is Overlay.Inbox -> ui.inbox = false
+            // 返回进度仅作用于手势开始时的那一层。前景完全退场后，社区才重新接管返回。
+            LayerBackHandler(community != null && !pageVisible && ui.actions == null, communityBack) {
+                ui.community = false
+                ui.inbox = false
+            }
+            if (communityVisible) Box(Modifier.fillMaxSize().pageDepth(hideWhenCovered = true) {
+                topDepth * (1f - maxOf(overlayBack.value, manualBack.value))
+            }.then(if (pageVisible) Modifier.clearAndSetSemantics { } else Modifier)) {
+                communityPages.OverlayLayer(shell, username, community.takeUnless { pageVisible }, pageInsets,
+                    contentInsets, detailDrag) { communityBack.value }
+            }
+            LayerBackHandler(foreground != null && ui.actions == null, overlayBack) {
+                when (foreground) {
                     is Overlay.Detail -> ui.detail = null
                     is Overlay.Share -> ui.share = null
                     is Overlay.Library -> ui.libraryPanel = null
                     is Overlay.Discussion -> ui.discussion = null
-                    null -> Unit
+                    else -> Unit
                 }
             }
-            pages.AnimatedContent(transitionSpec = {
-                val enter = if (targetState == null) EnterTransition.None else
-                    slideInHorizontally(tween(PageMillis, easing = LinearOutSlowInEasing)) { it }
-                (enter togetherWith ExitTransition.None).using(null)
-            }) { page ->
-                if (page != null) {
-                    val distance by transition.animateFloat({ tween(PageMillis, easing = LinearOutSlowInEasing) },
-                        label = "全屏边界") { if (it == EnterExitState.Visible) 0f else 1f }
-                    val exiting = transition.targetState == EnterExitState.PostExit
-                    Box(Modifier.fillMaxSize().then(pageInsets).detailSwipe(page is Overlay.Detail && page == overlay, detailDrag) { ui.detail = null }
-                        .graphicsLayer {
-                        val back = maxOf(overlayBack.value, manualBack.value)
-                        translationX = size.width * (back + (1f - back) * if (exiting) distance else 0f)
-                    }.pageSurface { maxOf(distance, overlayBack.value, manualBack.value) }
-                        .windowInsetsPadding(contentInsets).imePadding()
-                        .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } }) {
-                        OverlayContent(page, shell, username, active = page == overlay)
-                    }
-                }
+            pages.OverlayLayer(shell, username, foreground, pageInsets, contentInsets, detailDrag) {
+                maxOf(overlayBack.value, manualBack.value)
             }
             val videoPlayer = playback.controller
             if ((theatre || pip) && videoPlayer != null) {
@@ -589,11 +596,38 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, inboxRequest: B
 
 private sealed interface Overlay {
     data class Inbox(val session: InboxSession) : Overlay
-    data object Community : Overlay
+    data class Community(val session: InboxSession) : Overlay
     data class Discussion(val path: String) : Overlay
     data class Library(val target: LibraryTarget) : Overlay
     data class Detail(val source: DetailSource) : Overlay
     data class Share(val link: dev.asmrmoon.domain.ShareLink) : Overlay
+}
+
+/** 各层独立维护位移和退场动画，只有最上层可见页面可以响应操作。 */
+@Composable
+private fun Transition<Overlay?>.OverlayLayer(shell: Shell, username: String?, current: Overlay?,
+    modifier: Modifier, contentInsets: WindowInsets, detailDrag: MutableFloatState, progress: () -> Float) {
+    AnimatedContent(transitionSpec = {
+        val enter = if (targetState == null) EnterTransition.None else
+            slideInHorizontally(tween(PageMillis, easing = LinearOutSlowInEasing)) { it }
+        (enter togetherWith ExitTransition.None).using(null)
+    }) { page ->
+        if (page != null) {
+            val distance by transition.animateFloat({ tween(PageMillis, easing = LinearOutSlowInEasing) },
+                label = "全屏边界") { if (it == EnterExitState.Visible) 0f else 1f }
+            val exiting = transition.targetState == EnterExitState.PostExit
+            Box(modifier.fillMaxSize()
+                .detailSwipe(page is Overlay.Detail && page == current, detailDrag) { shell.ui.detail = null }
+                .graphicsLayer {
+                    val back = progress()
+                    translationX = size.width * (back + (1f - back) * if (exiting) distance else 0f)
+                }.pageSurface { maxOf(distance, progress()) }
+                .windowInsetsPadding(contentInsets).imePadding()
+                .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } }) {
+                OverlayContent(page, shell, username, active = page == current)
+            }
+        }
+    }
 }
 
 @Composable
@@ -604,8 +638,8 @@ private fun OverlayContent(page: Overlay, shell: Shell, username: String?, activ
         is Overlay.Share -> key(page.link) {
             dev.asmrmoon.ui.share.ShareScreen(shell, page.link) { if (ui.share == page.link) ui.share = null }
         }
-        Overlay.Community -> if (username != null) key(username) {
-            Community(vm.chat, vm.inbox, { ui.inbox = true }, ui::openComments) { ui.community = false }
+        is Overlay.Community -> if (page.session.user == username) key(page.session) {
+            Community(shell, page.session, active, ui::openComments) { if (active) ui.community = false }
         }
         is Overlay.Inbox -> if (page.session.user == username) key(page.session) {
             InboxScreen(shell, page.session, visible = active)

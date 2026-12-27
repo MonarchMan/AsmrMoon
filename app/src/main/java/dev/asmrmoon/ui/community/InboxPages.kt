@@ -10,8 +10,11 @@ import dev.asmrmoon.data.repository.ReadTarget
 /** 每次翻页都创建独立请求。失败重试时即使游标相同，LaunchedEffect 也能再次执行。 */
 internal class InboxRequest(val cursor: String? = null)
 
-/** 只在当前账号打开消息页期间持有。返回消息页复用原视图，主动切换筛选才重新取第一页。 */
+/** 仅随当前账号的社区或独立消息入口存活。切换社区标签复用原列表，主动切换消息筛选才重新取第一页。 */
 internal class InboxSession(val user: String) {
+    /** 系统提醒只发起一次定位，社区的当前标签由横向分页器维护。 */
+    var requestInbox by mutableStateOf(false)
+    var saving by mutableStateOf(false)
     var pages by mutableStateOf(InboxPages(false))
         private set
 

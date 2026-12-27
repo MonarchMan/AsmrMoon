@@ -1,6 +1,9 @@
 package dev.asmrmoon.ui.community
 
 import android.text.Html
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.LocalFocusManager
@@ -9,11 +12,11 @@ import dev.asmrmoon.data.repository.notificationKinds
 import dev.asmrmoon.data.repository.validUser
 import dev.asmrmoon.data.repository.withNotificationPreferences
 import dev.asmrmoon.domain.resourceUrl
-import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import dev.asmrmoon.data.repository.chatImage
@@ -26,13 +29,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.google.gson.JsonObject
-import dev.asmrmoon.data.repository.CommentRepository
+import dev.asmrmoon.ui.navigation.Shell
 import dev.asmrmoon.data.repository.Discussion
 import dev.asmrmoon.data.repository.Feed
 import dev.asmrmoon.data.repository.communityFeeds
 import dev.asmrmoon.data.remote.SiteError
 import dev.asmrmoon.data.repository.rows
 import dev.asmrmoon.data.repository.text
+import dev.asmrmoon.ui.components.ChoiceMenu
 import dev.asmrmoon.ui.components.FormDialog
 import dev.asmrmoon.ui.components.FullPage
 import dev.asmrmoon.ui.components.NameText
@@ -68,9 +72,14 @@ private fun JsonObject.summary(): String {
 
 /** 用原始项目的标识定位操作，不从渲染后的评论内容反推地址。 */
 @Composable
-internal fun Community(chat: CommentRepository, inbox: InboxState, openInbox: () -> Unit,
+internal fun Community(shell: Shell, session: InboxSession, visible: Boolean,
     context: (String, Long) -> Unit, close: () -> Unit) {
+    val chat = shell.vm.chat
+    val pager = rememberPagerState(initialPage = 0) { 2 }
     var feed by rememberSaveable { mutableStateOf(Feed.MINE) }
+    val settings = feed != Feed.MINE
+    val showingInbox = !settings && pager.settledPage == 1
+    val feedActive = visible && !showingInbox
     var query by rememberSaveable { mutableStateOf("") }
     var rows by remember { mutableStateOf<List<JsonObject>>(emptyList()) }
     var cursor by remember { mutableStateOf<String?>(null) }
@@ -82,7 +91,7 @@ internal fun Community(chat: CommentRepository, inbox: InboxState, openInbox: ()
     var pending by remember { mutableStateOf<JsonObject?>(null) }
     var prefs by remember { mutableStateOf(emptyMap<String, Boolean>()) }
     var canDelete by remember { mutableStateOf(false) }
-    val unread by inbox.count.collectAsState()
+    val unread by shell.vm.inbox.count.collectAsState()
     var profile by remember(chat, retry) { mutableStateOf<Result<JsonObject>?>(null) }
     var recentDenied by remember(chat, retry) { mutableStateOf(false) }
     val feeds = remember(profile, recentDenied) { communityFeeds(profile?.getOrNull()?.takeUnless { recentDenied }) }
@@ -98,7 +107,12 @@ internal fun Community(chat: CommentRepository, inbox: InboxState, openInbox: ()
     }
     val identity = if (feed == Feed.PROFILE || feed == Feed.RECENT) profile else null
     // 2、关键字变化从第一页加载，输入期间合并请求，旧协程不能回填新结果。
-    LaunchedEffect(feed, cursor, retry, identity, query) {
+    // 从设置直接切到消息时推迟首次评论加载。开始后切换标签不打断分页，也不重复追加。
+    var started by remember(feed) { mutableStateOf(false) }
+    val deferComments = !started && showingInbox
+    LaunchedEffect(feed, cursor, retry, identity, query, deferComments) {
+        if (deferComments) return@LaunchedEffect
+        started = true
         busy = true
         if (feed == Feed.RECENT && feed !in feeds) {
             rows = emptyList()
@@ -137,10 +151,34 @@ internal fun Community(chat: CommentRepository, inbox: InboxState, openInbox: ()
     }
 
     var menu by remember { mutableStateOf(false) }
+    val focus = LocalFocusManager.current
+    var focused by remember { mutableStateOf(false) }
+    val canSwitch = visible && !writing && !session.saving && pending == null
     fun reset() { cursor = null; more = null; rows = emptyList(); prefs = emptyMap(); scroll.requestScrollToItem(0) }
     fun select(next: Feed) {
         menu = false
-        if (!writing && next != feed) { reset(); feed = next }
+        if (!canSwitch) return
+        focus.clearFocus()
+        focused = false
+        if (next == Feed.MINE || next == Feed.NOTICES) {
+            val page = if (next == Feed.NOTICES) 1 else 0
+            // 2.a、切换主标签只滚动分页器。从设置进入时直接定位，不让另一页闪现。
+            if (settings) {
+                pager.requestScrollToPage(page)
+                reset()
+                feed = Feed.MINE
+            } else scope.launch { pager.animateScrollToPage(page, animationSpec = tween(240)) }
+        } else if (next != feed) {
+            reset()
+            feed = next
+        }
+    }
+    // 2.b、从系统通知重新进入社区时，等待写入或确认结束，再消费一次定位请求。
+    LaunchedEffect(session.requestInbox, canSwitch) {
+        if (session.requestInbox && canSwitch) {
+            session.requestInbox = false
+            select(Feed.NOTICES)
+        }
     }
     fun save(action: suspend () -> Unit) {
         if (writing || busy) return
@@ -173,41 +211,43 @@ internal fun Community(chat: CommentRepository, inbox: InboxState, openInbox: ()
             }) { Text("确认") } })
     }
     // 4、横屏键盘弹出时让标题和标签暂时让位。输入框保持原组合位置，查询与焦点不丢失。
-    val focus = LocalFocusManager.current
-    var focused by remember { mutableStateOf(false) }
-    val typing = compactSearch(focused && feed == Feed.MINE)
+    LaunchedEffect(showingInbox, visible) {
+        if (showingInbox || !visible) {
+            if (focused) focus.clearFocus()
+            focused = false
+            menu = false
+        }
+    }
+    val typing = compactSearch(!showingInbox && focused && feed == Feed.MINE)
     FullPage(close, "我的社区", hideHeader = typing, actions = {
         Box {
-            TextButton({ menu = true }, enabled = !writing) { Text("社区设置") }
-            DropdownMenu(menu, { menu = false }) {
-                for (option in listOf(Feed.PROFILE, Feed.BLOCKS, Feed.EMAIL)) {
-                    DropdownMenuItem({ Text(if (option == Feed.PROFILE) "资料与站内通知" else option.title) }, { select(option) })
-                }
-                if (Feed.RECENT in feeds) {
-                    HorizontalDivider()
-                    DropdownMenuItem({ Text("管理 · 最近评论") }, { select(Feed.RECENT) })
-                }
+            TextButton({ menu = true }, enabled = canSwitch) { Text("社区设置") }
+            // 两个主标签都不占用设置菜单的选中态。身份变化时同步收回管理员入口与分隔线。
+            val options = remember(feeds) {
+                listOf(Feed.PROFILE, Feed.BLOCKS, Feed.EMAIL, Feed.RECENT).filter { it in feeds }
             }
+            ChoiceMenu("社区设置", menu, options, feed,
+                label = {
+                    when (it) {
+                        Feed.PROFILE -> "资料与站内通知"
+                        Feed.RECENT -> "管理 · 最近评论"
+                        else -> it.title
+                    }
+                }, onDismiss = { menu = false }, dividerBefore = Feed.RECENT, select = ::select)
         }
     }) {
-        Column {
-            if (!typing) FlowRow(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface, RoundedCornerShape(18.dp))
-                .padding(horizontal = 8.dp, vertical = 3.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                TextButton({ select(Feed.MINE) }, enabled = !writing, colors = ButtonDefaults.textButtonColors(
-                    containerColor = if (feed == Feed.MINE) MaterialTheme.colorScheme.surfaceVariant
-                        else MaterialTheme.colorScheme.surface)) { Text("我的评论") }
-                TextButton(openInbox, enabled = !writing) {
-                    Text(unread?.takeIf { it > 0 }?.let { "消息通知 · $it" } ?: "消息通知")
-                }
-            }
+        if (!typing) CommunityTabs(pager, settings, canSwitch, unread) {
+            select(if (it == 0) Feed.MINE else Feed.NOTICES)
+        }
+        val feedBody: @Composable () -> Unit = {
             if (feed == Feed.MINE) OutlinedTextField(query, { query = it; reset() },
                 Modifier.fillMaxWidth().padding(vertical = if (typing) 0.dp else 8.dp).onFocusChanged { focused = it.isFocused },
-                singleLine = true, enabled = !writing, keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                singleLine = true, enabled = !writing, readOnly = !feedActive, keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() }),
                 shape = RoundedCornerShape(16.dp), placeholder = { Text("搜索我的评论") })
             else Text(feed.title, Modifier.padding(vertical = 10.dp), style = MaterialTheme.typography.titleMedium)
             if (writing) LinearProgressIndicator(Modifier.fillMaxWidth())
-            RefreshArea(busy && cursor == null, { if (!writing) { cursor = null; retry++ } }) {
+            RefreshArea(busy && cursor == null, { if (feedActive && !writing) { cursor = null; retry++ } }) {
                 LazyColumn(Modifier.fillMaxSize(), state = scroll) {
                     error?.let { message -> item { RetryHint(message) } }
                     items(rows) { row ->
@@ -223,9 +263,9 @@ internal fun Community(chat: CommentRepository, inbox: InboxState, openInbox: ()
                         Row {
                             if (feed == Feed.BLOCKS && user?.text("kind") == "user" && validUser(user.text("uuid").orEmpty()))
                                 TextButton({ pending = row }, enabled = !writing && !busy) { Text("解除屏蔽") }
-                            if (page != null && id != null) TextButton({ context(page, id) }) { Text("查看原讨论") }
+                            if (page != null && id != null) TextButton({ context(page, id) }, enabled = feedActive) { Text("查看原讨论") }
                             if (feed == Feed.MINE && canDelete && id != null && comment.text("status") != "deleted")
-                                TextButton({ pending = row }, enabled = !writing && !busy) { Text("删除评论") }
+                                TextButton({ pending = row }, enabled = feedActive && !writing && !busy) { Text("删除评论") }
                         }
                         HorizontalDivider()
                     }
@@ -248,11 +288,18 @@ internal fun Community(chat: CommentRepository, inbox: InboxState, openInbox: ()
                         when {
                             busy -> if (cursor != null) LinearProgressIndicator()
                             error != null -> Unit
-                            more != null -> TextButton({ cursor = more }, enabled = !writing) { Text("加载更多") }
+                            more != null -> TextButton({ cursor = more }, enabled = feedActive && !writing) { Text("加载更多") }
                             rows.isEmpty() && prefs.isEmpty() -> Text("暂无记录", Modifier.padding(vertical = 14.dp))
                         }
                     }
                 }
+            }
+        }
+        if (settings) feedBody() else HorizontalPager(pager, Modifier.fillMaxSize(), userScrollEnabled = canSwitch) { page ->
+            // 5、预组装的邻页只作过渡。手势在消息页落定后才启动请求和开放读屏操作。
+            val active = visible && pager.settledPage == page
+            Column(Modifier.fillMaxSize().then(if (active) Modifier else Modifier.clearAndSetSemantics { })) {
+                if (page == 0) feedBody() else InboxScreen(shell, session, active, embedded = true)
             }
         }
     }
