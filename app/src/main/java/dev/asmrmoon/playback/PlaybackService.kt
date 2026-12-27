@@ -19,7 +19,6 @@ import androidx.media3.session.MediaSessionService
 import dev.asmrmoon.MainActivity
 import dev.asmrmoon.MoonApp
 import dev.asmrmoon.data.remote.SiteError
-import dev.asmrmoon.model.Mode
 import dev.asmrmoon.model.BufferDuration
 import dev.asmrmoon.model.isDeviceId
 import kotlinx.coroutines.flow.SharingStarted
@@ -137,6 +136,7 @@ class PlaybackService : MediaSessionService(), Player.Listener {
             setSmallIcon(dev.asmrmoon.R.drawable.ic_moon)
         })
         memory.restore(player)
+        memory.manager = QueueManager(app, player, scope)
         player.addListener(this)
         val openApp = PendingIntent.getActivity(
             this, 0, Intent(this, MainActivity::class.java).setAction(MainActivity.SHOW_PLAYER), PendingIntent.FLAG_IMMUTABLE,
@@ -148,8 +148,7 @@ class PlaybackService : MediaSessionService(), Player.Listener {
         scope.launch {
             app.preferences.options.collect {
                 if (player.currentMediaItem?.mediaId != PREVIEW_ID) {
-                    player.repeatMode = it.mode.mediaRepeatMode
-                    memory.applyOrder(player, it.mode == Mode.RANDOM)
+                    memory.manager?.configure(it.mode)
                 }
                 player.setPlaybackSpeed(it.speed)
             }
@@ -176,7 +175,7 @@ class PlaybackService : MediaSessionService(), Player.Listener {
         }
         scope.launch {
             // 进程若在索引提交和队列保存之间退出，只校验本次冷恢复的 ID。失效但仍在索引里的文件保留。
-            var restored = memory.savedQueue().paths.filter(::isDeviceId)
+            var restored = (memory.savedQueue().paths + memory.plan?.source?.ids.orEmpty()).distinct().filter(::isDeviceId)
             app.deviceIndex.collect { index ->
                 if (index != null && restored.isNotEmpty()) {
                     memory.removeDeviceItems(player, restored.filterNotTo(hashSetOf(), index::containsKey))
@@ -417,7 +416,8 @@ class PlaybackService : MediaSessionService(), Player.Listener {
             }
             val changed = playlistChanged
             playlistChanged = false
-            if (events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION)) memory.rewind.arrived(player)
+            if (memory.plan == null && events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION)) memory.rewind.arrived(player)
+            memory.manager?.changed()
             memory.save(player, changed || playlistChanged)
         }
     }
@@ -428,6 +428,7 @@ class PlaybackService : MediaSessionService(), Player.Listener {
         app.playbackPressure.value = 0
         memory.save(player)
         sample()
+        memory.manager = null
         tracker.close()
         scope.cancel()
         memory.opened.invalidate()

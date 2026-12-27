@@ -75,7 +75,7 @@ internal fun ListenScreen(shell: Shell, favorites: List<MediaEntry>, explore: ()
     }
     val active = shell.playback.path?.let(shell::resolve)?.takeUnless { it.unavailable }
     val authors = remember(recent, active) { recentAuthors(recent, active) }
-    // 首页只截取展示内容。点播时仍用完整的可播放历史建立队列。
+    // 首页只截取展示内容。点播历史单项不改变待播来源。
     val recentTiles = remember(recent) { recent.take(RECENT_LIMIT) }
     val list = rememberLazyListState()
     val compact by compactHeader(list)
@@ -138,7 +138,7 @@ internal fun ListenScreen(shell: Shell, favorites: List<MediaEntry>, explore: ()
                                 } else if (entry.path == active?.path) {
                                     // 打开当前作品时保留原队列和进度。
                                     shell.ui.expanded = true
-                                } else shell.start(entry, recent)
+                                } else shell.start(entry, listOf(entry), single = true)
                             }
                             val info: @Composable () -> Unit = {
                                 NameText(entry.title, fontSize = 14.sp, fontWeight = FontWeight.Medium)

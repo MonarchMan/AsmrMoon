@@ -23,7 +23,7 @@ import dev.asmrmoon.ui.components.isShortLandscape
 import dev.asmrmoon.ui.navigation.Shell
 
 /** 资料库按「全部、视频、音频」排列。显式映射目录的类型编号，避免把视频与音频颠倒。 */
-internal enum class LibraryMedia(val label: String, private val filter: Int) {
+internal enum class LibraryMedia(val label: String, val filter: Int) {
     ALL("全部", 0), VIDEO("视频", 2), AUDIO("音频", 1);
 
     /** 站点按全局顺序移动。即使筛选恰好命中了所有已加载作品，也不开放排序。 */

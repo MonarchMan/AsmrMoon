@@ -34,6 +34,7 @@ internal enum class MenuPlacement { BUTTON, CORNER, LONG_PRESS }
 internal enum class LibrarySection(val destination: FavoriteDestination? = null) {
     HISTORY, FAVORITES(FavoriteDestination.LOCAL), SITE(FavoriteDestination.SITE), SITE_UNFILTERED(FavoriteDestination.SITE)
 }
+internal val LocalQueuePage = staticCompositionLocalOf<dev.asmrmoon.playback.QueuePage?> { null }
 internal val LocalLibrarySection = staticCompositionLocalOf<LibrarySection?> { null }
 
 /** 每个条目持有独立锚点。同一作品出现在多个列表时，仅展开被操作的菜单。 */
@@ -41,6 +42,7 @@ internal val LocalLibrarySection = staticCompositionLocalOf<LibrarySection?> { n
 internal fun ResourceMenu(shell: Shell, item: MediaEntry, rows: List<MediaEntry>, cloud: Boolean = false,
     player: Boolean = false, placement: MenuPlacement = MenuPlacement.BUTTON, anchor: Any = remember(item.path) { Any() },
     localOnly: Boolean = false, onSelect: (() -> Unit)? = null, beforeOpen: () -> Unit = {}) {
+    val page = LocalQueuePage.current
     val ui = shell.ui
     val files by shell.vm.offline.collectAsStateWithLifecycle()
     val saved = files[item.path]
@@ -88,21 +90,7 @@ internal fun ResourceMenu(shell: Shell, item: MediaEntry, rows: List<MediaEntry>
             if (item.kind != MediaType.FOLDER && !item.unavailable) {
                 ActionItem(Icons.AutoMirrored.Rounded.PlaylistAdd, "加入队列") {
                     close()
-                    shell.access(item) { ui.message(when {
-                        shell.playback.controller == null -> "正在连接播放服务"
-                        shell.vm.player.append(item, localOnly) -> "已添加到播放队列"
-                        else -> "已在播放队列中"
-                    }) }
-                }
-                // 当前作品不能插入自身之后，其他已排队的作品可直接提前。
-                if (item.path != shell.playback.path) ActionItem(Icons.Rounded.SkipNext, "下一首播放") {
-                    close()
-                    shell.access(item) { ui.message(when {
-                        shell.playback.controller == null -> "正在连接播放服务"
-                        !shell.vm.player.playNext(item, localOnly) -> "已在播放队列中"
-                        shell.playback.path == null -> "已添加到播放队列"
-                        else -> "已设为下一首"
-                    }) }
+                    shell.access(item) { ui.message(shell.vm.player.append(item, localOnly).message()) }
                 }
                 ActionItem(Icons.Rounded.LibraryAdd, "加入歌单") {
                     close()
@@ -113,7 +101,7 @@ internal fun ResourceMenu(shell: Shell, item: MediaEntry, rows: List<MediaEntry>
             if (section == LibrarySection.HISTORY) {
                 if (!item.unavailable) ActionItem(Icons.Rounded.Replay, "从头播放") {
                     close()
-                    shell.start(item, rows, fromStart = true)
+                    shell.start(item, rows, fromStart = true, single = true)
                 }
                 ActionItem(Icons.Rounded.History, "移除记录") {
                     close()
@@ -123,7 +111,7 @@ internal fun ResourceMenu(shell: Shell, item: MediaEntry, rows: List<MediaEntry>
             }
             ActionItem(Icons.Rounded.Info, "详情") {
                 close()
-                if (player) ui.selectPlayerTab(0) else shell.details(item, rows, section, localOnly)
+                if (player) ui.selectPlayerTab(0) else shell.details(item, rows, section, localOnly, page)
             }
             val device = item.origin == MediaOrigin.DEVICE
             val target = if (device) FavoriteDestination.LOCAL else section?.destination

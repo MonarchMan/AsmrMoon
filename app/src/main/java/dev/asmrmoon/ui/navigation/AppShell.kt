@@ -90,7 +90,7 @@ internal enum class Panel(val title: String) {
 
 /** 详情在独立图层展开。保留入口及原始顺序，收藏状态仍由实时列表提供。 */
 internal data class DetailSource(val entry: MediaEntry, val rows: List<MediaEntry>, val section: LibrarySection?,
-    val localOnly: Boolean) {
+    val localOnly: Boolean, val page: dev.asmrmoon.playback.QueuePage?) {
     val cloud get() = section?.destination == FavoriteDestination.SITE
 }
 /** 索引尚未就绪时等待。移除后仅收藏保留类型，历史和歌单的占位不能作为音频参与筛选。 */
@@ -143,14 +143,16 @@ internal class Shell(val vm: MoonViewModel, val nav: NavHostController, val play
                     local.takeIf { destination == FavoriteDestination.BOTH })
         }
     }
-    fun details(entry: MediaEntry, rows: List<MediaEntry>, section: LibrarySection? = null, localOnly: Boolean = false) {
-        ui.detail = DetailSource(entry, rows, section, localOnly)
+    fun details(entry: MediaEntry, rows: List<MediaEntry>, section: LibrarySection? = null, localOnly: Boolean = false,
+        page: dev.asmrmoon.playback.QueuePage? = null) {
+        ui.detail = DetailSource(entry, rows, section, localOnly, page)
     }
-    fun start(entry: MediaEntry, rows: List<MediaEntry>, fromStart: Boolean = false) = access(entry) {
+    fun start(entry: MediaEntry, rows: List<MediaEntry>, fromStart: Boolean = false, single: Boolean = false,
+        page: dev.asmrmoon.playback.QueuePage? = null) = access(entry) {
         if (playback.controller == null) { ui.message("正在连接播放服务"); return@access }
         ui.thumbnail = entry
-        vm.player.play(entry, rows.filter { it.restriction == null || (it.restriction.reason == "password" && it.path in vm.unlocked.value) },
-            fromStart = fromStart)
+        vm.player.play(entry, if (single) listOf(entry) else rows.filter { it.restriction == null || (it.restriction.reason == "password" && it.path in vm.unlocked.value) },
+            fromStart = fromStart, single = single, page = page)
         ui.expanded = true
     }
     /** 本地入口仅构建离线队列，失效后也不自动消耗流量。 */
@@ -607,7 +609,8 @@ private fun OverlayContent(page: Overlay, shell: Shell, username: String?, activ
             fun close() { ui.detail = null }
             Details(item, shell, ::close, { close(); shell.folder(it) }, {
                 close()
-                if (localOnly) shell.local(item, rows) else shell.start(item, rows)
+                if (localOnly) shell.local(item, rows) else shell.start(item, rows,
+                    single = section == LibrarySection.HISTORY, page = page.source.page)
             }, { close(); if (username == null) shell.account() else vm.library.site.inspect(item, knownSite) },
                 { close(); ui.discussion = item.path },
                 if (section == LibrarySection.SITE_UNFILTERED && site.canReorder(rows, vm.library.site.author)) ({ step ->

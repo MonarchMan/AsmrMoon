@@ -79,14 +79,13 @@ internal class PlayerState(private val app: MoonApp, private val scope: Coroutin
     fun setSleepFade(enabled: Boolean) = app.memory.setSleepFade(enabled)
     fun audioOnly(path: String) = app.memory.audioOnly(path)
     fun setAudioOnly(path: String, enabled: Boolean) = app.memory.setAudioOnly(path, enabled)
-    fun append(entry: MediaEntry, localOnly: Boolean) = connection.append(entry, localOnly)
-    fun appendAll(items: List<MediaEntry>) = connection.appendAll(items)
-    fun playNext(entry: MediaEntry, localOnly: Boolean) = connection.playNext(entry, localOnly)
+    fun append(entry: MediaEntry, localOnly: Boolean) = connection.add(listOf(entry), localOnly)
+    fun appendAll(items: List<MediaEntry>) = connection.add(items)
     fun move(current: String?, path: String, anchor: String, down: Boolean) =
         connection.move(current, path, anchor, down)
     fun select(path: String) = connection.select(path)
     fun replay(path: String) = connection.replay(path)
-    fun playlist(queue: List<String>) = app.memory.rewind.playlist(queue)
+    fun playlist(queue: List<String>) = app.memory.plan?.paths ?: app.memory.rewind.playlist(queue).drop(playback.value.index.coerceAtLeast(0)).take(30)
     fun previous() {
         val state = playback.value
         if (state.previousPlayed != null) replay(state.previousPlayed) else jump(state.previous)
@@ -94,11 +93,12 @@ internal class PlayerState(private val app: MoonApp, private val scope: Coroutin
     fun remove(path: String) = connection.remove(path)
     /** 仅在主动移除索引成功后调用，刷新发现暂时失效的文件仍保留在队列中。 */
     fun removeDeviceItems(ids: Set<String>) = connection.removeDeviceItems(ids)
-    fun restore(path: String, index: Int) = connection.restore(path, index)
+    fun restore(path: String) = connection.restore(path)
     fun jump(index: Int) = connection.jump(index)
 
-    fun play(entry: MediaEntry, rows: List<MediaEntry>, localOnly: Boolean = false, fromStart: Boolean = false) =
-        connection.start(entry, rows, localOnly, fromStart)
+    fun play(entry: MediaEntry, rows: List<MediaEntry>, localOnly: Boolean = false, fromStart: Boolean = false,
+        single: Boolean = false, page: dev.asmrmoon.playback.QueuePage? = null) =
+        connection.start(entry, rows, localOnly, fromStart, single, page)
 
     fun cycleMode() {
         scope.launch { app.preferences.cycleMode() }

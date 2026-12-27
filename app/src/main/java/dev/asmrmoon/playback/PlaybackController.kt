@@ -7,7 +7,6 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import dev.asmrmoon.MoonApp
 import dev.asmrmoon.model.MediaEntry
-import dev.asmrmoon.model.isDeviceId
 import java.util.concurrent.ExecutionException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -71,89 +70,20 @@ class PlaybackController(private val app: MoonApp) : Player.Listener {
         )
     }
 
-    /** 仅取进程内索引，冷启动尚未读完的标题由播放服务补齐。 */
-    private fun item(path: String, localOnly: Boolean = false) =
-        queueItem(path, localOnly, if (isDeviceId(path)) app.deviceIndex.value?.get(path) else null)
-
-    fun start(entry: MediaEntry, rows: List<MediaEntry>, localOnly: Boolean = false, fromStart: Boolean = false) {
-        val player = state.value.controller ?: return
-        val paths = queuePaths(rows)
-        val index = paths.indexOf(entry.path)
-        if (index < 0) return
-        // 相同队列沿用缓冲、随机顺序与本曲进度，重新点播暂停项只恢复播放。
-        val revision = if (isDeviceId(entry.path)) app.deviceRevision(entry.path) else app.downloads.files.value[entry.path]?.uri
-        if (!fromStart && app.memory.matches(paths, state.value.queue, localOnly) && player.playerError == null &&
-            app.memory.opened.unchanged(entry.path, revision)) {
-            val actual = player.slot(entry.path)
-            if (actual >= 0) { jump(actual); return }
-        }
-        val position = if (fromStart) 0L
-        else if (player.currentMediaItem?.mediaId == entry.path && !app.memory.finished(player)) {
-            player.currentPosition
-        } else app.memory.position(entry.path)
-        removed = null
-        app.memory.rewind.clear()
-        val order = app.memory.newOrder(paths, entry.path)
-        player.setMediaItems(order.map { item(it, localOnly) }, order.indexOf(entry.path), position)
-        player.prepare()
-        player.play()
+    /** 服务持有唯一排程，连续点击不会用控制器尚未更新的副本覆盖前一次操作。 */
+    internal fun start(entry: MediaEntry, rows: List<MediaEntry>, localOnly: Boolean = false,
+        fromStart: Boolean = false, single: Boolean = false, page: QueuePage? = null) {
+        if (state.value.controller == null) return
+        app.memory.manager?.start(entry.path, if (single) listOf(entry.path) else queuePaths(rows),
+            localOnly, fromStart, single, page)
     }
 
-    /** 追加逻辑路径，空队列只建立时间线，已有会话保留播放状态与当前位置。 */
-    fun append(entry: MediaEntry, localOnly: Boolean): Boolean {
-        if (!localOnly) return appendAll(listOf(entry)) > 0
-        val player = state.value.controller ?: return false
-        val index = player.slot(entry.path)
-        if (index >= 0) {
-            requireOffline(player, index, entry.path)
-            return false
-        }
-        if (player.mediaItemCount == 0) player.pause()
-        player.addMediaItem(item(entry.path, true))
-        return true
-    }
+    internal fun add(items: List<MediaEntry>, localOnly: Boolean = false): QueueAddition =
+        app.memory.manager?.takeIf { state.value.controller != null }?.add(queuePaths(items), localOnly)
+            ?: QueueAddition(0, connected = false)
 
-    /** 同路径去重只收紧来源约束。替换正在播放的来源时保留位置和暂停意图。 */
-    private fun requireOffline(player: Player, index: Int, path: String) {
-        if (app.memory.localOnly(path)) return
-        val position = player.currentPosition.takeIf { index == player.currentMediaItemIndex }
-        player.replaceMediaItem(index, item(path, true))
-        if (position != null) player.seekTo(index, position)
-    }
-
-    /** 依照屏幕顺序一次追加，不重复加入已有条目或改变当前曲目。 */
-    fun appendAll(items: List<MediaEntry>): Int {
-        val player = state.value.controller ?: return 0
-        val existing = (0 until player.mediaItemCount).mapTo(hashSetOf()) { player.getMediaItemAt(it).mediaId }
-        val paths = queuePaths(items).filterNot(existing::contains)
-        if (paths.isEmpty()) return 0
-        if (player.mediaItemCount == 0) player.pause()
-        player.addMediaItems(paths.map { item(it) })
-        return paths.size
-    }
-
-    /** 移动已有条目或插入新作品，不打断当前播放或丢弃原离线来源。 */
-    fun playNext(entry: MediaEntry, localOnly: Boolean): Boolean {
-        val player = state.value.controller ?: return false
-        if (player.mediaItemCount == 0) return append(entry, localOnly)
-        val current = player.currentMediaItemIndex
-        val from = player.slot(entry.path)
-        if (localOnly && from >= 0) requireOffline(player, from, entry.path)
-        if (current == from) return false
-        val target = nextSlot(current, from)
-        if (from < 0) player.addMediaItem(target, item(entry.path, localOnly))
-        else if (from != target) player.moveMediaItem(from, target)
-        return true
-    }
-
-    /** 待播窗口可能绕过队尾，按两端标识和拖动方向定位真实槽位。 */
     fun move(current: String?, path: String, anchor: String, down: Boolean) {
-        val player = state.value.controller ?: return
-        if (current != player.currentMediaItem?.mediaId || path == current || anchor == current) return
-        val from = player.slot(path)
-        val target = player.slot(anchor)
-        if (from < 0 || target < 0 || from == target) return
-        player.moveMediaItem(from, queueMoveTarget(from, target, down))
+        app.memory.manager?.move(current, path, anchor, down)
     }
 
     /** 点历史行时从断点回听。原作品仍是下一首，跨目录也不用切换整份播放列表。 */
@@ -168,32 +98,17 @@ class PlaybackController(private val app: MoonApp) : Player.Listener {
         jump(player.slot(path))
     }
 
-    private var removed: MediaItem? = null
-
     /** 撤销不能找回已从本机索引主动移除的文件，批量删减交给服务处理。 */
     internal fun removeDeviceItems(ids: Set<String>) {
         if (ids.isEmpty()) return
-        if (removed?.mediaId?.let(ids::contains) == true) removed = null
         val pending = app.memory.removedDeviceItems
         pending.value = pending.value + ids
     }
 
     /** 撤销只针对本轮最后移出的条目。 */
-    fun remove(path: String) {
-        val player = state.value.controller ?: return
-        val index = player.slot(path)
-        if (index < 0 || index == player.currentMediaItemIndex) return
-        // MediaController 跨会话读取的 MediaItem 可能不含 localConfiguration。
-        removed = item(path, app.memory.localOnly(path))
-        player.removeMediaItem(index)
-    }
+    fun remove(path: String) { app.memory.manager?.remove(path) }
 
-    fun restore(path: String, index: Int) {
-        val player = state.value.controller ?: return
-        val item = removed?.takeIf { it.mediaId == path } ?: return
-        removed = null
-        if (player.slot(path) < 0) player.addMediaItem(index.coerceIn(0, player.mediaItemCount), item)
-    }
+    fun restore(path: String) { app.memory.manager?.restore(path) }
 
     fun jump(index: Int) {
         val player = state.value.controller ?: return

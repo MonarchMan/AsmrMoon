@@ -70,6 +70,7 @@ class NavigationSmoke : Instrumentation() {
                 "listen-preview" -> app.withListenPreview(::listenPreview)
                 "listen-press" -> app.withListenPreview { listenPress(app) }
                 "queue-window" -> queueWindow(app)
+                "queue-dynamic", "queue-resume" -> queueDynamic(app, stage == "queue-resume")
                 "queue-rewind" -> queueRewind(app)
                 "queue-restore" -> queueRewind(app, restore = true)
                 "detail-retry" -> detailRetry(app)
@@ -348,6 +349,52 @@ class NavigationSmoke : Instrumentation() {
         done.delete()
     }
 
+    /** 读取真实系统时间线，检查大目录、补页、连续插入和进程恢复。 */
+    private fun queueDynamic(app: SmokeApp, restore: Boolean) {
+        launchFixture()
+        withController(keepQueue = true) { player ->
+            val paths = (1..1000).map { "/samples/track-$it.wav" }
+            val x = "/other/X.wav"
+            val y = "/other/Y.wav"
+            val z = "/other/Z.wav"
+            val expected = listOf(z, y, x) + paths.drop(20).take(27)
+            fun queue() = List(player.mediaItemCount) { player.getMediaItemAt(it).mediaId }
+            if (restore) {
+                awaitPlayer("冷启动恢复手动次序，暂停且不取流") {
+                    !player.playWhenReady && queue() == expected && app.downloadsRead.get() == 0
+                }
+                runOnMainSync { check(app.insertQueue(listOf(x, y)) == 0) }
+                return@withController
+            }
+            // 1、低水位续页，失败恢复后不带入错类型或重复项。
+            runOnMainSync { app.playQueue(paths.take(4), paged = true) }
+            awaitPlayer("续页断网后恢复、类型筛选和去重") {
+                app.pageReads.get() >= 2 && queue() == paths.take(4) + "/分页/跨页.wav"
+            }
+            // 2、1000 首来源实际只向系统发送 30 项。
+            runOnMainSync { app.playQueue(paths) }
+            awaitPlayer("服务限制实际时间线") { queue() == paths.take(30) && player.isPlaying }
+            runOnMainSync { player.seekTo(19, 0) }
+            awaitPlayer("低水位补足 29 首") { queue() == paths.drop(19).take(30) && player.currentMediaItemIndex == 0 }
+            runOnMainSync {
+                check(app.insertQueue(listOf(x)) == 1)
+                check(app.insertQueue(listOf(y)) == 1)
+            }
+            awaitPlayer("后加入的 Y 优先，当前作品不变") {
+                queue() == listOf(paths[19]) + expected.drop(1) && player.isPlaying
+            }
+            runOnMainSync { app.editQueue(x, y) }
+            awaitPlayer("调序、移除和撤销") { queue().take(3) == listOf(paths[19], x, y) }
+            runOnMainSync { app.editQueue(y, x); app.playQueue(listOf(z), single = true) }
+            awaitPlayer("单条历史不替换原有待播") { queue() == expected && player.isPlaying }
+            runOnMainSync { player.pause() }
+            awaitPlayer("已持久化手动队列") {
+                val prefs = app.getSharedPreferences("queue", android.content.Context.MODE_PRIVATE)
+                prefs.getString("current", null) == z && prefs.getString("window", null)?.contains("Y.wav") == true
+            }
+        }
+    }
+
     /** 只改动无网络权限的验收包。先验证落盘边界，再由真实播放服务驱动队列历史。 */
     private fun queueWindow(app: SmokeApp) {
         // 1、验证淘汰、冷读和本次标识隔离。避免一次验收遗留的数据混入下一次断言。
@@ -367,17 +414,17 @@ class NavigationSmoke : Instrumentation() {
         history.clearRecent()
         check(history.sessionRecent.value.isEmpty() && HistoryRepository(app).recent.value.isEmpty())
 
-        // 2、超过待播窗口的条目仍在 Media3 时间线中。预置暂停队列不计入历史。
+        // 2、预置暂停项不计入历史。后续通过真实排程点播长列表。
         launchFixture()
         withController(keepQueue = true) { player ->
             val paths = ('A'..'F').map { "/samples/$it.wav" } + (1..35).map { "/samples/待播-$it.wav" }
             runOnMainSync {
                 player.pause()
-                player.setMediaItems(paths.map { queueItem(it) }, 0, 0L)
+                player.setMediaItem(queueItem(paths.first()))
                 player.prepare()
             }
             awaitPlayer("静音队列准备就绪且没有播放历史") {
-                player.mediaItemCount == paths.size && player.duration > 0 && !player.playWhenReady &&
+                player.mediaItemCount == 1 && player.duration > 0 && !player.playWhenReady &&
                     history.sessionRecent.value.isEmpty()
             }
             // 3、A → B → C → A → D。等到实际起播并写入后再切歌，避免仅检验控制器的乐观状态。
@@ -385,15 +432,15 @@ class NavigationSmoke : Instrumentation() {
             for (index in listOf(0, 1, 2, 0, 3)) {
                 val path = paths[index]
                 order = listOf(path) + (order - path)
-                runOnMainSync { player.seekTo(index, 0L); player.play() }
+                runOnMainSync { app.playQueue(paths, index) }
                 awaitPlayer("等待第 ${index + 1} 首静音样本起播并核对历史顺序") {
                     player.currentMediaItem?.mediaId == path && player.isPlaying && player.currentPosition > 0L &&
                         history.sessionRecent.value == order && history.recent.value == order
                 }
             }
             runOnMainSync { player.pause() }
-            awaitPlayer("保留完整时间线并暂停在 D") {
-                !player.isPlaying && player.currentMediaItemIndex == 3 && player.mediaItemCount == paths.size
+            awaitPlayer("保留实际窗口并暂停在 D") {
+                !player.isPlaying && player.currentMediaItemIndex == 0 && player.mediaItemCount == 30
             }
             tap("我的")
             tap("播放队列")
@@ -409,10 +456,11 @@ class NavigationSmoke : Instrumentation() {
         val queue = listOf("/新目录/前一条.wav", "/新目录/当前.wav", "/新目录/下一条.wav")
         launchFixture()
         withController(keepQueue = true) { player ->
+            val expected = queue.drop(1) + queue.first()
             fun paths() = List(player.mediaItemCount) { player.getMediaItemAt(it).mediaId }
             if (restore) {
                 awaitPlayer("冷恢复排除临时回听项，并保留上一进程的永久历史") {
-                    paths() == queue && player.currentMediaItemIndex == 1 && !player.playWhenReady &&
+                    paths() == expected && player.currentMediaItemIndex == 0 && !player.playWhenReady &&
                         app.history.sessionRecent.value.isEmpty() && app.history.recent.value.firstOrNull() == guest
                 }
                 return@withController
@@ -423,7 +471,7 @@ class NavigationSmoke : Instrumentation() {
                 player.play()
             }
             awaitPlayer("播过另一目录的作品") { player.isPlaying && app.history.sessionRecent.value == listOf(guest) }
-            runOnMainSync { player.setMediaItems(queue.map { queueItem(it) }, 1, 0L) }
+            runOnMainSync { app.playQueue(queue, 1) }
             awaitPlayer("新目录中间项实际起播") {
                 player.isPlaying && app.history.sessionRecent.value == listOf(queue[1], guest)
             }
@@ -436,7 +484,7 @@ class NavigationSmoke : Instrumentation() {
                 if (attempt == 0) {
                     runOnMainSync { player.seekToNextMediaItem() }
                     awaitPlayer("系统下一首按回听路线前进并归还临时项") {
-                        player.isPlaying && paths() == queue && player.currentMediaItemIndex == 1 &&
+                        player.isPlaying && paths() == expected && player.currentMediaItemIndex == 0 &&
                             app.history.sessionRecent.value.firstOrNull() == queue[1]
                     }
                 }
@@ -499,7 +547,7 @@ class NavigationSmoke : Instrumentation() {
                 }
                 awaitPlayer("重置为在线队列") { !app.localQueue() }
                 tap("更多操作")
-                tap("下一首播放")
+                tap("加入队列")
                 awaitPlayer("同路径插队保留离线约束") { player.mediaItemCount == 2 && app.localQueue() }
                 runOnMainSync { player.removeMediaItem(0); player.prepare(); player.play() }
                 awaitPlayer("打开本机短样本") { player.isPlaying && player.duration == 30000L && app.source() == true && app.pressure() == 0 }

@@ -39,6 +39,19 @@ class SmokeApp : MoonApp() {
     fun removeSample() = runBlocking {
         library.offline().find(samplePath)?.let { library.offline().remove(it) }
     }
+    /** 使用与正常页面相同的服务入口。验收进程没有联网权限，分页首请求故意失败。 */
+    val pageReads = AtomicInteger()
+    fun playQueue(paths: List<String>, index: Int = 0, single: Boolean = false, paged: Boolean = false) {
+        checkNotNull(memory.manager).start(paths[index], paths, false, true, single,
+            if (paged) dev.asmrmoon.playback.QueuePage(2, 1, "/分页") else null)
+    }
+    fun insertQueue(paths: List<String>) = checkNotNull(memory.manager).add(paths, false).added
+    fun editQueue(id: String, anchor: String) {
+        val manager = checkNotNull(memory.manager)
+        manager.move(memory.plan?.current, id, anchor, false)
+        manager.remove(id)
+        manager.restore(id)
+    }
     fun localQueue() = memory.localOnly(samplePath)
     fun source() = memory.opened.local.value[samplePath]
     fun pressure() = playbackPressure.value
@@ -256,6 +269,10 @@ class SmokeApp : MoonApp() {
                     request.body?.writeTo(buffer)
                     when (JSONObject(buffer.readUtf8()).optString("path")) {
                         "/" -> """{"content":[{"name":"回归目录","is_dir":true}],"total":1}"""
+                        "/分页" -> {
+                            if (pageReads.incrementAndGet() == 1) throw IOException("模拟续页断网")
+                            """{"content":[{"name":"跨页.wav"},{"name":"视频.mp4"},{"name":"跨页.wav"}],"total":43}"""
+                        }
                         "/回归目录" -> """{"content":[{"name":"夜风.mp3"},{"name":"细雨.mp3"},{"name":"说明.txt"},{"name":"样图.png"}],"total":4}"""
                         else -> """{"content":[],"total":0}"""
                     }

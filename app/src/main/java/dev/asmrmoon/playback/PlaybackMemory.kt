@@ -69,7 +69,9 @@ class PlaybackMemory(context: Context) {
     internal val rewind = QueueRewind()
     private var original = storedStrings(prefs.getString("originalOrder", null))?.mediaPaths()
     private data class Order(val paths: List<String>, val offline: Set<String>, val original: List<String>?)
-    private data class Snapshot(val order: Order, val path: String?)
+    internal var manager: QueueManager? = null
+    internal var plan: QueuePlan? = null
+    private data class Snapshot(val order: Order, val path: String?, val plan: QueuePlan? = null)
     /** 服务尚未连接时暂存本次移除。时间线只能由持有播放器的服务在主线程上修改。 */
     internal val removedDeviceItems = MutableStateFlow<Set<String>>(emptySet())
     @Volatile private var latest: Snapshot? = null
@@ -78,9 +80,14 @@ class PlaybackMemory(context: Context) {
         // PlaybackMemory 与进程同寿命。顺序写入不可变快照，连续拖动时只保留最后一次待写结果。
         CoroutineScope(Dispatchers.IO).launch {
             var saved: Order? = null
+            var prior: QueuePlan? = null
             for (snapshot in snapshots) {
                 prefs.edit {
                     putString("current", snapshot.path)
+                    if (saved == null || prior?.source !== snapshot.plan?.source)
+                        putString("source", snapshot.plan?.source?.encode())
+                    if (saved == null || prior !== snapshot.plan)
+                        putString("window", snapshot.plan?.encode())
                     if (saved != snapshot.order) {
                         putStringSet("localOnly", snapshot.order.offline)
                         putString("originalOrder", snapshot.order.original?.let { JSONArray(it).toString() })
@@ -88,14 +95,13 @@ class PlaybackMemory(context: Context) {
                     }
                 }
                 saved = snapshot.order
+                prior = snapshot.plan
             }
         }
     }
-    internal val randomOrder get() = original != null
+    internal val randomOrder get() = plan?.random ?: (original != null)
     /** 纯离线队列不能作为在线点播队列复用，整个队列只读取一次来源集合。 */
     private fun offlinePaths() = latest?.order?.offline ?: prefs.getStringSet("localOnly", emptySet()).orEmpty()
-    internal fun matches(paths: List<String>, live: List<String>, localOnly: Boolean) =
-        sameQueue(paths, live, original) && sameConstraints(paths, offlinePaths(), localOnly)
     internal fun localOnly(path: String) = isDeviceId(path) || path in offlinePaths()
 
     /** 预览期间普通队列由快照持有，退出时仅恢复仍保留的媒体。 */
@@ -106,6 +112,11 @@ class PlaybackMemory(context: Context) {
     /** 进程内快照对应真实播放器，写盘前去掉回听临时项，避免异常退出后污染原队列和来源策略。 */
     private fun publish(snapshot: Snapshot) {
         latest = snapshot
+        val base = snapshot.plan
+        if (base != null) {
+            snapshots.trySend(Snapshot(Order(base.paths, base.offline, null), base.current, base))
+            return
+        }
         if (rewind.steps.value.isEmpty()) {
             snapshots.trySend(snapshot)
             return
@@ -130,6 +141,8 @@ class PlaybackMemory(context: Context) {
         val current = before.path ?: return
         val remaining = remainingQueue(before.order.paths, current, removed)
         original = original?.filterNot(removed::contains)
+        plan = plan?.prune(removed)
+        if (before.plan != plan) publish(before.copy(plan = plan))
         if (remaining.paths.size == before.order.paths.size && original == before.order.original) return
         if (current in removed) timer.compareAndSet(SleepTimer.EndOfTrack, SleepTimer.Off)
         if (!previewing) {
@@ -155,14 +168,14 @@ class PlaybackMemory(context: Context) {
             }
         }
         val order = Order(remaining.paths, before.order.offline - removed, original)
-        publish(Snapshot(order, remaining.current))
+        publish(Snapshot(order, remaining.current, plan))
     }
 
-    /** 新队列替换旧队列时记录来源顺序，避免操作当前队列影响原始目录。 */
-    internal fun newOrder(paths: List<String>, current: String): List<String> {
-        if (!randomOrder) return paths
-        original = paths
-        return randomized(paths, current)
+    /** 系统明确清空时间线后同步取消来源和手动标记。保留历史与单项断点。 */
+    internal fun clearQueue() {
+        original = null
+        plan = null
+        publish(Snapshot(Order(emptyList(), emptySet(), null), null))
     }
 
     /** 仅替换当前作品前后的内容，不重新准备正在播放的数据源，保留离线约束。 */
@@ -239,9 +252,9 @@ class PlaybackMemory(context: Context) {
                     if (item.localConfiguration?.uri?.authority == "offline") offline.add(item.mediaId)
                     item.mediaId
                 }
-                Order(paths, offline, original)
+                Order(paths, offline, original.takeIf { plan == null })
             }
-            val snapshot = Snapshot(order, path)
+            val snapshot = Snapshot(order, path, plan)
             if (snapshot != last) publish(snapshot)
         }
         if (player.playbackState == Player.STATE_ENDED) finish(path)
@@ -256,7 +269,12 @@ class PlaybackMemory(context: Context) {
         val index = paths.indexOf(path).coerceAtLeast(0)
         val offline = offlinePaths().intersect(paths.toSet())
         // 服务重建优先使用尚未写盘的快照。仅恢复时间线，用户主动播放前不发起请求。
-        latest = Snapshot(Order(paths, offline, original), paths[index])
-        player.setMediaItems(paths.map { queueItem(it, it in offline) }, index, position(paths[index]))
+val base = latest?.plan ?: restorePlan(paths, index, offline, original,
+            prefs.getString("source", null), prefs.getString("window", null))
+        plan = base
+        original = null
+        rewind.clear()
+        publish(Snapshot(Order(base.paths, base.offline, null), base.current, base))
+        player.setMediaItems(base.paths.map { queueItem(it, it in base.offline) }, 0, position(base.current))
     }
 }

@@ -5,7 +5,7 @@ import dev.asmrmoon.model.Mode
 internal const val QUEUE_HISTORY_LIMIT = 20
 private const val QUEUE_WINDOW_LIMIT = 50
 // 预留当前作品的一行。历史未满时也不增加待播配额。
-private const val UPCOMING_LIMIT = QUEUE_WINDOW_LIMIT - QUEUE_HISTORY_LIMIT - 1
+internal const val UPCOMING_LIMIT = QUEUE_WINDOW_LIMIT - QUEUE_HISTORY_LIMIT - 1
 
 /** 历史按时间从旧到新排列，待播按 Media3 实际前进方向排列。两侧都不含当前项。 */
 internal data class QueueWindow(val history: List<String>, val current: String?, val upcoming: List<String>) {

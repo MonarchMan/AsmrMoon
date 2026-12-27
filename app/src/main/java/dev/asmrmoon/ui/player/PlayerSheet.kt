@@ -207,7 +207,7 @@ private fun CustomSleepDialog(dismiss: () -> Unit, start: (Int) -> Unit) {
         dismissButton = { TextButton(dismiss) { Text("取消") } })
 }
 
-/** 全屏小窗与常规面板共用连续列表和窗口计数。保存歌单仍读取完整时间线。 */
+/** 全屏小窗与常规面板共用连续列表和窗口计数。保存歌单取当前和待播作品。 */
 @Composable
 internal fun QueueContent(shell: Shell, compact: Boolean = false, save: (@Composable () -> Unit)? = null, close: () -> Unit) {
     val state = shell.playback
@@ -228,7 +228,7 @@ internal fun QueueContent(shell: Shell, compact: Boolean = false, save: (@Compos
     var browsing by remember { mutableStateOf(false) }
     LaunchedEffect(scrolling, drag.active) { if (scrolling || drag.active != null) browsing = true }
     LaunchedEffect(state.path, start) { if (!browsing && !list.isScrollInProgress) list.requestScrollToItem(start) }
-    var removed by remember { mutableStateOf<Pair<Int, String>?>(null) }
+    var removed by remember(state.path) { mutableStateOf<String?>(null) }
     val title = "${Panel.Queue.title} · ${window.size}"
     if (!merged) PanelTitle(title, save)
     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -247,9 +247,9 @@ internal fun QueueContent(shell: Shell, compact: Boolean = false, save: (@Compos
             Text(options.mode.title)
         }
         if (!merged) Spacer(Modifier.weight(1f))
-        removed?.let { (index, path) ->
+        removed?.let { path ->
             val undo = {
-                if (path !in state.queue) player.restore(path, index)
+                if (path !in state.queue) player.restore(path)
                 removed = null
             }
             if (merged) Glyph(Icons.AutoMirrored.Rounded.Undo, "撤销移除", action = undo)
@@ -306,8 +306,8 @@ internal fun QueueContent(shell: Shell, compact: Boolean = false, save: (@Compos
                     }
                 }
                 Glyph(Icons.Rounded.Close, "移出队列", enabled = drag.active == null) {
-                    // 撤销恢复实际时间线的槽位，不能使用截取后的展示序号。
-                    removed = state.queue.indexOf(path) to path
+                    // 撤销由服务校验原窗口，界面仅需保留作品标识。
+                    removed = path
                     player.remove(path)
                 }
             }

@@ -17,6 +17,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.asmrmoon.model.MediaEntry
 import dev.asmrmoon.model.isDeviceId
 import dev.asmrmoon.ui.components.Label
+import dev.asmrmoon.model.MediaType
 import dev.asmrmoon.ui.components.LibrarySection
 import dev.asmrmoon.ui.components.LocalLibrarySection
 import dev.asmrmoon.domain.DirectoryOrder
@@ -179,7 +180,13 @@ private fun LibraryContent(shell: Shell, type: String, favorites: List<MediaEntr
         cloud -> LibrarySection.SITE
         else -> null
     }
-    CompositionLocalProvider(LocalLibrarySection provides section) {
+    val page = remember(cloud, site.cursor, media, folder, grouped, source, author) {
+        site.cursor?.takeIf { cloud }?.let { cursor ->
+            dev.asmrmoon.playback.QueuePage(cursor, media.filter, folder?.path ?: "/", favorites = true,
+                author = author, folders = if (!grouped) null else source.filter { it.kind == MediaType.FOLDER }.map { it.path })
+        }
+    }
+    CompositionLocalProvider(LocalLibrarySection provides section, dev.asmrmoon.ui.components.LocalQueuePage provides page) {
         PageList(shell, folder?.name ?: if (type == "history") "播放历史" else "我的收藏", true, {
             if (type == "history" && unfiltered && rows.isNotEmpty() && query.isBlank()) TextButton({ confirm = true }) { Text("清空") }
             if (folder != null) {

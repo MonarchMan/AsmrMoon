@@ -40,6 +40,8 @@ internal fun resourceOpen(entry: MediaEntry, shell: Shell, rows: List<MediaEntry
     }
     // 查看已有收藏不依赖父目录的可用性。访问原目录仍走下方站点校验。
     if (groups != null && groups.contains(entry)) return { groups.enter(entry) }
+    val page = LocalQueuePage.current
+    val history = LocalLibrarySection.current == LibrarySection.HISTORY
     val scope = rememberCoroutineScope()
     var pending by remember(entry.path) { mutableStateOf(false) }
     return {
@@ -52,7 +54,8 @@ internal fun resourceOpen(entry: MediaEntry, shell: Shell, rows: List<MediaEntry
                     item.unavailable && item.device != null -> shell.unavailable(item)
                     item.unavailable -> shell.ui.message("收藏资源已失效，可通过更多菜单移除")
                     item.kind == MediaType.FOLDER -> shell.folder(item)
-                    else -> shell.start(item, rows.map { if (it.path == item.path) item else it })
+                    else -> shell.start(item, rows.map { if (it.path == item.path) item else it },
+                        single = history, page = page)
                 }
             } catch (e: Exception) { ensureActive(); shell.ui.message(describe(e)) }
             finally { pending = false }

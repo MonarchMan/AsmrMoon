@@ -152,8 +152,7 @@ internal fun BatchFrame(shell: Shell, firstSelection: String?, rows: List<MediaE
                         shell.start(tracks.first(), tracks)
                     }
                     BatchButton(Icons.AutoMirrored.Rounded.PlaylistAdd, "加入队列", canPlay) {
-                        val count = vm.player.appendAll(tracks)
-                        shell.ui.message(if (count == 0) "所选作品已在队列中" else "已加入队列 $count 首")
+                        shell.ui.message(vm.player.appendAll(tracks).message(batch = true))
                         done()
                     }
                     BatchButton(Icons.Rounded.FavoriteBorder, "收藏", canEdit) {

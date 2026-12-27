@@ -37,6 +37,8 @@ internal class QueueRewind {
         if (localOnly) offline.add(path) else offline.remove(path)
     }
 
+    fun offline(path: String) = path in offline
+
     fun retain(recent: List<String>) {
         if (offline.isNotEmpty()) offline.retainAll(recent.toSet())
     }
@@ -54,6 +56,7 @@ internal class QueueRewind {
         if (current == PREVIEW_ID || current == path || path !in app.history.sessionRecent.value) return false
         val device = app.deviceIndex.value?.get(path)
         if (isDeviceId(path) && device?.unavailable != false) return false
+        if (app.memory.plan != null) return app.memory.manager?.replay(path, resume) == true
         val from = player.slot(path)
         val index = player.currentMediaItemIndex
         // 同一作品可能在普通目录中再次出现。按原下载入口回听时仍禁止回退到网络。
@@ -131,15 +134,27 @@ internal fun Player.slot(path: String) =
 /** 耳机和通知栏发来的上一首也按本次实播顺序回退，同时保留系统控制原有的暂停意图。 */
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 internal class HistorySessionPlayer(private val source: Player, private val app: MoonApp) :
-    androidx.media3.common.ForwardingPlayer(source) {
-    private fun rewind(): Boolean {
-        val route = app.memory.rewind
-        val target = previousPlayed(app.history.sessionRecent.value, source.currentMediaItem?.mediaId,
-            route.steps.value) { !isDeviceId(it) || app.deviceIndex.value?.get(it)?.unavailable == false }
-            ?: return route.steps.value.isNotEmpty()
-        return route.replay(source, app, target, resume = false)
+    androidx.media3.common.ForwardingSimpleBasePlayer(source) {
+    /** 窗口首项物理下标为零，系统控件的上一首能力来自实际回听历史。 */
+    private fun previous() = previousPlayed(app.history.sessionRecent.value, source.currentMediaItem?.mediaId,
+        app.memory.rewind.steps.value) { !isDeviceId(it) || app.deviceIndex.value?.get(it)?.unavailable == false }
+
+    override fun getState(): State {
+        val state = super.getState()
+        if (previous() == null) return state
+        val commands = state.availableCommands.buildUpon().add(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
+            .add(Player.COMMAND_SEEK_TO_PREVIOUS).build()
+        return state.buildUpon().setAvailableCommands(commands).build()
     }
 
-    override fun seekToPreviousMediaItem() { if (!rewind()) super.seekToPreviousMediaItem() }
-    override fun seekToPrevious() { if (!rewind()) super.seekToPrevious() }
+    /** 同一条回退路线同时服务耳机、系统通知和应用内上一首。 */
+    override fun handleSeek(mediaItemIndex: Int, positionMs: Long, seekCommand: Int): com.google.common.util.concurrent.ListenableFuture<*> {
+        if (seekCommand == Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM || seekCommand == Player.COMMAND_SEEK_TO_PREVIOUS) {
+            val route = app.memory.rewind
+            val target = previous()
+            if (target != null && route.replay(source, app, target, resume = false) || route.steps.value.isNotEmpty())
+                return com.google.common.util.concurrent.Futures.immediateVoidFuture()
+        }
+        return super.handleSeek(mediaItemIndex, positionMs, seekCommand)
+    }
 }
