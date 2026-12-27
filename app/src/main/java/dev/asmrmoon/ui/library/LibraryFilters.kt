@@ -1,20 +1,17 @@
 package dev.asmrmoon.ui.library
 
 import androidx.compose.foundation.layout.*
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import dev.asmrmoon.domain.filterEntries
 import dev.asmrmoon.domain.matchesLibrary
 import dev.asmrmoon.model.DeviceReference
 import dev.asmrmoon.model.MediaEntry
-import dev.asmrmoon.ui.components.Glyph
+import dev.asmrmoon.ui.components.SortButton
+import dev.asmrmoon.ui.components.SortSymbol
 import dev.asmrmoon.ui.components.ChoiceMenu
 import dev.asmrmoon.ui.components.LocalSearch
 import dev.asmrmoon.ui.components.SegmentedPicker
@@ -71,8 +68,8 @@ internal fun MediaPicker(media: LibraryMedia, select: (LibraryMedia) -> Unit) {
 private fun FavoriteSort(sort: Int, change: (Int) -> Unit) {
     val labels = listOf("最近收藏", "名称", "作者")
     var open by remember { mutableStateOf(false) }
-    Box(Modifier.semantics(mergeDescendants = true) { stateDescription = labels[sort] }) {
-        Glyph(Icons.AutoMirrored.Rounded.Sort, "收藏排序") { open = true }
+    Box {
+        SortButton("收藏排序", SortSymbol.DEFAULT, labels[sort]) { open = true }
         ChoiceMenu("收藏排序", open, labels.indices.toList(), sort, { labels[it] }, { open = false }, select = change)
     }
 }

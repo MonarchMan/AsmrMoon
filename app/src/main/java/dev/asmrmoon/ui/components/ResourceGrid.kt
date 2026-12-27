@@ -140,17 +140,19 @@ internal fun Modifier.resourceTarget(path: String, selection: ResourceSelection?
     else -> clickable(onClick = open)
 }
 
-/** 浏览和搜索共用长按多选。未提供 onSelect 的资料库保留原有封面菜单。 */
+/** 浏览和搜索共用长按多选。资料库保留封面菜单，可用 subtitleContent 在列表和网格中绘制独立的副标题操作。 */
 internal fun LazyListScope.resources(
     rows: List<MediaEntry>, shell: Shell, columns: Int, cloud: Boolean = false, showAuthor: Boolean = true,
     grouped: Boolean = false, selection: ResourceSelection? = null, onSelect: ((MediaEntry) -> Unit)? = null,
     rowModifier: Modifier = Modifier, groups: ResourceGroups? = null, highlight: String? = null,
+    subtitleContent: (@Composable (MediaEntry) -> Unit)? = null,
     subtitle: (MediaEntry) -> String? = { null },
 ) {
     if (columns == 1) {
         itemsIndexed(rows, key = { _, row -> row.path }) { index, row ->
             TrackRow(row, shell, rows, rowModifier.directoryHighlight(row.path == highlight), subtitle(row), cloud, showAuthor, groupIndex = index.takeIf { grouped },
-                selection = selection, select = onSelect?.let { start -> { start(row) } }, groups = groups)
+                selection = selection, select = onSelect?.let { start -> { start(row) } }, groups = groups,
+                subtitleContent = subtitleContent)
         }
         return
     }
@@ -192,7 +194,8 @@ internal fun LazyListScope.resources(
                             previewOnHold = selection != null || select == null,
                             textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                             color = if (active) colors.primary else colors.onSurface)
-                        (groups?.label(entry) ?: subtitle(entry))?.takeIf { it.isNotBlank() }?.let { Label(it) }
+                        if (subtitleContent != null) subtitleContent(entry)
+                        else (groups?.label(entry) ?: subtitle(entry))?.takeIf { it.isNotBlank() }?.let { Label(it) }
                         ResourceMeta(entry, shell, previewOnHold = selection != null || select == null)
                     }
                 }

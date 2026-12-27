@@ -125,9 +125,9 @@ private fun PlaylistMenu(shell: Shell, item: Playlist) {
     var deleting by remember { mutableStateOf(false) }
     Box {
         Glyph(Icons.Rounded.MoreVert, "管理歌单") { expanded = true }
-        DropdownMenu(expanded, { expanded = false }) {
-            DropdownMenuItem({ Text("重命名") }, { expanded = false; editing = true })
-            DropdownMenuItem({ Text("删除歌单", color = colors.error) }, { expanded = false; deleting = true })
+        MoonMenu("管理歌单", expanded, { expanded = false }) {
+            ActionItem(Icons.Rounded.Edit, "重命名") { expanded = false; editing = true }
+            ActionItem(Icons.Rounded.DeleteOutline, "删除歌单", destructive = true) { expanded = false; deleting = true }
         }
     }
     if (editing) PlaylistName(shell, item) { editing = false }
@@ -212,24 +212,20 @@ internal fun PlaylistScreen(shell: Shell, id: String) {
                 }
                 Box {
                     Glyph(Icons.Rounded.MoreVert, "作品操作") { open = true }
-                    DropdownMenu(open, { open = false }) {
-                        DropdownMenuItem({ Text("详情") }, { open = false; shell.details(row, rows) })
-                        if (!row.unavailable) DropdownMenuItem({ Text("所在目录") }, {
-                            open = false
-                            shell.locate(row)
-                        })
+                    MoonMenu("作品操作", open, { open = false }) {
+                        ActionItem(Icons.Rounded.Info, "详情") { open = false; shell.details(row, rows) }
                         if (row.unavailable && shell.device?.containsKey(row.path) == true) {
-                            DropdownMenuItem({ Text("重新定位") }, { open = false; shell.ui.relinkRequest = row })
+                            ActionItem(Icons.Rounded.FindInPage, "重新定位") { open = false; shell.ui.relinkRequest = row }
                         }
                         if (query.isBlank()) {
-                            if (index > 0) DropdownMenuItem({ Text("上移") }, { open = false; move(index - 1) })
-                            if (index < rows.lastIndex) DropdownMenuItem({ Text("下移") }, { open = false; move(index + 1) })
-                            if (index > 1) DropdownMenuItem({ Text("置顶") }, { open = false; move(0) })
+                            if (index > 0) ActionItem(Icons.Rounded.ArrowUpward, "上移") { open = false; move(index - 1) }
+                            if (index < rows.lastIndex) ActionItem(Icons.Rounded.ArrowDownward, "下移") { open = false; move(index + 1) }
+                            if (index > 1) ActionItem(Icons.Rounded.VerticalAlignTop, "置顶") { open = false; move(0) }
                         }
-                        DropdownMenuItem({ Text("从歌单移除", color = colors.error) }, {
+                        ActionItem(Icons.Rounded.RemoveCircleOutline, "从歌单移除", destructive = true) {
                             open = false
                             state.remove(id, row.path, shell.ui.message)
-                        })
+                        }
                     }
                 }
             }

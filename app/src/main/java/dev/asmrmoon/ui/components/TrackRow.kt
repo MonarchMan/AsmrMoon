@@ -88,7 +88,8 @@ internal fun ResourceMeta(entry: MediaEntry, shell: Shell, previewOnHold: Boolea
 @Composable
 internal fun TrackRow(entry: MediaEntry, shell: Shell, source: List<MediaEntry>, modifier: Modifier = Modifier, subtitle: String? = null,
     cloud: Boolean = false, showAuthor: Boolean = true, groupIndex: Int? = null, previewCount: Int? = null,
-    selection: ResourceSelection? = null, select: (() -> Unit)? = null, groups: ResourceGroups? = null) {
+    selection: ResourceSelection? = null, select: (() -> Unit)? = null, groups: ResourceGroups? = null,
+    subtitleContent: (@Composable (MediaEntry) -> Unit)? = null) {
     val folder = entry.kind == MediaType.FOLDER
     val active = selection?.checked?.contains(entry.path) ?: (shell.playback.path == entry.path)
     val author = authorOf(entry)
@@ -114,7 +115,8 @@ internal fun TrackRow(entry: MediaEntry, shell: Shell, source: List<MediaEntry>,
             NameText(entry.title, fontWeight = FontWeight.Medium, previewOnHold = previewOnHold,
                 color = if (active) colors.primary else colors.onSurface)
             val description = groups?.label(entry) ?: subtitle ?: if (folder || !showAuthor) null else author?.name ?: entry.name.substringAfterLast('.').uppercase()
-            if (!description.isNullOrBlank()) {
+            if (subtitleContent != null) subtitleContent(entry)
+            else if (!description.isNullOrBlank()) {
                 if (!folder && selection == null && showAuthor && author != null && author.path != entry.path) {
                     val press = rememberPress(entry.path)
                     NameText(description, Modifier.resourceTarget(entry.path, null, select, { shell.locate(entry, author) }, press)

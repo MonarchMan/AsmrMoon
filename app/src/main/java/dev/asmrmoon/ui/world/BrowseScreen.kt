@@ -40,6 +40,7 @@ import dev.asmrmoon.domain.filterEntries
 import dev.asmrmoon.model.SearchKind
 import dev.asmrmoon.model.MediaEntry
 import dev.asmrmoon.model.MediaType
+import dev.asmrmoon.ui.components.DirectorySortButton
 import dev.asmrmoon.ui.components.Glyph
 import dev.asmrmoon.ui.components.MoonMenu
 import dev.asmrmoon.ui.components.FormDialog

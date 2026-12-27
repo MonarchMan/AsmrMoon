@@ -12,32 +12,32 @@ import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import dev.asmrmoon.data.local.entity.Offline
 import dev.asmrmoon.data.repository.DownloadSpace
 import dev.asmrmoon.data.repository.SpaceGroup
 import dev.asmrmoon.data.local.preferences.retentionChoices
 import dev.asmrmoon.data.local.preferences.confirmRetentionChange
-import dev.asmrmoon.domain.authorOf
-import dev.asmrmoon.model.MediaType
 import dev.asmrmoon.ui.components.*
+import dev.asmrmoon.ui.mine.DownloadGroupRow
+import dev.asmrmoon.ui.mine.downloadGroupLabels
+import dev.asmrmoon.ui.mine.groupDownloads
+import dev.asmrmoon.ui.mine.showDownloadTab
 import dev.asmrmoon.ui.navigation.Shell
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 
-/** 下载偏好与实际占用共用一个二级页。按组删除前冻结所选文件，后续下载不会被包含。 */
+/** 下载偏好与实际占用共用一个二级页。这里只能清理断点和失效文件，删除已发布文件需进入本地下载。 */
 @Composable
 internal fun DownloadSettings(shell: Shell) {
     val context = LocalContext.current
     val settings = shell.vm.settings
     val options by settings.downloads.collectAsStateWithLifecycle()
-    val files by shell.vm.offline.collectAsStateWithLifecycle()
+    val files by shell.vm.downloadIndex.collectAsStateWithLifecycle()
     val tasks by shell.vm.downloads.collectAsStateWithLifecycle()
     var space by remember { mutableStateOf<DownloadSpace?>(null) }
     var refresh by remember { mutableIntStateOf(0) }
@@ -48,22 +48,8 @@ internal fun DownloadSettings(shell: Shell) {
     var shorten by remember { mutableStateOf<Int?>(null) }
     val scope = rememberCoroutineScope()
     var filter by rememberSaveable { mutableIntStateOf(0) }
-    var selected by remember { mutableStateOf(emptySet<String>()) }
-    var deleting by remember { mutableStateOf(emptyList<Offline>()) }
     fun size(n: Long) = Formatter.formatShortFileSize(context, n)
-    val groups = remember(files, filter) {
-        files.values.groupBy { row ->
-            when (filter) {
-                0 -> row.entry?.let(::authorOf)?.name ?: "其他"
-                1 -> row.path.substringBeforeLast('/').ifEmpty { "/" }
-                else -> when (row.entry?.kind) {
-                    MediaType.AUDIO -> "音频"
-                    MediaType.VIDEO, MediaType.HLS -> "视频"
-                    else -> "其他"
-                }
-            }
-        }.entries.sortedByDescending { group -> group.value.sumOf { it.size } }
-    }
+    val groups = remember(files, filter) { groupDownloads(files.values, filter) }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) settings.changeDownloads { it.copy(notices = true) }
         else shell.ui.message("请在系统设置中允许通知")
@@ -118,7 +104,6 @@ internal fun DownloadSettings(shell: Shell) {
             }) { Text("确认") } },
             dismissButton = { TextButton(onClick = { shorten = null }) { Text("取消") } })
     }
-    if (deleting.isNotEmpty()) DeleteDownloads(deleting, shell) { deleting = emptyList(); selected = emptySet() }
     PageList(shell, "下载设置与空间", back = true, refreshing = loading || cleaning, refresh = { refresh++ }) {
         item {
             Section("下载")
@@ -156,13 +141,13 @@ internal fun DownloadSettings(shell: Shell) {
             Section("存储空间")
             Group {
                 MenuRow(Icons.Rounded.Download, "已下载", size(files.values.sumOf { it.size })) {
-                    shell.mine("downloads")
+                    shell.showDownloadTab(tasks = false)
                 }
                 if (failed) Label("读取失败，请下拉重试", Modifier.padding(16.dp))
                 else space?.let { snapshot ->
                     GroupDivider()
                     MenuRow(Icons.Rounded.Downloading, "进行中", size(snapshot[SpaceGroup.ACTIVE])) {
-                        shell.mine("downloads")
+                        shell.showDownloadTab(tasks = true)
                     }
                     for (group in listOf(SpaceGroup.PAUSED, SpaceGroup.FAILED, SpaceGroup.UNUSED)) {
                         GroupDivider()
@@ -179,25 +164,11 @@ internal fun DownloadSettings(shell: Shell) {
                     Label("设备可用 ${size(snapshot.free)}", Modifier.padding(16.dp), lines = 2)
                 }
             }
-            Section("按组管理") {
-                if (selected.isNotEmpty()) TextButton(onClick = {
-                    deleting = groups.filter { it.key in selected }.flatMap { it.value }
-                }) { Text("删除所选") }
-            }
-            SegmentedPicker(listOf("作者", "目录", "类型"), filter) { filter = it; selected = emptySet() }
+            Section("分组占用")
+            SegmentedPicker(downloadGroupLabels, filter) { filter = it }
             if (groups.isEmpty()) Label("暂无下载", Modifier.padding(vertical = 16.dp))
         }
-        items(groups, key = { it.key }) { (key, rows) ->
-            Row(Modifier.fillMaxWidth().rowPress {
-                selected = if (key in selected) selected - key else selected + key
-            }.heightIn(min = 64.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    NameText(key)
-                    Label("${rows.size} 个文件 · ${size(rows.sumOf { it.size })}")
-                }
-                Checkbox(key in selected, null)
-            }
-        }
+        items(groups, key = { it.title }) { DownloadGroupRow(it) }
     }
 }
 

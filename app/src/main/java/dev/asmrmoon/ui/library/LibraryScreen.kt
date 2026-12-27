@@ -31,12 +31,14 @@ import dev.asmrmoon.ui.components.RetryHint
 import dev.asmrmoon.ui.components.columnsFor
 import dev.asmrmoon.ui.components.resources
 import dev.asmrmoon.ui.navigation.Shell
-import dev.asmrmoon.util.clock
 import dev.asmrmoon.data.remote.dto.FavoriteAuthor
 import dev.asmrmoon.ui.components.SegmentedPicker
 import dev.asmrmoon.ui.components.compactSearch
 import dev.asmrmoon.ui.components.isShortLandscape
 import dev.asmrmoon.ui.components.describe
+import dev.asmrmoon.ui.components.rememberPress
+import dev.asmrmoon.ui.components.pressClick
+import dev.asmrmoon.ui.components.textPress
 import kotlinx.coroutines.CancellationException
 
 /** 用外壳实际分配的宽度分列，横屏开孔和分屏都会缩小这个宽度。 */
@@ -193,8 +195,17 @@ private fun LibraryContent(shell: Shell, type: String, favorites: List<MediaEntr
                 val open = resourceOpen(folder, shell, source, cloud)
                 TextButton(open) { Text("查看目录") }
             }
-            if (canOrder && (ordering || source.size > 1))
-                TextButton({ ordering = !ordering }, enabled = !site.loading) { Text(if (ordering) "完成" else "排序") }
+            if (canOrder && (ordering || source.size > 1)) {
+                val press = rememberPress()
+                Box(Modifier.sizeIn(minWidth = 58.dp, minHeight = 48.dp)
+                    .pressClick(press, enabled = !site.loading, role = androidx.compose.ui.semantics.Role.Button) {
+                        ordering = !ordering
+                    }, contentAlignment = Alignment.Center) {
+                    Text(if (ordering) "完成" else "排序", Modifier.textPress(press),
+                        style = MaterialTheme.typography.labelLarge, color = if (site.loading)
+                            MaterialTheme.colorScheme.onSurface.copy(alpha = .38f) else MaterialTheme.colorScheme.primary)
+                }
+            }
         }, list = list, onBack = ::back, refreshing = cloud && (if (authors) loadingPeople else site.loading && !site.paging), refresh = when {
             !cloud -> null
             authors -> ({ updatePeople++ })
@@ -241,12 +252,15 @@ private fun LibraryContent(shell: Shell, type: String, favorites: List<MediaEntr
                     else if (!loadingPeople && people?.isEmpty() == true) Label("暂无收藏作者")
                 }
             } else {
+                val rowModifier = Modifier.graphicsLayer { alpha = opacity.value }
                 if (ordering) orderRows(rows, list, vm.library.site, drag, !site.loading && site.error == null)
-                // 历史只显示有效断点。没有断点时也关闭列表行默认的作者副标题。
-                else resources(rows, shell, columns, cloud, showAuthor = type != "history", groups = groups,
-                    rowModifier = Modifier.graphicsLayer { alpha = opacity.value }) { row ->
-                    if (type == "history") vm.library.resumeAt(row.path).takeIf { it > 0 }?.let { "已听 " + clock(it) }
-                    else if (cloud && row.kind == dev.asmrmoon.model.MediaType.FOLDER) "系列"
+                // 历史进度沿用整行的续播操作，只有站点作者名独立导航。
+                else if (type == "history") resources(rows, shell, columns, rowModifier = rowModifier,
+                    subtitleContent = { row ->
+                        HistorySubtitle(row, vm.library.resumeAt(row.path), grid = columns > 1) { shell.locate(row, it) }
+                    })
+                else resources(rows, shell, columns, cloud, groups = groups, rowModifier = rowModifier) { row ->
+                    if (cloud && row.kind == MediaType.FOLDER) "系列"
                     else row.device?.let { it.artist ?: "本地媒体" }
                 }
                 item {

@@ -36,7 +36,7 @@ internal fun DamagedDownload(shell: Shell, file: Offline, task: Transfer?, check
             NameText(file.name)
             Text("文件损坏", color = colors.error, style = MaterialTheme.typography.bodySmall)
         }
-        if (checked != null) Checkbox(checked, null)
+        if (checked != null) DownloadCheckbox(checked)
         else {
             // 1、已有单项任务只允许同账号手动恢复，不创建两份传输。
             val busy = task?.status == "queued" || task?.status == "running"
@@ -58,7 +58,7 @@ internal fun DamagedDownload(shell: Shell, file: Offline, task: Transfer?, check
                     else -> "重新下载"
                 })
             }
-            Glyph(Icons.Rounded.DeleteOutline, "删除下载", action = delete)
+            Glyph(Icons.Rounded.DeleteOutline, "删除", action = delete)
         }
     }
     // 2、附件由目录任务下载。检查可能下载同目录其他文件，先说明范围并征得确认。

@@ -27,7 +27,6 @@ import dev.asmrmoon.ui.navigation.ShellState
 import dev.asmrmoon.ui.theme.colors
 import dev.asmrmoon.ui.world.BatchFrame
 import dev.asmrmoon.ui.world.BrowseChrome
-import dev.asmrmoon.ui.world.DirectorySortButton
 import dev.asmrmoon.util.clock
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -139,10 +138,8 @@ internal fun DeviceMediaScreen(shell: Shell, entry: androidx.navigation.NavBackS
                     if (parent == null) Box {
                         Glyph(Icons.Rounded.Add, "添加媒体", !busy) { menu = true }
                         MoonMenu("添加媒体", menu, { menu = false }) {
-                            DropdownMenuItem(text = { Text("导入文件") }, leadingIcon = { Icon(Icons.Rounded.AudioFile, null) },
-                                onClick = { choose(false) })
-                            DropdownMenuItem(text = { Text("添加文件夹") }, leadingIcon = { Icon(Icons.Rounded.CreateNewFolder, null) },
-                                onClick = { choose(true) })
+                            ActionItem(Icons.Rounded.AudioFile, "导入文件") { choose(false) }
+                            ActionItem(Icons.Rounded.CreateNewFolder, "添加文件夹") { choose(true) }
                         }
                     }
                 }

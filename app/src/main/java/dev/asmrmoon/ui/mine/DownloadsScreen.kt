@@ -5,7 +5,6 @@ import android.text.format.Formatter
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -16,6 +15,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigation.NavBackStackEntry
 import dev.asmrmoon.data.local.entity.Offline
 import dev.asmrmoon.data.local.entity.childFolder
 import dev.asmrmoon.model.MediaEntry
@@ -25,17 +25,25 @@ import dev.asmrmoon.ui.navigation.Shell
 import dev.asmrmoon.ui.theme.skyTint
 import kotlinx.coroutines.CancellationException
 
+private const val TAB_REQUEST = "downloadTabRequest"
+
+/** 设置与本地下载同属「我的」。复用栈内的下载首页，避免从下载设置返回时反复压栈。 */
+internal fun Shell.showDownloadTab(tasks: Boolean) {
+    if (!nav.popBackStack("downloads", inclusive = false)) nav.navigate("downloads") { launchSingleTop = true }
+    nav.currentBackStackEntry?.savedStateHandle?.set(TAB_REQUEST, if (tasks) 1 else 0)
+}
+
 /** 目录只显示直接子项，音频与视频筛选可跨层检索。进入子目录时保留上级滚动位置。 */
 @Composable
-internal fun DownloadsScreen(shell: Shell, folder: String = "") {
+internal fun DownloadsScreen(shell: Shell, folder: String = "", entry: NavBackStackEntry? = null) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        DownloadsContent(shell, folder, columnsFor(shell, (maxWidth - 32.dp).value.toInt()))
+        DownloadsContent(shell, folder, columnsFor(shell, (maxWidth - 32.dp).value.toInt()), entry)
     }
 }
 
 /** 用列表实际宽度决定横屏列数，并保持目录、媒体和附件的顺序。 */
 @Composable
-private fun DownloadsContent(shell: Shell, folder: String, columns: Int) {
+private fun DownloadsContent(shell: Shell, folder: String, columns: Int, backStackEntry: NavBackStackEntry?) {
     val vm = shell.vm
     val context = LocalContext.current
     val files by vm.downloadIndex.collectAsStateWithLifecycle()
@@ -51,7 +59,7 @@ private fun DownloadsContent(shell: Shell, folder: String, columns: Int) {
     var expanded by rememberSaveable { mutableStateOf<String?>(null) }
     var tab by rememberSaveable { mutableIntStateOf(if (folder.isEmpty() && tasks.isNotEmpty()) 1 else 0) }
     var filter by rememberSaveable { mutableIntStateOf(0) }
-    var sort by rememberSaveable { mutableIntStateOf(0) }
+    var sort by rememberSaveable { mutableStateOf(DownloadOrder.NEWEST) }
     var selecting by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf(emptySet<String>()) }
     var deleting by remember { mutableStateOf<List<Offline>>(emptyList()) }
@@ -63,11 +71,7 @@ private fun DownloadsContent(shell: Shell, folder: String, columns: Int) {
     var query by rememberSaveable(folder) { mutableStateOf("") }
     val source = remember(files, folder, sort) {
         val rows = files.values.filter { folder.isEmpty() || it.folder.isNotEmpty() && it.path.startsWith("$folder/") }
-        when (sort) {
-            1 -> rows.sortedBy { it.name.lowercase() }
-            2 -> rows.sortedByDescending { it.size }
-            else -> rows.sortedByDescending { it.date }
-        }
+        sort.files(rows)
     }
     // 1.a、搜索范围限定于当前子树，所有批量操作与播放仅使用匹配项。
     val searching = query.isNotBlank()
@@ -77,6 +81,7 @@ private fun DownloadsContent(shell: Shell, folder: String, columns: Int) {
     val folders = remember(all, folder) {
         all.groupBy { it.childFolder(folder).orEmpty() }.filterKeys { it.isNotEmpty() }
     }
+    val folderPaths = remember(folders, sort) { sort.folders(folders) }
     val names = remember(folders) { folders.keys.groupingBy { it.substringAfterLast('/') }.eachCount() }
     val rows = remember(all, folder, filter, searching) { all.filter { row ->
         when (filter) {
@@ -103,6 +108,17 @@ private fun DownloadsContent(shell: Shell, folder: String, columns: Int) {
         choices.mapNotNull { if (it.path in damaged) null else it.entry }
     }
     fun reset() { selected = emptySet(); selecting = false }
+    // 1.c、设置中的「已下载」「进行中」指定标签。普通返回和旋转不覆盖用户当前标签。
+    LaunchedEffect(backStackEntry) {
+        val state = backStackEntry?.savedStateHandle ?: return@LaunchedEffect
+        state.getStateFlow<Int?>(TAB_REQUEST, null).collect { requested ->
+            if (requested != null) {
+                state.set<Int?>(TAB_REQUEST, null)
+                tab = requested
+                reset()
+            }
+        }
+    }
     fun toggle(group: List<Offline>) {
         val paths = group.map { it.path }
         selected = if (selected.containsAll(paths)) selected - paths.toSet() else selected + paths
@@ -138,7 +154,7 @@ private fun DownloadsContent(shell: Shell, folder: String, columns: Int) {
         refreshing = loading, refresh = { refresh++ }, actions = {
             if (folder.isEmpty() && !selecting) {
                 Glyph(Icons.Rounded.Subscriptions, "订阅下载") { shell.nav.navigate("subscriptions") }
-                Glyph(Icons.Rounded.Tune, "下载设置与空间") { shell.nav.navigate("downloadSettings") }
+                Glyph(Icons.Rounded.Tune, "下载设置与空间") { shell.mine("downloadSettings") }
             }
             if (folder.isNotEmpty() && !selecting) {
                 val checking = tasks.any { it.path == folder && it.status in setOf("queued", "running") }
@@ -194,15 +210,18 @@ private fun DownloadsContent(shell: Shell, folder: String, columns: Int) {
                             Text(if (allChosen) "取消全选" else "全选", maxLines = 1)
                         }
                         Label("已选 ${selected.size}", Modifier.weight(1f))
-                        Glyph(Icons.Rounded.DeleteOutline, "删除所选", selected.isNotEmpty()) { deleting = selected.mapNotNull(files::get) }
+                        DeleteSelectedDownloads(selected.isNotEmpty()) { deleting = selected.mapNotNull(files::get) }
                     } else {
                         TextButton(onClick = { shell.local(available.first(), available) }, enabled = available.isNotEmpty()) {
                             Icon(Icons.Rounded.PlayArrow, null); Text("全部播放")
                         }
                         Spacer(Modifier.weight(1f))
-                        TextButton(onClick = { sort = (sort + 1) % 3 }) {
-                            Icon(Icons.AutoMirrored.Rounded.Sort, null)
-                            Text(listOf("下载时间", "名称", "大小")[sort])
+                        if (folder.isEmpty() && !searching) Glyph(Icons.Rounded.FolderCopy, "按组管理") {
+                            shell.mine("downloadGroups")
+                        }
+                        SortButton("下载排序", sort.symbol, sort.label, sort.next().label) {
+                            sort = sort.next()
+                            list.requestScrollToItem(0)
                         }
                     }
                 }
@@ -226,7 +245,7 @@ private fun DownloadsContent(shell: Shell, folder: String, columns: Int) {
             }
         }
         // 3、列表与网格使用相同的离线队列，分片、附属文档和压缩包不加入播放。
-        if (showFolders) items(folders.keys.toList(), key = { "folder:$it" }) { path ->
+        if (showFolders) items(folderPaths, key = { "folder:$it" }) { path ->
             val children = folders.getValue(path)
             val name = path.substringAfterLast('/')
             Row(Modifier.fillMaxWidth().rowPress {
@@ -241,7 +260,7 @@ private fun DownloadsContent(shell: Shell, folder: String, columns: Int) {
                     if (broken > 0) Label("${children.size} 个作品 · $broken 个损坏")
                     else Label("${children.size} 个作品 · " + Formatter.formatShortFileSize(context, children.sumOf { it.size }))
                 }
-                if (selecting) Checkbox(children.all { it.path in selected }, null)
+                if (selecting) DownloadCheckbox(children.all { it.path in selected })
                 else Icon(Icons.Rounded.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
@@ -270,7 +289,8 @@ private fun DownloadsContent(shell: Shell, folder: String, columns: Int) {
                             Box(Modifier.fillMaxWidth().aspectRatio(1f), contentAlignment = Alignment.Center) {
                                 MoonArt(entry, Modifier.fillMaxSize().artworkPress(press), cachedOnly = true)
                                 Box(Modifier.align(Alignment.TopEnd)) {
-                                    ResourceMenu(shell, entry, playable, placement = MenuPlacement.CORNER, localOnly = true)
+                                    ResourceMenu(shell, entry, playable, placement = MenuPlacement.CORNER, localOnly = true,
+                                        onDeleteDownload = { deleting = listOf(file) })
                                 }
                             }
                             NameText(file.name)
@@ -284,8 +304,9 @@ private fun DownloadsContent(shell: Shell, folder: String, columns: Int) {
                                 NameText(file.name)
                                 Label(size)
                             }
-                            if (selecting) Checkbox(file.path in selected, null)
-                            else if (entry != null) ResourceMenu(shell, entry, playable, localOnly = true)
+                            if (selecting) DownloadCheckbox(file.path in selected)
+                            else if (entry != null) ResourceMenu(shell, entry, playable, localOnly = true,
+                                onDeleteDownload = { deleting = listOf(file) })
                             else Glyph(Icons.Rounded.Share, "分享文件") { shareDownload(context, file) }
                         }
                     }

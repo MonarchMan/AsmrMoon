@@ -4,7 +4,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.*
@@ -13,7 +12,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -41,14 +39,14 @@ internal val LocalLibrarySection = staticCompositionLocalOf<LibrarySection?> { n
 @Composable
 internal fun ResourceMenu(shell: Shell, item: MediaEntry, rows: List<MediaEntry>, cloud: Boolean = false,
     player: Boolean = false, placement: MenuPlacement = MenuPlacement.BUTTON, anchor: Any = remember(item.path) { Any() },
-    localOnly: Boolean = false, onSelect: (() -> Unit)? = null, beforeOpen: () -> Unit = {}) {
+    localOnly: Boolean = false, onSelect: (() -> Unit)? = null, onDeleteDownload: (() -> Unit)? = null,
+    beforeOpen: () -> Unit = {}) {
     val page = LocalQueuePage.current
     val ui = shell.ui
     val files by shell.vm.offline.collectAsStateWithLifecycle()
     val saved = files[item.path]
     var adding by remember(item.path) { mutableStateOf(false) }
     if (adding) dev.asmrmoon.ui.library.AddToPlaylist(shell, listOf(item.path)) { adding = false }
-    var deleting by remember(item.path) { mutableStateOf(false) }
     var subscribing by remember(item.path) { mutableStateOf(false) }
     if (subscribing) {
         val rules by shell.vm.subscriptions.collectAsStateWithLifecycle()
@@ -56,7 +54,6 @@ internal fun ResourceMenu(shell: Shell, item: MediaEntry, rows: List<MediaEntry>
             subscribing = false
         }
     }
-    if (deleting && saved != null) DeleteDownloads(listOf(saved), shell) { deleting = false }
     val context = androidx.compose.ui.platform.LocalContext.current
     fun close() { if (ui.actions === anchor) ui.actions = null }
     DisposableEffect(anchor, ui) { onDispose { close() } }
@@ -98,23 +95,18 @@ internal fun ResourceMenu(shell: Shell, item: MediaEntry, rows: List<MediaEntry>
                 }
             }
             val section = LocalLibrarySection.current
-            if (section == LibrarySection.HISTORY) {
-                if (!item.unavailable) ActionItem(Icons.Rounded.Replay, "从头播放") {
-                    close()
-                    shell.start(item, rows, fromStart = true, single = true)
-                }
-                ActionItem(Icons.Rounded.History, "移除记录") {
-                    close()
-                    shell.vm.library.removeRecent(item.path)
-                    ui.message("已移除播放记录，保留播放进度")
-                }
+            val history = section == LibrarySection.HISTORY
+            if (history && !item.unavailable) ActionItem(Icons.Rounded.Replay, "从头播放") {
+                close()
+                shell.start(item, rows, fromStart = true, single = true)
             }
             ActionItem(Icons.Rounded.Info, "详情") {
                 close()
                 if (player) ui.selectPlayerTab(0) else shell.details(item, rows, section, localOnly, page)
             }
             val device = item.origin == MediaOrigin.DEVICE
-            if (item.kind != MediaType.FOLDER && !item.unavailable) {
+            // 历史行的作者名负责进入作者主页，菜单只提供作品所在的实际目录。
+            if (history && item.kind != MediaType.FOLDER && !item.unavailable) {
                 ActionItem(Icons.Rounded.FolderOpen, "所在目录") { close(); shell.locate(item) }
             }
             val target = if (device) FavoriteDestination.LOCAL else section?.destination
@@ -135,41 +127,51 @@ internal fun ResourceMenu(shell: Shell, item: MediaEntry, rows: List<MediaEntry>
                     close()
                     deviceActions.remove(item)
                 }
-                return@MoonMenu
-            }
-            if (saved != null) ActionItem(Icons.Rounded.DeleteOutline, "删除下载") {
-                close(); deleting = true
-            } else if (!item.unavailable) ActionItem(Icons.Rounded.Download, "下载") {
-                close()
-                shell.access(item) {
-                    shell.vm.download(item)
-                }
-            }
-            if (item.kind == MediaType.FOLDER && !item.unavailable && item.path != "/") {
-                ActionItem(Icons.Rounded.AttachFile, "附件") {
+            } else {
+                // 已下载的文件在其他页面仅显示状态。播放来源和本机文件删除权限相互独立。
+                if (saved == null && onDeleteDownload == null && !item.unavailable) ActionItem(Icons.Rounded.Download, "下载") {
                     close()
                     shell.access(item) {
-                        ui.libraryPanel = null
-                        shell.nav.navigate("attachments/" + android.net.Uri.encode(item.path))
+                        shell.vm.download(item)
                     }
                 }
-                val rules by shell.vm.subscriptions.collectAsStateWithLifecycle()
-                val exists = rules.any { it.path == item.path }
-                ActionItem(Icons.Rounded.Subscriptions, if (exists) "管理订阅" else "订阅下载") {
+                if (item.kind == MediaType.FOLDER && !item.unavailable && item.path != "/") {
+                    ActionItem(Icons.Rounded.AttachFile, "附件") {
+                        close()
+                        shell.access(item) {
+                            ui.libraryPanel = null
+                            shell.nav.navigate("attachments/" + android.net.Uri.encode(item.path))
+                        }
+                    }
+                    val rules by shell.vm.subscriptions.collectAsStateWithLifecycle()
+                    val exists = rules.any { it.path == item.path }
+                    ActionItem(Icons.Rounded.Subscriptions, if (exists) "管理订阅" else "订阅下载") {
+                        close()
+                        if (exists) shell.mine("subscriptions")
+                        else shell.access(item) { subscribing = true }
+                    }
+                }
+                ActionItem(Icons.Rounded.Share, "分享") {
                     close()
-                    if (exists) shell.mine("subscriptions")
-                    else shell.access(item) { subscribing = true }
+                    if (saved != null && item.kind != MediaType.HLS) shareDownload(context, saved)
+                    else dev.asmrmoon.ui.detail.shareResource(context, item.path)
+                }
+                if (!history && item.kind != MediaType.FOLDER && !item.unavailable && (player || section != null || localOnly)) {
+                    authorOf(item)?.let { author -> ActionItem(Icons.Rounded.Person, "作者") { close(); shell.locate(item, author) } }
+                }
+                if (player) ActionItem(Icons.Rounded.Forum, "评论") { close(); ui.discussion = item.path }
+            }
+            // 只有本地下载页传入文件删除操作。历史中的同名按钮始终只移除记录。
+            if (history || onDeleteDownload != null) {
+                HorizontalDivider(Modifier.padding(horizontal = 12.dp, vertical = 4.dp), color = colors.onSurface.copy(alpha = .10f))
+                ActionItem(Icons.Rounded.DeleteOutline, "删除") {
+                    close()
+                    if (history) {
+                        shell.vm.library.removeRecent(item.path)
+                        ui.message("已删除播放记录，保留播放进度")
+                    } else onDeleteDownload?.invoke()
                 }
             }
-            ActionItem(Icons.Rounded.Share, "分享") {
-                close()
-                if (saved != null && item.kind != MediaType.HLS) shareDownload(context, saved)
-                else dev.asmrmoon.ui.detail.shareResource(context, item.path)
-            }
-            if (item.kind != MediaType.FOLDER && !item.unavailable && (player || section != null || localOnly)) {
-                authorOf(item)?.let { author -> ActionItem(Icons.Rounded.Person, "作者") { close(); shell.locate(item, author) } }
-            }
-            if (player) ActionItem(Icons.Rounded.Forum, "评论") { close(); ui.discussion = item.path }
         }
     }
 }
@@ -184,20 +186,4 @@ internal fun shareDownload(context: android.content.Context, file: Offline) {
         addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
     }
     context.startActivity(android.content.Intent.createChooser(intent, null))
-}
-
-/** 用户确认后只删除下载文件，收藏、历史、播放进度保持不变。 */
-@Composable
-internal fun DeleteDownloads(rows: List<Offline>, shell: Shell, close: () -> Unit) {
-    AlertDialog(onDismissRequest = close, title = { Text("删除 ${rows.size} 个本地文件？") },
-        text = { Text("仅移除所选下载，保留收藏、历史与播放进度。") },
-        confirmButton = { TextButton(onClick = { shell.vm.deleteDownloads(rows); close() }) { Text("删除") } },
-        dismissButton = { TextButton(onClick = close) { Text("取消") } })
-}
-
-/** 使用系统菜单项的最小触控高度、键盘导航和焦点反馈。 */
-@Composable
-private fun ActionItem(icon: ImageVector, label: String, action: () -> Unit) {
-    DropdownMenuItem(text = { Text(label) }, leadingIcon = { Icon(icon, null) },
-        modifier = Modifier.clip(RoundedCornerShape(12.dp)), onClick = action)
 }

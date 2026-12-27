@@ -22,6 +22,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -35,13 +36,18 @@ import androidx.compose.ui.window.PopupProperties
 import dev.asmrmoon.ui.theme.colors
 import dev.asmrmoon.ui.theme.nightColors
 
-/** 单选项共用文字和勾选列。紧凑型用于数字和倍速，视频层固定使用深色底板。 */
+/** 单选项共用文字和勾选列。紧凑型用于数字和倍速，可在指定选项前分隔不同权限的入口。 */
 @Composable
 internal fun <T> ChoiceMenu(title: String, expanded: Boolean, choices: List<T>, value: T, label: (T) -> String,
-    onDismiss: () -> Unit, compact: Boolean = false, video: Boolean = false, select: (T) -> Unit) {
+    onDismiss: () -> Unit, compact: Boolean = false, video: Boolean = false, dividerBefore: T? = null,
+    select: (T) -> Unit) {
     MoonMenu(title, expanded, onDismiss, video = video, minWidth = if (compact) 80.dp else 120.dp,
         maxWidth = if (compact) 144.dp else 200.dp, singleChoice = true) {
         choices.forEach { option ->
+            if (dividerBefore != null && option == dividerBefore) {
+                HorizontalDivider(Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                    color = colors.onSurface.copy(alpha = .10f))
+            }
             ChoiceRow(label(option), option == value, compact) {
                 if (expanded) {
                     onDismiss()
@@ -50,6 +56,21 @@ internal fun <T> ChoiceMenu(title: String, expanded: Boolean, choices: List<T>, 
             }
         }
     }
+}
+
+/** 操作项保留系统菜单的触控高度、键盘导航和禁用状态，按压反馈限制在行内圆角。 */
+@Composable
+internal fun ActionItem(icon: ImageVector, label: String, enabled: Boolean = true,
+    destructive: Boolean = false, action: () -> Unit) {
+    val danger = enabled && destructive
+    DropdownMenuItem(
+        text = {
+            Text(label, color = if (danger) colors.error else Color.Unspecified,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+        },
+        leadingIcon = { Icon(icon, null, tint = if (danger) colors.error else LocalContentColor.current) },
+        modifier = Modifier.clip(RoundedCornerShape(12.dp)), enabled = enabled, onClick = action
+    )
 }
 
 /** 预留勾选列，切换时文字不位移。只缩放绘制层，整行触控高度至少 48 dp。 */

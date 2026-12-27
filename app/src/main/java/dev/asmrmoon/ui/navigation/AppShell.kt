@@ -487,7 +487,8 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, inboxRequest: B
                                     moonPage(nav, "device/{folder}") { e ->
                                         dev.asmrmoon.ui.library.DeviceMediaScreen(latest, e, e.arguments?.getString("folder"))
                                     }
-                                    moonPage(nav, "downloads") { dev.asmrmoon.ui.mine.DownloadsScreen(latest) }
+                                    moonPage(nav, "downloads") { e -> dev.asmrmoon.ui.mine.DownloadsScreen(latest, entry = e) }
+                                    moonPage(nav, "downloadGroups") { dev.asmrmoon.ui.mine.DownloadGroupsScreen(latest) }
                                     moonPage(nav, "downloadSettings") { dev.asmrmoon.ui.settings.DownloadSettings(latest) }
                                     moonPage(nav, "subscriptions") { dev.asmrmoon.ui.settings.SubscriptionScreen(latest) }
                                     moonPage(nav, "downloads/{folder}") { e ->

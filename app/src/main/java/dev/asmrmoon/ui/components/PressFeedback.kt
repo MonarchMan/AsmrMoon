@@ -83,6 +83,17 @@ internal fun Modifier.artworkPress(source: InteractionSource, shape: Shape = Rou
     }
 }
 
+/** 无底色图标只在绘制时轻压，保留键盘焦点和滚动取消时的反馈。 */
+@Composable
+internal fun Modifier.iconPress(source: InteractionSource): Modifier {
+    val amount by pressProgress(source)
+    return graphicsLayer {
+        scaleX = 1f - .12f * amount
+        scaleY = scaleX
+        alpha = 1f - .20f * amount
+    }
+}
+
 /** 独立卡片连同底板一起轻压，热区保留原大小。 */
 @Composable
 internal fun Modifier.cardPress(enabled: Boolean = true, onClick: () -> Unit): Modifier {
