@@ -144,12 +144,12 @@ internal fun Modifier.resourceTarget(path: String, selection: ResourceSelection?
 internal fun LazyListScope.resources(
     rows: List<MediaEntry>, shell: Shell, columns: Int, cloud: Boolean = false, showAuthor: Boolean = true,
     grouped: Boolean = false, selection: ResourceSelection? = null, onSelect: ((MediaEntry) -> Unit)? = null,
-    rowModifier: Modifier = Modifier, groups: ResourceGroups? = null,
+    rowModifier: Modifier = Modifier, groups: ResourceGroups? = null, highlight: String? = null,
     subtitle: (MediaEntry) -> String? = { null },
 ) {
     if (columns == 1) {
         itemsIndexed(rows, key = { _, row -> row.path }) { index, row ->
-            TrackRow(row, shell, rows, rowModifier, subtitle(row), cloud, showAuthor, groupIndex = index.takeIf { grouped },
+            TrackRow(row, shell, rows, rowModifier.directoryHighlight(row.path == highlight), subtitle(row), cloud, showAuthor, groupIndex = index.takeIf { grouped },
                 selection = selection, select = onSelect?.let { start -> { start(row) } }, groups = groups)
         }
         return
@@ -167,6 +167,7 @@ internal fun LazyListScope.resources(
                     val active = selection?.checked?.contains(entry.path) ?: (entry.path == shell.playback.path)
                     val press = rememberPress(entry.path)
                     Column(Modifier.weight(1f).clip(RoundedCornerShape(12.dp))
+                        .directoryHighlight(entry.path == highlight)
                         .then(if (active) Modifier.background(selectedSurface()) else Modifier)
                         .resourceTarget(entry.path, selection, select, open, press),
                         horizontalAlignment = Alignment.CenterHorizontally) {

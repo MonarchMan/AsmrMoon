@@ -230,7 +230,7 @@ private fun DownloadsContent(shell: Shell, folder: String, columns: Int) {
             val children = folders.getValue(path)
             val name = path.substringAfterLast('/')
             Row(Modifier.fillMaxWidth().rowPress {
-                if (selecting) toggle(children) else shell.nav.navigate("downloads/" + Uri.encode(path))
+                if (selecting) toggle(children) else shell.mine("downloads/" + Uri.encode(path))
             }.heightIn(min = 64.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 DownloadArt(shell, MediaEntry(path, MediaType.FOLDER))

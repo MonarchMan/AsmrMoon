@@ -41,6 +41,20 @@ class SmokeApp : MoonApp() {
     }
     /** 使用与正常页面相同的服务入口。验收进程没有联网权限，分页首请求故意失败。 */
     val pageReads = AtomicInteger()
+    @Volatile private var navigationFixture = false
+
+    /** 隔离的本机目录索引只用于导航测试。控制器始终暂停，无需用户文件和读取权限。 */
+    fun navigationMedia(): String = runBlocking {
+        check(packageName == "dev.asmrmoon.uitest")
+        navigationFixture = true
+        val dao = library.deviceMedia()
+        val folder = "local:00000000-0000-0000-0000-000000000101"
+        val file = "local:00000000-0000-0000-0000-000000000102"
+        dao.saveFolder(dev.asmrmoon.data.local.entity.DeviceFolder(folder, "fixture", "folder", "导入目录"))
+        dao.save(dev.asmrmoon.data.local.entity.DeviceMedia(file, "fixture", "media", "导入样本.wav",
+            MediaType.AUDIO, folderId = folder, metadataRead = true, artist = "导入艺术家"))
+        file
+    }
     fun playQueue(paths: List<String>, index: Int = 0, single: Boolean = false, paged: Boolean = false) {
         checkNotNull(memory.manager).start(paths[index], paths, false, true, single,
             if (paged) dev.asmrmoon.playback.QueuePage(2, 1, "/分页") else null)
@@ -267,13 +281,23 @@ class SmokeApp : MoonApp() {
                 "/api/fs/list" -> {
                     val buffer = Buffer()
                     request.body?.writeTo(buffer)
-                    when (JSONObject(buffer.readUtf8()).optString("path")) {
+                    val params = JSONObject(buffer.readUtf8())
+                    when (params.optString("path")) {
+                        "/测试/作者 #1%" -> {
+                            val start = (params.getInt("page") - 1) * 40
+                            val entries = JSONArray()
+                            for (n in start + 1..minOf(start + 40, 46)) entries.put(JSONObject().put("name", "音轨$n.wav"))
+                            JSONObject().put("total", 46).put("content", entries).toString()
+                        }
+                        "/测试/作者 #1%/合辑" -> """{"content":[{"name":"合辑作品.wav"},{"name":"同级作品.wav"}],"total":2}"""
                         "/" -> """{"content":[{"name":"回归目录","is_dir":true}],"total":1}"""
                         "/分页" -> {
                             if (pageReads.incrementAndGet() == 1) throw IOException("模拟续页断网")
                             """{"content":[{"name":"跨页.wav"},{"name":"视频.mp4"},{"name":"跨页.wav"}],"total":43}"""
                         }
-                        "/回归目录" -> """{"content":[{"name":"夜风.mp3"},{"name":"细雨.mp3"},{"name":"说明.txt"},{"name":"样图.png"}],"total":4}"""
+                        "/回归目录" -> if (navigationFixture)
+                            """{"content":[{"name":"夜风.mp3"},{"name":"细雨.mp3"},{"name":"moonlight.wav"}],"total":3}"""
+                        else """{"content":[{"name":"夜风.mp3"},{"name":"细雨.mp3"},{"name":"说明.txt"},{"name":"样图.png"}],"total":4}"""
                         else -> """{"content":[],"total":0}"""
                     }
                 }

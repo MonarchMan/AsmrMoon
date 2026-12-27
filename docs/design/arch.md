@@ -10,7 +10,7 @@
 
 ### 1.1 [应用启动与导航](navigation.md)
 
-`MoonApp` 组装进程级依赖，`MainActivity` 保留桌面和最近任务入口，`MoonActivity` 承载 Compose 与画中画。听听、世界、我的分别保存导航栈，`AppShell` 协调返回、弹层和播放器。
+`MoonApp` 组装进程级依赖，`MainActivity` 保留桌面和最近任务入口，`MoonActivity` 承载 Compose 与画中画。听听、世界、我的分别保存导航栈，`AppShell` 协调返回、弹层和播放器。`NavigationCoordinator` 按资源来源选择目标栈，在该栈就绪后交付目录和可选的作品定位请求。
 
 ### 1.2 [资源浏览与资料库](resources.md)
 

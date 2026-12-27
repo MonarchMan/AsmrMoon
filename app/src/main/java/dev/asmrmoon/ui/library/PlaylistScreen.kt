@@ -50,7 +50,7 @@ internal fun PlaylistsScreen(shell: Shell) {
         }
         itemsIndexed(visible, key = { _, item -> item.id }) { index, item ->
             Row(Modifier.fillMaxWidth().resourceGroup(index, visible.size)
-                .clickable { shell.nav.navigate("playlists/" + item.id) }
+                .clickable { shell.mine("playlists/" + item.id) }
                 .heightIn(min = 68.dp).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 val first = item.paths.firstNotNullOfOrNull { path -> shell.resolve(path)?.takeUnless { it.unavailable } }
@@ -197,8 +197,11 @@ internal fun PlaylistScreen(shell: Shell, id: String) {
                     NameText(row.title, color = if (active) colors.primary else colors.onSurface)
                     when {
                         row.unavailable -> Label("资源已失效")
-                        row.device != null -> Label(row.device.artist ?: "本地媒体")
-                        else -> authorOf(row)?.let { Label(it.name) }
+                        row.device != null -> Label(row.device.artist ?: "本地媒体",
+                            Modifier.textAction("所在目录") { shell.locate(row) })
+                        else -> authorOf(row)?.let { author ->
+                            Label(author.name, Modifier.textAction("作者主页") { shell.locate(row, author) })
+                        }
                     }
                 }
                 if (active) Icon(Icons.Rounded.GraphicEq, "当前作品", tint = colors.primary)
@@ -211,6 +214,10 @@ internal fun PlaylistScreen(shell: Shell, id: String) {
                     Glyph(Icons.Rounded.MoreVert, "作品操作") { open = true }
                     DropdownMenu(open, { open = false }) {
                         DropdownMenuItem({ Text("详情") }, { open = false; shell.details(row, rows) })
+                        if (!row.unavailable) DropdownMenuItem({ Text("所在目录") }, {
+                            open = false
+                            shell.locate(row)
+                        })
                         if (row.unavailable && shell.device?.containsKey(row.path) == true) {
                             DropdownMenuItem({ Text("重新定位") }, { open = false; shell.ui.relinkRequest = row })
                         }

@@ -71,7 +71,7 @@ internal fun ListenScreen(shell: Shell, favorites: List<MediaEntry>, explore: ()
     // 先归组再截取。预览行数只控制首页展示，点播和打开子目录仍使用完整收藏。
     val favoritePreview = remember(hierarchy) { roots.take(FAVORITE_PREVIEW_LIMIT) }
     val groups = ResourceGroups(hierarchy) { folder ->
-        shell.nav.navigate("library/local/" + android.net.Uri.encode(folder.path))
+        shell.mine("library/local/" + android.net.Uri.encode(folder.path))
     }
     val active = shell.playback.path?.let(shell::resolve)?.takeUnless { it.unavailable }
     val authors = remember(recent, active) { recentAuthors(recent, active) }
@@ -121,7 +121,7 @@ internal fun ListenScreen(shell: Shell, favorites: List<MediaEntry>, explore: ()
             if (tiles.isNotEmpty()) item(if (queuePreview) "queuePreview" else "recent") {
                 Section(if (queuePreview) "播放队列" else "最近播放") {
                     TextButton({
-                        if (queuePreview) shell.panel(Panel.Queue) else shell.nav.navigate("library/history")
+                        if (queuePreview) shell.panel(Panel.Queue) else shell.mine("library/history")
                     }) { Text("全部 ›") }
                 }
                 BoxWithConstraints(Modifier.fillMaxWidth()) {
@@ -172,7 +172,7 @@ internal fun ListenScreen(shell: Shell, favorites: List<MediaEntry>, explore: ()
                 }
             }
             if (favoritePreview.isNotEmpty()) {
-                item { Section("本地收藏") { TextButton({ shell.nav.navigate("library/local") }) { Text("全部 ›") } } }
+                item { Section("本地收藏") { TextButton({ shell.mine("library/local") }) { Text("全部 ›") } } }
                 itemsIndexed(favoritePreview, key = { _, item -> item.path }) { index, item ->
                     CompositionLocalProvider(LocalLibrarySection provides LibrarySection.FAVORITES) {
                         TrackRow(item, shell, roots, subtitle = item.device?.let { it.artist ?: "本地媒体" },

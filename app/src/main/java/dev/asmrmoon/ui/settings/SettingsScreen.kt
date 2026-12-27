@@ -58,7 +58,7 @@ internal fun SettingsScreen(shell: Shell) {
                 val files by vm.offline.collectAsStateWithLifecycle()
                 val size = android.text.format.Formatter.formatShortFileSize(androidx.compose.ui.platform.LocalContext.current,
                     files.values.sumOf { it.size })
-                MenuRow(Icons.Rounded.Download, "本地下载", size) { shell.nav.navigate("downloads") }
+                MenuRow(Icons.Rounded.Download, "本地下载", size) { shell.mine("downloads") }
                 GroupDivider()
                 MenuRow(Icons.Rounded.Tune, "下载设置与空间") { shell.nav.navigate("downloadSettings") }
                 GroupDivider()

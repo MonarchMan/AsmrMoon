@@ -125,7 +125,7 @@ internal fun DownloadSettings(shell: Shell) {
             Group {
                 val subscriptions by shell.vm.subscriptions.collectAsStateWithLifecycle()
                 MenuRow(Icons.Rounded.Subscriptions, "订阅下载", "${subscriptions.size} 个") {
-                    shell.nav.navigate("subscriptions")
+                    shell.mine("subscriptions")
                 }
                 GroupDivider()
                 SettingsToggle(Icons.Rounded.Wifi, "仅 Wi-Fi 下载", options.wifi,
@@ -156,13 +156,13 @@ internal fun DownloadSettings(shell: Shell) {
             Section("存储空间")
             Group {
                 MenuRow(Icons.Rounded.Download, "已下载", size(files.values.sumOf { it.size })) {
-                    shell.nav.navigate("downloads") { launchSingleTop = true }
+                    shell.mine("downloads")
                 }
                 if (failed) Label("读取失败，请下拉重试", Modifier.padding(16.dp))
                 else space?.let { snapshot ->
                     GroupDivider()
                     MenuRow(Icons.Rounded.Downloading, "进行中", size(snapshot[SpaceGroup.ACTIVE])) {
-                        shell.nav.navigate("downloads") { launchSingleTop = true }
+                        shell.mine("downloads")
                     }
                     for (group in listOf(SpaceGroup.PAUSED, SpaceGroup.FAILED, SpaceGroup.UNUSED)) {
                         GroupDivider()

@@ -93,7 +93,7 @@ internal fun ProfileScreen(shell: Shell) {
                     Text("同步听音时长到站点", Modifier.weight(1f))
                     Switch(sync, vm.settings::enableSync)
                 }
-                FilledTonalButton({ shell.nav.navigate("library/site") }, Modifier.fillMaxWidth()) { Text("站点收藏") }
+                FilledTonalButton({ shell.mine("library/site") }, Modifier.fillMaxWidth()) { Text("站点收藏") }
                 TextButton({ shell.ui.community = true }, Modifier.fillMaxWidth()) { Text("我的社区 · 评论与通知") }
                 HorizontalDivider()
                 TextButton({ confirm = true }, Modifier.fillMaxWidth(), enabled = !busy) {

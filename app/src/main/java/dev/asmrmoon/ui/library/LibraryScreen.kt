@@ -163,7 +163,7 @@ private fun LibraryContent(shell: Shell, type: String, favorites: List<MediaEntr
             opacity.animateTo(1f, tween(160))
         }
     }
-    // 4、标题和系统返回共用路径。听听直接进入的收藏分组返回原首页。
+    // 4、标题和系统返回共用路径。听听快捷入口打开的首个分组返回「我的」原页面。
     val nested = folder != null && (online || folder.path != initialGroup)
     fun back() {
         when {

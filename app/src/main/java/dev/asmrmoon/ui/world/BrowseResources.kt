@@ -41,7 +41,7 @@ import dev.asmrmoon.ui.navigation.Shell
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun BrowseResources(
-    shell: Shell, folder: MediaEntry, model: BrowseViewModel, browseList: LazyListState,
+    shell: Shell, entry: androidx.navigation.NavBackStackEntry, folder: MediaEntry, model: BrowseViewModel, browseList: LazyListState,
     search: Boolean, pending: Boolean, filter: Int, setFilter: (Int) -> Unit,
     order: DirectoryOrder, descending: Boolean, labels: List<SiteLabel>, modifier: Modifier,
     firstSelection: String?, onSelect: (String) -> Unit, done: () -> Unit, refresh: () -> Unit,
@@ -109,6 +109,12 @@ internal fun BrowseResources(
             val inline = short && maxWidth >= 420.dp * LocalDensity.current.fontScale && filters.isNotEmpty()
             RememberGridAnchor(browseList, columns, headers, rows.size)
             if (selecting) RememberGridAnchor(list, columns, headers, rows.size)
+            val highlight = dev.asmrmoon.ui.components.rememberDirectoryHighlight(
+                entry, list, rows, columns, headers, ready = !pending && !search && !selecting &&
+                    state.page > 0 && !state.loading && state.error == null && state.location.path == folder.path &&
+                    sorted.size == state.entries.size,
+                more = state.hasMore, load = model::load,
+            ) { shell.ui.message("当前目录中未找到这条作品") }
             BatchFrame(shell, firstSelection, rows, unlocked, done) { selection ->
                 RefreshArea(state.refreshing || pending, refresh) {
                     LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(top = if (short) 4.dp else 12.dp, bottom = 20.dp)) {
@@ -130,7 +136,7 @@ internal fun BrowseResources(
                             if (!inline && filters.isNotEmpty()) picker()
                         } } else if (root && rows.isNotEmpty()) item { BrowseChrome(!selecting) { Section("资源目录") } }
                         resources(rows, shell, columns, showAuthor = directoryAuthor == null, grouped = root,
-                            selection = selection, onSelect = ::beginSelection) { row ->
+                            selection = selection, highlight = highlight, onSelect = ::beginSelection) { row ->
                             if (search) row.path.substringBeforeLast('/') else null
                         }
                         item {

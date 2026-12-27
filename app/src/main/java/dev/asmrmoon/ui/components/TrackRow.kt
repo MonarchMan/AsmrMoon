@@ -36,7 +36,7 @@ internal class ResourceGroups(private val tree: ResourceHierarchy, val enter: (M
 internal fun resourceOpen(entry: MediaEntry, shell: Shell, rows: List<MediaEntry>, cloud: Boolean,
     groups: ResourceGroups? = null): () -> Unit {
     if (entry.device != null && entry.kind == MediaType.FOLDER) return {
-        shell.nav.navigate("device/${entry.path}") { launchSingleTop = true }
+        shell.folder(entry)
     }
     // 查看已有收藏不依赖父目录的可用性。访问原目录仍走下方站点校验。
     if (groups != null && groups.contains(entry)) return { groups.enter(entry) }
@@ -117,7 +117,7 @@ internal fun TrackRow(entry: MediaEntry, shell: Shell, source: List<MediaEntry>,
             if (!description.isNullOrBlank()) {
                 if (!folder && selection == null && showAuthor && author != null && author.path != entry.path) {
                     val press = rememberPress(entry.path)
-                    NameText(description, Modifier.resourceTarget(entry.path, null, select, { shell.folder(author) }, press)
+                    NameText(description, Modifier.resourceTarget(entry.path, null, select, { shell.locate(entry, author) }, press)
                         .textPress(press),
                         previewOnHold = previewOnHold,
                         color = colors.onSurfaceVariant, fontSize = MaterialTheme.typography.bodySmall.fontSize)

@@ -104,7 +104,7 @@ internal fun DetailContent(
         val index by shell.vm.device.index.collectAsStateWithLifecycle()
         val current = index?.get(item.path) ?: item
         DetailLayout(current, inPlayer, landscape) {
-            DeviceFacts(current, actions)
+            DeviceFacts(current, actions) { shell.locate(current) }
         }
         return
     }
@@ -177,9 +177,9 @@ internal fun DetailContent(
     }
 }
 
-/** 本机资料缺失时省略字段，艺术家仅作文本展示，文件名保留完整扩展名。 */
+/** 本机资料缺失时省略字段，艺术家不映射到站点作者，文件名保留完整扩展名。 */
 @Composable
-private fun DeviceFacts(item: MediaEntry, actions: @Composable (MediaEntry) -> Unit) {
+private fun DeviceFacts(item: MediaEntry, actions: @Composable (MediaEntry) -> Unit, locate: () -> Unit) {
     val info = item.device ?: return
     if (info.reference != DeviceReference.INDEXED) {
         Label("可从收藏、歌单或播放历史中移除此记录。", lines = 3)
@@ -189,6 +189,7 @@ private fun DeviceFacts(item: MediaEntry, actions: @Composable (MediaEntry) -> U
         Text(it, style = MaterialTheme.typography.bodyLarge, color = colors.onSurfaceVariant)
     }
     if (item.unavailable) Label("文件暂不可用")
+    else TextButton(locate) { Text("所在目录 ›") }
     actions(item)
     HorizontalDivider()
     val type = if (item.kind == MediaType.VIDEO) "视频" else "音频"

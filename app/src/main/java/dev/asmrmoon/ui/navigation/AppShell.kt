@@ -122,12 +122,13 @@ internal class Shell(val vm: MoonViewModel, val nav: NavHostController, val play
         if (lock == null || (lock.reason == "password" && entry.path in vm.unlocked.value)) proceed()
         else ui.accessRequest = AccessRequest(entry, proceed)
     }
-    fun folder(entry: MediaEntry) = access(entry) {
-        ui.expanded = false
-        val current = nav.currentBackStackEntry
-        if (current?.destination?.route == "folder/{path}" && current.arguments?.getString("path") == entry.path) return@access
-        nav.navigate("folder/" + Uri.encode(entry.path))
+    /** 所有资源入口先检查权限，确认可进入后再关闭覆盖层和切换根栈。 */
+    fun folder(entry: MediaEntry) = locate(entry)
+    fun locate(entry: MediaEntry, author: MediaEntry? = null) = access(author ?: entry) {
+        val target = directoryTarget(entry, author) ?: return@access unavailable(entry)
+        ui.navigation.open(target, ui)
     }
+    fun mine(route: String) = ui.navigation.open(NavigationTarget.Mine(route), ui)
     fun ancestor(path: String) {
         val route = if (world && path == "/") "root" else "folder/" + Uri.encode(path)
         if (!nav.popBackStack(route, false)) folder(MediaEntry(path, MediaType.FOLDER))
@@ -177,6 +178,7 @@ internal class Shell(val vm: MoonViewModel, val nav: NavHostController, val play
 }
 
 internal class ShellState(val playerTabs: PagerState, val selectPlayerTab: (Int) -> Unit, val message: (String) -> Unit) {
+    val navigation = NavigationCoordinator()
     var accessRequest by mutableStateOf<AccessRequest?>(null)
     var relinkRequest by mutableStateOf<MediaEntry?>(null)
     var actions by mutableStateOf<Any?>(null)
@@ -261,6 +263,7 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, inboxRequest: B
     val inbox = if (ui.inbox) username?.let { user -> remember(user) { InboxSession(user) } } else null
     LaunchedEffect(inboxRequest, authBusy, username) {
         if (inboxRequest && !authBusy) {
+            ui.navigation.cancel()
             tab = 2
             ui.share = null
             ui.expanded = false
@@ -282,7 +285,7 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, inboxRequest: B
     LaunchedEffect(tab) {
         if (switched) pageAlpha.animateTo(1f, tween(220))
     }
-    val entry by nav.currentBackStackEntryAsState()
+    val entry by key(nav) { nav.currentBackStackEntryAsState() }
     val root = entry?.destination?.route == "root"
     val focus = LocalFocusManager.current
     val holder = rememberSaveableStateHolder()
@@ -299,6 +302,13 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, inboxRequest: B
             tab = index
         } else if (!root) nav.popBackStack("root", false) else ui.scrollToTop.tryEmit(Unit)
     }
+    // 根栈第一次展示时可能尚未创建目的地，不能借用发起方的控制器。
+    val destination = ui.navigation.pending
+    LaunchedEffect(destination, tab, entry) {
+        val target = destination ?: return@LaunchedEffect
+        if (tab != target.tab) switch(target.tab)
+        else entry?.let { ui.navigation.deliver(target, nav, it) }
+    }
     LaunchedEffect(vm) { vm.downloadNotices.collect { ui.message(it) } }
     LaunchedEffect(vm) { vm.device.messages.collect { ui.message(it) } }
     dev.asmrmoon.ui.library.DeviceRelinkPicker(ui, vm.device)
@@ -313,6 +323,7 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, inboxRequest: B
             vm.link.compareAndSet(request, null)
             return@LaunchedEffect
         }
+        ui.navigation.cancel()
         if (request.share == null && tab != 1) { switch(1); return@LaunchedEffect }
         vm.link.compareAndSet(request, null)
         ui.actions = null
@@ -340,6 +351,7 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, inboxRequest: B
         ui.accessRequest = null
         if (username == null) {
             if (signedIn) {
+                ui.navigation.cancel()
                 ui.expanded = false
                 ui.panel = null
                 ui.libraryPanel = null
@@ -451,10 +463,10 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, inboxRequest: B
                                     predictivePopEnterTransition = { EnterTransition.None },
                                     predictivePopExitTransition = { slideOutHorizontally(tween(PageMillis, easing = LinearEasing)) { it } }
                                 ) {
-                                    moonPage(nav, "root") {
+                                    moonPage(nav, "root") { e ->
                                         when (tab) {
                                             0 -> ListenScreen(latest, latestFavorites.orEmpty()) { switch(1) }
-                                            1 -> BrowseScreen(latest, Location())
+                                            1 -> BrowseScreen(latest, Location(), e)
                                             else -> MineScreen(latest)
                                         }
                                     }
@@ -462,12 +474,12 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, inboxRequest: B
                                         dev.asmrmoon.ui.detail.AttachmentScreen(latest, e.arguments?.getString("path").orEmpty())
                                     }
                                     moonPage(nav, "folder/{path}") { e ->
-                                        BrowseScreen(latest, Location(e.arguments?.getString("path") ?: "/"))
+                                        BrowseScreen(latest, Location(e.arguments?.getString("path") ?: "/"), e)
                                     }
                                     moonPage(nav, "settings") { SettingsScreen(latest) }
-                                    moonPage(nav, "device") { dev.asmrmoon.ui.library.DeviceMediaScreen(latest) }
+                                    moonPage(nav, "device") { e -> dev.asmrmoon.ui.library.DeviceMediaScreen(latest, e) }
                                     moonPage(nav, "device/{folder}") { e ->
-                                        dev.asmrmoon.ui.library.DeviceMediaScreen(latest, e.arguments?.getString("folder"))
+                                        dev.asmrmoon.ui.library.DeviceMediaScreen(latest, e, e.arguments?.getString("folder"))
                                     }
                                     moonPage(nav, "downloads") { dev.asmrmoon.ui.mine.DownloadsScreen(latest) }
                                     moonPage(nav, "downloadSettings") { dev.asmrmoon.ui.settings.DownloadSettings(latest) }
@@ -607,7 +619,7 @@ private fun OverlayContent(page: Overlay, shell: Shell, username: String?, activ
                 site.entries.any { it.path == item.path }
             }
             fun close() { ui.detail = null }
-            Details(item, shell, ::close, { close(); shell.folder(it) }, {
+            Details(item, shell, ::close, { shell.locate(item, it) }, {
                 close()
                 if (localOnly) shell.local(item, rows) else shell.start(item, rows,
                     single = section == LibrarySection.HISTORY, page = page.source.page)

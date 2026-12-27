@@ -113,22 +113,22 @@ internal fun MineScreen(shell: Shell) {
                 Group {
                     // 统一从本地标签进入，游客也能直接查看。站点收藏按页加载，入口不显示单侧数量。
                     MenuRow(Icons.Rounded.FavoriteBorder, "我的收藏", tint = roseTint) {
-                        shell.nav.navigate("library/local") { launchSingleTop = true }
+                        shell.mine("library/local")
                     }
                     GroupDivider()
                     val playlists by vm.playlists.items.collectAsStateWithLifecycle()
-                    MenuRow(Icons.AutoMirrored.Rounded.QueueMusic, "我的歌单", playlists.size.toString()) { shell.nav.navigate("playlists") }
+                    MenuRow(Icons.AutoMirrored.Rounded.QueueMusic, "我的歌单", playlists.size.toString()) { shell.mine("playlists") }
                     GroupDivider()
-                    MenuRow(Icons.Rounded.History, "播放历史", recent.size.toString()) { shell.nav.navigate("library/history") }
+                    MenuRow(Icons.Rounded.History, "播放历史", recent.size.toString()) { shell.mine("library/history") }
                     GroupDivider()
                     val device by vm.device.index.collectAsStateWithLifecycle()
                     MenuRow(Icons.Rounded.LibraryMusic, "本地媒体", device?.size?.toString().orEmpty(), skyTint) {
-                        shell.nav.navigate("device") { launchSingleTop = true }
+                        shell.mine("device")
                     }
                     GroupDivider()
                     MenuRow(Icons.Rounded.Download, "本地下载",
                         if (downloads.isEmpty()) files.size.toString() else "${downloads.size} 个任务", skyTint) {
-                        shell.nav.navigate("downloads") { launchSingleTop = true }
+                        shell.mine("downloads")
                     }
                     if (user != null) {
                         GroupDivider()

@@ -62,7 +62,8 @@ import kotlinx.coroutines.*
 /** 一个目录页持有独立的浏览列表与搜索结果，收起搜索即可恢复浏览位置。 */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-internal fun BrowseScreen(shell: Shell, location: Location, directory: BrowseViewModel = viewModel(),
+internal fun BrowseScreen(shell: Shell, location: Location, entry: androidx.navigation.NavBackStackEntry,
+    directory: BrowseViewModel = viewModel(),
     results: BrowseViewModel = viewModel(key = "inline-search")) {
     val user by shell.vm.account.username.collectAsStateWithLifecycle()
     val busy by shell.vm.account.authBusy.collectAsStateWithLifecycle()
@@ -99,6 +100,9 @@ internal fun BrowseScreen(shell: Shell, location: Location, directory: BrowseVie
         onDispose { shell.ui.selectingResources = false }
     }
     fun setFilter(value: Int) { if (search) resultFilter = value else directoryFilter = value }
+    SideEffect {
+        entry.savedStateHandle[dev.asmrmoon.ui.navigation.NavigationCoordinator.FILTERED] = expanded || directoryFilter != 0
+    }
     val author = !search && authorOf(folder) == folder
     fun closeSearch() {
         if (!expanded) return
@@ -187,7 +191,7 @@ internal fun BrowseScreen(shell: Shell, location: Location, directory: BrowseVie
         Column(Modifier.fillMaxSize().then(if (root) Modifier.pageLight(PageLight.World, list) else Modifier)
             .padding(horizontal = if (root) 19.dp else 16.dp)) {
             BrowseChrome(!selecting) {
-                if (!compactSearch(focused)) Header(title, if (root) null else if (expanded) ::closeSearch else shell::back, compact) {
+                if (!compactSearch(focused)) Header(title, if (root && entry.destination.route == "root") null else if (expanded) ::closeSearch else shell::back, compact) {
                     if (root && !expanded && short) RootSearchEntry(Modifier.weight(3f).padding(end = 8.dp), true, openSearch)
                     if (!root) {
                         if (!expanded) Glyph(Icons.Rounded.Search, "搜索当前目录", action = openSearch)
@@ -244,7 +248,7 @@ internal fun BrowseScreen(shell: Shell, location: Location, directory: BrowseVie
                         }
                         else -> Modifier
                     }
-                    BrowseResources(shell, folder, model, list, search, busy || search && state.location != target, filter, ::setFilter,
+                    BrowseResources(shell, entry, folder, model, list, search, busy || search && state.location != target, filter, ::setFilter,
                         activeSort.field, activeSort.descending, labels.orEmpty(), Modifier.fillMaxSize().then(interaction),
                         firstSelection, onSelect = { path ->
                             focused = false

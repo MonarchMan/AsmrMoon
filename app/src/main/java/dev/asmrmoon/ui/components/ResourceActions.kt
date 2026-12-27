@@ -80,7 +80,7 @@ internal fun ResourceMenu(shell: Shell, item: MediaEntry, rows: List<MediaEntry>
             if (item.origin == MediaOrigin.DEVICE && item.kind == MediaType.FOLDER) {
                 ActionItem(Icons.Rounded.FolderOpen, "打开文件夹") {
                     close()
-                    shell.nav.navigate("device/${item.path}") { launchSingleTop = true }
+                    shell.folder(item)
                 }
                 if (deviceActions != null && item.path in deviceActions.roots) {
                     ActionItem(Icons.Rounded.RemoveCircleOutline, "移除文件夹") { close(); deviceActions.remove(item) }
@@ -114,6 +114,9 @@ internal fun ResourceMenu(shell: Shell, item: MediaEntry, rows: List<MediaEntry>
                 if (player) ui.selectPlayerTab(0) else shell.details(item, rows, section, localOnly, page)
             }
             val device = item.origin == MediaOrigin.DEVICE
+            if (item.kind != MediaType.FOLDER && !item.unavailable) {
+                ActionItem(Icons.Rounded.FolderOpen, "所在目录") { close(); shell.locate(item) }
+            }
             val target = if (device) FavoriteDestination.LOCAL else section?.destination
             val liked = favoriteChecked(shell, item, cloud, target)
             if (!device || !item.unavailable || liked) {
@@ -154,7 +157,7 @@ internal fun ResourceMenu(shell: Shell, item: MediaEntry, rows: List<MediaEntry>
                 val exists = rules.any { it.path == item.path }
                 ActionItem(Icons.Rounded.Subscriptions, if (exists) "管理订阅" else "订阅下载") {
                     close()
-                    if (exists) shell.nav.navigate("subscriptions")
+                    if (exists) shell.mine("subscriptions")
                     else shell.access(item) { subscribing = true }
                 }
             }
@@ -163,10 +166,10 @@ internal fun ResourceMenu(shell: Shell, item: MediaEntry, rows: List<MediaEntry>
                 if (saved != null && item.kind != MediaType.HLS) shareDownload(context, saved)
                 else dev.asmrmoon.ui.detail.shareResource(context, item.path)
             }
-            if (player) {
-                authorOf(item)?.let { author -> ActionItem(Icons.Rounded.Person, "作者") { close(); shell.folder(author) } }
-                ActionItem(Icons.Rounded.Forum, "评论") { close(); ui.discussion = item.path }
+            if (item.kind != MediaType.FOLDER && !item.unavailable && (player || section != null || localOnly)) {
+                authorOf(item)?.let { author -> ActionItem(Icons.Rounded.Person, "作者") { close(); shell.locate(item, author) } }
             }
+            if (player) ActionItem(Icons.Rounded.Forum, "评论") { close(); ui.discussion = item.path }
         }
     }
 }

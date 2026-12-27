@@ -65,7 +65,7 @@ internal fun DeviceRelinkPicker(ui: ShellState, state: DeviceMediaState) {
 
 /** 每一层独立保存搜索、排序与滚动位置。文件夹始终从系统选择，不能由站点路径打开。 */
 @Composable
-internal fun DeviceMediaScreen(shell: Shell, parent: String? = null) {
+internal fun DeviceMediaScreen(shell: Shell, entry: androidx.navigation.NavBackStackEntry, parent: String? = null) {
     val state = shell.vm.device
     val index by state.index.collectAsStateWithLifecycle()
     val folders by state.folders.collectAsStateWithLifecycle()
@@ -104,6 +104,7 @@ internal fun DeviceMediaScreen(shell: Shell, parent: String? = null) {
     val actions = remember(roots) { DeviceActions(roots) { removing = it } }
     val empty = folders?.isEmpty() == true && index?.isEmpty() == true
     val constrained = query.isNotBlank() || filter != LibraryMedia.ALL
+    SideEffect { entry.savedStateHandle[dev.asmrmoon.ui.navigation.NavigationCoordinator.FILTERED] = constrained }
     LaunchedEffect(list) { shell.ui.scrollToTop.collect { list.animateScrollToItem(0) } }
     if (selecting) DisposableEffect(shell.ui) {
         shell.ui.selectingResources = true
@@ -129,6 +130,8 @@ internal fun DeviceMediaScreen(shell: Shell, parent: String? = null) {
         val columns = columnsFor(shell, width)
         val tracks = remember(items) { items.filter { it.kind != MediaType.FOLDER } }
         RememberGridAnchor(list, columns, 0, items.size)
+        val highlight = rememberDirectoryHighlight(entry, list, items, columns, 0,
+            ready = rows != null && !busy && !selecting) { shell.ui.message("未找到这条作品，请刷新本地媒体") }
         Column {
             BrowseChrome(!selecting) {
                 if (!compactSearch(shell.ui.searchFocused)) Header(scope?.name ?: "本地媒体", shell::back) {
@@ -169,7 +172,7 @@ internal fun DeviceMediaScreen(shell: Shell, parent: String? = null) {
                                     }) { Text("显示全部") }
                                 }
                             }
-                            resources(items, shell, columns, grouped = true, selection = selection,
+                            resources(items, shell, columns, grouped = true, selection = selection, highlight = highlight,
                                 onSelect = { entry ->
                                     if (entry.kind != MediaType.FOLDER && !entry.unavailable) {
                                         focus.clearFocus()

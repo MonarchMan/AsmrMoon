@@ -417,7 +417,7 @@ internal fun FullPlayer(shell: Shell, item: MediaEntry, progress: State<Float>, 
                 .then(if (landscape) Modifier else Modifier.displayCutoutPadding())) { page ->
                 if (page == 0) {
                     key(item.path) {
-                        DetailContent(item, shell, shell::folder, comments = { shell.ui.discussion = item.path },
+                        DetailContent(item, shell, { shell.locate(item, it) }, comments = { shell.ui.discussion = item.path },
                             inPlayer = true, landscape = landscape)
                     }
                 } else {
@@ -436,8 +436,8 @@ internal fun FullPlayer(shell: Shell, item: MediaEntry, progress: State<Float>, 
                                 val sources by shell.vm.player.openedSources.collectAsStateWithLifecycle()
                                 if (sources[item.path] == true && state.error == null)
                                     Text("本地播放", style = MaterialTheme.typography.labelSmall, color = colors.primary)
-                                item.device?.artist?.let { Label(it) }
-                                if (author != null) NameText(author.name + " ›", Modifier.textAction { shell.folder(author) }.padding(vertical = if (landscape) 2.dp else 6.dp),
+                                val link = author?.name ?: item.device?.let { it.artist?.takeIf(String::isNotBlank) ?: "本地媒体" }
+                                if (link != null) NameText("$link ›", Modifier.textAction { shell.locate(item, author) }.padding(vertical = if (landscape) 2.dp else 6.dp),
                                     fontSize = if (landscape) 13.sp else androidx.compose.ui.unit.TextUnit.Unspecified,
                                     lineHeight = if (landscape) 17.sp else androidx.compose.ui.unit.TextUnit.Unspecified,
                                     color = colors.onSurfaceVariant)

@@ -69,6 +69,7 @@ class NavigationSmoke : Instrumentation() {
                 "theme-day" -> checkAppearance(Appearance.DAY, Appearance.SYSTEM)
                 "listen-preview" -> app.withListenPreview(::listenPreview)
                 "listen-press" -> app.withListenPreview { listenPress(app) }
+                "navigation", "navigation-list" -> directoryNavigation(app, stage == "navigation-list")
                 "queue-window" -> queueWindow(app)
                 "queue-dynamic", "queue-resume" -> queueDynamic(app, stage == "queue-resume")
                 "queue-rewind" -> queueRewind(app)
@@ -347,6 +348,92 @@ class NavigationSmoke : Instrumentation() {
         val deadline = SystemClock.uptimeMillis() + inspectSeconds * 1000L
         while (SystemClock.uptimeMillis() < deadline && !done.exists()) SystemClock.sleep(250)
         done.delete()
+    }
+
+    /** 从真实播放器跨三个根栈，核对选中语义、旧页面恢复、翻页定位和重复进入。 */
+    private fun directoryNavigation(app: SmokeApp, list: Boolean) {
+        val local = app.navigationMedia()
+        val author = "/测试/作者 #1%"
+        val track = "$author/音轨46.wav"
+        app.favoriteGrid(!list)
+        launchFixture()
+        fun selected(label: String) {
+            step = "底栏选中$label"
+            awaitNode(label) { it.isSelected }
+            idle()
+        }
+        withController { player ->
+            fun set(path: String) {
+                runOnMainSync { player.pause(); player.setMediaItem(queueItem(path)) }
+                awaitPlayer("切换暂停样本") { player.currentMediaItem?.mediaId == path && !player.playWhenReady }
+            }
+            // 1、保留世界的旧目录与我的二级页。定位到第二页时核对相邻作品，避免误认迷你条。
+            tap("世界")
+            tap("回归目录")
+            expect("夜风")
+            tap("我的")
+            tap("设置")
+            set(track)
+            tap("音轨46")
+            tap("作者 #1% ›")
+            selected("世界")
+            expect("音轨45")
+            tap("我的")
+            expect("网格视图")
+            tap("音轨46")
+            tap("作品详情")
+            tap("作者主页 · 作者 #1% ›")
+            selected("世界")
+            expect("音轨45")
+            back("夜风")
+            // 2、从听听里的播放器打开多层目录，返回到先前的世界页面。
+            tap("听听")
+            set("$author/合辑/合辑作品.wav")
+            tap("合辑作品")
+            tap("更多操作")
+            tap("所在目录")
+            selected("世界")
+            expect("同级作品")
+            back("夜风")
+            // 3、同一入口在本机作品上应进入我的并定位到导入文件夹。
+            set(local)
+            tap("导入样本")
+            tap("导入艺术家 ›")
+            selected("我的")
+            expect("导入目录")
+            back("网格视图")
+            tap("世界")
+            expect("夜风")
+            awaitPlayer("导航不修改队列和播放意图") {
+                player.mediaItemCount == 1 && player.currentMediaItem?.mediaId == local && !player.playWhenReady
+            }
+            // 4、同目录搜索中打开作品所在位置，返回仍能继续查看搜索结果。
+            tap("搜索当前目录")
+            expect("提交搜索")
+            val editor = checkNotNull(automation.rootInActiveWindow.findFocus(AccessibilityNodeInfo.FOCUS_INPUT))
+            check(editor.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply {
+                putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, "moon")
+            }))
+            tap("提交搜索")
+            expect("moonlight")
+            tap("moonlight")
+            expect("收起播放器")
+            tap("更多操作")
+            tap("所在目录")
+            expect("细雨")
+            selected("世界")
+            back("清空关键词")
+            expect("moon")
+            expect("搜索结果")
+            back("夜风")
+            // 5、听听的历史快捷入口切换到我的，并保留世界的原目录。
+            tap("听听")
+            tap("全部 ›")
+            expect("播放历史")
+            selected("我的")
+            tap("世界")
+            expect("夜风")
+        }
     }
 
     /** 读取真实系统时间线，检查大目录、补页、连续插入和进程恢复。 */
@@ -1129,9 +1216,10 @@ class NavigationSmoke : Instrumentation() {
             expect("专辑")
             tap("查看目录")
             expect("细雨")
-            back("查看目录")
-            back("睡眠定时")
+            back("搜索作品或作者")
             tap("我的")
+            expect("查看目录")
+            back("我的收藏")
             tap("我的收藏")
             expect("独立")
             hidden("专辑", "日光", "夜风")
