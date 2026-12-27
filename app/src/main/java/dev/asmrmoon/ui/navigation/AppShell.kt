@@ -470,6 +470,12 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, inboxRequest: B
                                             else -> MineScreen(latest)
                                         }
                                     }
+                                    moonPage(nav, "updates/{category}") { e ->
+                                        val category = dev.asmrmoon.domain.UpdateCategory.entries.firstOrNull {
+                                            it.name == e.arguments?.getString("category")
+                                        }
+                                        if (category != null) dev.asmrmoon.ui.listen.UpdatesScreen(latest, category)
+                                    }
                                     moonPage(nav, "attachments/{path}") { e ->
                                         dev.asmrmoon.ui.detail.AttachmentScreen(latest, e.arguments?.getString("path").orEmpty())
                                     }

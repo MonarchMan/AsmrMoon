@@ -12,8 +12,9 @@ import dev.asmrmoon.util.childPath
 import dev.asmrmoon.util.classify
 
 class MediaRepository(private val api: AsmrMoonApi) {
-    suspend fun browse(path: String, query: String, page: Int, kind: SearchKind = SearchKind.ALL): Page {
-        val request = ListRequest(path, page)
+    suspend fun browse(path: String, query: String, page: Int, kind: SearchKind = SearchKind.ALL,
+        directoryPageSize: Int = 40): Page {
+        val request = ListRequest(path, page, per_page = directoryPageSize)
         val search = SearchRequest(query.trim(), page, parent = path, scope = kind.scope)
         val searching = search.keywords.isNotEmpty()
         val result = if (searching) api.search(search).checked() else api.list(request).checked()
@@ -28,8 +29,8 @@ class MediaRepository(private val api: AsmrMoonApi) {
             MediaEntry(childPath(parent, name), kind, row.thumb?.takeIf { it.startsWith("https://") }, row.modified,
                 row.locked?.restriction(), row.label_list.names(), row.size?.takeIf { !row.directory && it > 0 })
         }
-        // The server counts documents and covers too, even when we hide them.
-        val limit = if (searching) search.per_page else request.per_page
-        return Page(items, rows.isNotEmpty() && page * limit < result.total)
+        // 站点可缩小请求的页长。分页基于原始条目，过滤掉整页封面时也要继续。
+        val limit = result.per_page?.takeIf { it > 0 } ?: if (searching) search.per_page else request.per_page
+        return Page(items, rows.isNotEmpty() && (result.has_more ?: (page.toLong() * limit < result.total)))
     }
 }

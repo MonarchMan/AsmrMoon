@@ -68,6 +68,7 @@ class NavigationSmoke : Instrumentation() {
                 "theme-night" -> checkAppearance(Appearance.NIGHT, Appearance.DAY)
                 "theme-day" -> checkAppearance(Appearance.DAY, Appearance.SYSTEM)
                 "listen-preview" -> app.withListenPreview(::listenPreview)
+                "updates" -> latestUpdates()
                 "listen-press" -> app.withListenPreview { listenPress(app) }
                 "navigation", "navigation-list" -> directoryNavigation(app, stage == "navigation-list")
                 "queue-window" -> queueWindow(app)
@@ -233,6 +234,37 @@ class NavigationSmoke : Instrumentation() {
         absent("收藏11")
         absent("收藏12")
         inspectFixture()
+    }
+
+    /** 预览、多选和实际播放器只接收十组三条，类型筛选仍能找到第十一位作者。 */
+    private fun latestUpdates() {
+        launchFixture()
+        revealInList("中文")
+        tap("中文")
+        expect("4")
+        tap("视频")
+        expect("末位短片")
+        tap("全部")
+        expect("试听1-4")
+        holdResource("试听1-4", 1250)
+        expect("已选 1")
+        tap("全选")
+        expect("已选 30")
+        back("试听1-4")
+        withController { player ->
+            tap("试听1-4")
+            awaitPlayer("更新页队列排除隐藏作者及第四条音轨") {
+                val paths = List(player.mediaItemCount) { player.getMediaItemAt(it).mediaId }
+                paths == (1..10).flatMap { n -> (4 downTo 2).map { "/中文音声/样本作者$n/试听$n-$it.wav" } }
+            }
+            expect("收起播放器")
+            tap("收起播放器")
+            expect("试听1-4")
+            scrollToLastGroup("查看更多作者")
+            tap("查看更多作者")
+            awaitNode("世界") { it.isSelected }
+            expect("样本作者1")
+        }
     }
 
     /** 竖屏下按住截断名称、头像和封面。只操作验收包，截图仅在内存中取样，不保存整屏内容。 */
@@ -1099,7 +1131,12 @@ class NavigationSmoke : Instrumentation() {
 
     /** 只在目标尚未显示时滚动当前应用，适配小屏、长文与大字体。每次先重读 Compose 节点。 */
     private fun revealComment(label: String, forward: Boolean = true, maxSwipes: Int = 6) {
-        step = "在当前楼层查找「$label」"
+        revealInList(label, forward, maxSwipes)
+    }
+
+    /** 通用滚动查找，按可视区域取步长并限制最大尝试次数。 */
+    private fun revealInList(label: String, forward: Boolean = true, maxSwipes: Int = 6) {
+        step = "在当前列表查找「$label」"
         val bounds = android.graphics.Rect()
         val sort = android.graphics.Rect()
         repeat(maxSwipes + 1) { attempt ->
@@ -1362,14 +1399,14 @@ class NavigationSmoke : Instrumentation() {
     }
 
     /** 在实际列表范围内上滑，直到末尾分组出现。再滑一次使末行完全可见，避免测量到被裁切的标题。 */
-    private fun scrollToLastGroup(): Int {
-        step = "滚动至站点收藏末尾分组"
+    private fun scrollToLastGroup(label: String = "末尾分组"): Int {
+        step = "滚动至列表末尾「$label」"
         val bounds = android.graphics.Rect()
         repeat(12) {
             if (android.os.Build.VERSION.SDK_INT >= 34) automation.clearCache()
             val root = checkNotNull(automation.rootInActiveWindow)
             check(root.packageName?.toString() == targetContext.packageName)
-            val visible = find(root, "末尾分组") { true } != null
+            val visible = find(root, label) { true } != null
             root.getBoundsInScreen(bounds)
             val x = bounds.centerX()
             val start = bounds.centerY() + bounds.height() / 6
@@ -1378,7 +1415,7 @@ class NavigationSmoke : Instrumentation() {
             android.os.ParcelFileDescriptor.AutoCloseInputStream(command).use { it.readBytes() }
             idle()
             if (visible) {
-                awaitNode("末尾分组") { true }.getBoundsInScreen(bounds)
+                awaitNode(label) { true }.getBoundsInScreen(bounds)
                 return bounds.centerY()
             }
         }

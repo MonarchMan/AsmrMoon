@@ -12,7 +12,7 @@ data class SearchRequest(
     val parent: String = "/", val password: String = "", val scope: Int = 0,
 )
 data class FileRequest(val path: String, val password: String = "")
-data class Directory(val content: List<RemoteEntry>?, val total: Int)
+data class Directory(val content: List<RemoteEntry>?, val total: Int, val per_page: Int? = null, val has_more: Boolean? = null)
 /** 缺失原因的锁也按受限处理，避免把未知权限放进自动播放队列。 */
 class RemoteLock(val reason: String?, val required_tier: Int?) {
     fun restriction() = Restriction(reason, required_tier)

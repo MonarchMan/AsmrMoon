@@ -16,6 +16,8 @@
 
 `BrowseViewModel` 按导航条目管理目录、搜索与分页。领域层用逻辑路径识别作者、筛选作品和选择封面。`LibraryState` 管理历史与收藏，`PlaylistState` 管理本机歌单，批量操作按显示顺序处理。公开分享与普通目录独立校验，附件按需读取。
 
+「听听」首页使用本地资源展示分类入口。[最近更新](resources.md#8-最近更新)由子页按需启动，`UpdateRepository` 读取目录和分类快照，`UpdateCalendar` 按北京时间确定最近有效更新日。每种筛选最多预览 10 位作者，每位 3 部作品。列表、播放与多选共享同一份预览，完整目录由「世界」承接。
+
 [ResourceHierarchy](../../app/src/main/java/dev/asmrmoon/domain/ResourceHierarchy.kt) 按完整路径段组织同一来源的资源。收藏按层浏览，批量下载选取最外层条目。收藏只在展示时归组，下载归档仍由离线仓库负责。
 
 [本地媒体](device-media.md) 由 `DeviceMediaRepository` 管理用户选择的设备文档和文件夹，`DeviceMediaState` 提供索引与导入状态。`DeviceMetadataReader` 按修订号补全本机资料和封面。收藏、歌单、历史与播放会话共享文件标识，重新定位时由仓库替换授权引用。文档原件由用户管理，下载仓库不拥有它们。

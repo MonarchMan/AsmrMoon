@@ -112,6 +112,11 @@ class MoonViewModel(application: android.app.Application) : AndroidViewModel(app
     }
     internal val batches = dev.asmrmoon.ui.world.BatchRequests(app, viewModelScope, library) { account.authBusy.value }
     internal val catalog = CatalogRepository(app.account)
+    private val updatePages = lazy {
+        dev.asmrmoon.ui.listen.UpdatesState(
+            dev.asmrmoon.data.repository.UpdateRepository(app.account, app.media, app.resourcesCache, app.frames))
+    }
+    internal val updates by updatePages
     internal val unlocked = app.account.access.unlocked
     internal suspend fun unlock(path: String, password: String) = app.account.access.unlock(path, password)
     val chat = CommentRepository(app.account.api, app.http)
@@ -150,6 +155,7 @@ class MoonViewModel(application: android.app.Application) : AndroidViewModel(app
                     }
                     previous = who
                     if (who != "已保存的账号") app.resourcesCache.switchOwner(who)
+                    if (updatePages.isInitialized()) updates.clear()
                 }
         }
         fetchArtwork()
@@ -208,6 +214,7 @@ class MoonViewModel(application: android.app.Application) : AndroidViewModel(app
             library.site.expire()
             chat.clear()
             app.resourcesCache.clear()
+            if (updatePages.isInitialized()) updates.clear()
             artwork.value = null
         }
         withContext(Dispatchers.IO) {

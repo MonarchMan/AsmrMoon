@@ -37,6 +37,18 @@ class MediaRepositoryTest {
         assertEquals("/", JsonParser.parseString(request.body.readUtf8()).asJsonObject["path"].asString)
     }
 
+    @Test fun updateListingHonorsServerPageLimitEvenWhenAllRowsAreFiltered() = runBlocking {
+        reply("""{"total":3,"per_page":2,"content":[{"name":"cover.jpg"},{"name":"readme.md"}]}""")
+        val first = repository.browse("/English", "", 1, directoryPageSize = 500)
+        assertTrue(first.entries.isEmpty())
+        assertTrue(first.hasMore)
+        assertEquals(500, JsonParser.parseString(server.takeRequest().body.readUtf8()).asJsonObject["per_page"].asInt)
+        reply("""{"total":3,"per_page":2,"has_more":false,"content":[{"name":"A","is_dir":true}]}""")
+        val last = repository.browse("/English", "", 2, directoryPageSize = 500)
+        assertFalse(last.hasMore)
+        assertEquals("/English/A", last.entries.single().path)
+    }
+
     @Test fun searchPreservesSpacesAndUsesParent() = runBlocking {
         reply("""{"total":1,"content":[{"name":" 试听 🪡.mp4.M3U8","parent":"/中文音声/作者/"},{"name":"outside.mp4","parent":"/中文音声2"}]}""")
         val result = repository.browse("/中文音声", "  试听 ", 1)

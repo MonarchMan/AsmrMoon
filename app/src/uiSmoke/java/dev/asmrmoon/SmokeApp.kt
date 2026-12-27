@@ -282,7 +282,10 @@ class SmokeApp : MoonApp() {
                     val buffer = Buffer()
                     request.body?.writeTo(buffer)
                     val params = JSONObject(buffer.readUtf8())
-                    when (params.optString("path")) {
+                    val path = params.optString("path")
+                    when (path) {
+                        "/中文音声" -> updateSample(null)
+                        in (1..11).map { "/中文音声/样本作者$it" } -> updateSample(path.substringAfterLast("作者").toInt())
                         "/测试/作者 #1%" -> {
                             val start = (params.getInt("page") - 1) * 40
                             val entries = JSONArray()
@@ -307,6 +310,22 @@ class SmokeApp : MoonApp() {
             Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200).message("OK")
                 .body(json.toResponseBody("application/json".toMediaType())).build()
         }.build()
+    }
+
+    /** 十一位作者各有四条静音音轨。只有被全部预览排除的末位作者含有视频。 */
+    private fun updateSample(author: Int?): String {
+        val items = JSONArray()
+        fun row(name: String, minute: Int, folder: Boolean = false) {
+            items.put(JSONObject().put("name", name).put("is_dir", folder)
+                .put("modified", "2025-06-01T06:${minute}:00Z"))
+        }
+        if (author == null) {
+            for (n in 1..11) row("样本作者$n", 54 - n, true)
+        } else {
+            for (n in 1..4) row("试听$author-$n.wav", 50 - author + n)
+            if (author == 11) row("末位短片.mp4", 20)
+        }
+        return JSONObject().put("total", items.length()).put("content", items).toString()
     }
 
     /** 仅对重试样本模拟一次失败。成功时保留足够长的正文，便于验证滚到顶部后继续下滑收起。 */

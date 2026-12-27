@@ -171,6 +171,10 @@ internal fun ListenScreen(shell: Shell, favorites: List<MediaEntry>, explore: ()
                     }
                 }
             }
+            item("updates") {
+                Section("最近更新")
+                UpdateShortcuts { category -> shell.nav.navigate("updates/" + category.name) { launchSingleTop = true } }
+            }
             if (favoritePreview.isNotEmpty()) {
                 item { Section("本地收藏") { TextButton({ shell.mine("library/local") }) { Text("全部 ›") } } }
                 itemsIndexed(favoritePreview, key = { _, item -> item.path }) { index, item ->
