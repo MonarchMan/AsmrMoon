@@ -66,9 +66,9 @@ interface OfflineDao {
     @Query("SELECT * FROM transfer_files WHERE taskId = :id ORDER BY priority DESC, rowid")
     suspend fun children(id: String): List<TransferFile>
 
-    /** 最多三个活跃写入者。额外取三项，避免同路径被占用时漏掉可领取文件。 */
-    @Query("SELECT * FROM transfer_files WHERE taskId = :id AND status = 'queued' ORDER BY priority DESC, rowid LIMIT 6")
-    suspend fun candidates(id: String): List<TransferFile>
+    /** 最多三个活跃写入者。额外取三项跨过同路径占用，再为暂缓的文件保留位置。 */
+    @Query("SELECT * FROM transfer_files WHERE taskId = :id AND status = 'queued' ORDER BY priority DESC, rowid LIMIT :limit")
+    suspend fun candidates(id: String, limit: Int = 6): List<TransferFile>
 
     @Query("SELECT status FROM transfer_files WHERE taskId = :id AND path = :path")
     suspend fun childStatus(id: String, path: String): String?

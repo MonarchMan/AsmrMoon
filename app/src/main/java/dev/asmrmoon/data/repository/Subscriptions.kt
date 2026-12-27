@@ -2,6 +2,8 @@ package dev.asmrmoon.data.repository
 
 import dev.asmrmoon.data.local.dao.OfflineDao
 import dev.asmrmoon.data.local.entity.*
+import dev.asmrmoon.data.remote.PasswordRequired
+import dev.asmrmoon.data.remote.SiteError
 import dev.asmrmoon.model.MediaEntry
 import dev.asmrmoon.model.MediaType
 import dev.asmrmoon.util.classify
@@ -9,10 +11,28 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import retrofit2.HttpException
 import java.util.UUID
 
 /** 基线只记录观察到的版本。超出单次配额的作品不写入基线，下次仍然可领取。 */
 internal data class ScanPlan(val observed: List<SeenFile>, val selected: List<SeenFile>, val left: Int)
+
+/** 订阅结果会保存到本机，只使用固定文案和状态码，避免记录站点原始响应、路径或凭据。 */
+internal fun Exception.subscriptionMessage(): String {
+    val status = when (this) {
+        is PasswordRequired -> return "目录需要密码，无法自动检查"
+        is SiteError -> status
+        is HttpException -> code()
+        else -> null
+    }
+    return when (status) {
+        401 -> "登录已失效，请重新登录后检查"
+        403 -> "无权读取订阅目录，请检查访问权限"
+        404 -> "订阅目录不存在，请确认目录是否已移动"
+        429 -> "检查过于频繁，请稍后重试"
+        else -> downloadMessage("订阅检查失败，请稍后重试")
+    }
+}
 
 internal fun planScan(rule: Subscription, previous: List<SeenFile>, listing: List<SeenFile>): ScanPlan {
     val files = listing.filter { it.path.startsWith(rule.path + "/") && it.subscriptionId == rule.id &&
@@ -85,8 +105,8 @@ internal class Subscriptions(
                     try {
                         network.walk(MediaEntry(rule.path, MediaType.FOLDER), {
                             if (owner.value != rule.owner || protected(rule.path)) throw ExportProblem("请重新确认访问权限")
-                        }, refresh = true) { path, folder, version ->
-                            if (!folder && !protected(path)) listing.add(SeenFile(id, path, version.size, version.modified))
+                        }, subscriptionProtected = protected) { path, folder, version ->
+                            if (!folder) listing.add(SeenFile(id, path, version.size, version.modified))
                         }
                     } finally { watcher.cancel() }
                 }
@@ -113,8 +133,11 @@ internal class Subscriptions(
             } catch (e: Exception) {
                 currentCoroutineContext().ensureActive()
                 gate.withLock {
-                    if (rules.first().any { it == rule }) dao.saveRule(rule.copy(
-                        message = (e as? ExportProblem)?.message ?: "检查未完成，请稍后重试"))
+                    // 网络切换只中止本次扫描。等待恢复时不推进基线，也不覆盖暂停或编辑后的规则。
+                    if (rules.first().any { it == rule }) {
+                        val message = if (e is CancellationException) "等待 Wi-Fi 后检查" else e.subscriptionMessage()
+                        dao.saveRule(rule.copy(message = message))
+                    }
                 }
                 false
             } finally { checking.value = null }

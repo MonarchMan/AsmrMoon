@@ -86,17 +86,22 @@ internal fun SubscriptionScreen(shell: Shell) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             NameText(rule.path.substringAfterLast('/'))
-                            Label(rule.path.substringBeforeLast('/').ifEmpty { "/" })
+                            // 路径可以省略，媒体类型始终可见。批次上限只在编辑时展示。
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Label(rule.path.substringBeforeLast('/').ifEmpty { "/" }, Modifier.weight(1f, fill = false))
+                                Label(" · " + titles[filters.indexOf(rule.filter).coerceAtLeast(0)])
+                            }
                         }
                         Glyph(Icons.Rounded.Edit, "编辑订阅") { edit = rule.id }
                         Glyph(Icons.Rounded.DeleteOutline, "取消订阅") { remove = rule.id }
                     }
-                    val filter = titles[filters.indexOf(rule.filter).coerceAtLeast(0)]
-                    Label("$filter · 每次最多 ${rule.batch} 项 · " + if (rule.enabled) "已开启" else "已暂停")
                     if (rule.checkedAt > 0) Label("上次检查 " +
                         DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(rule.checkedAt)))
-                    if (rule.id == checking) LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 8.dp))
-                    else Label(rule.message ?: "等待首次检查", lines = 3)
+                    when {
+                        !rule.enabled -> Label("已暂停")
+                        rule.id == checking -> LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 8.dp))
+                        else -> Label(rule.message ?: "等待首次检查", lines = 3)
+                    }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                         TextButton(onClick = { shell.vm.saveSubscription(rule.copy(enabled = !rule.enabled)) }) {
                             Text(if (rule.enabled) "暂停检查" else "恢复检查")

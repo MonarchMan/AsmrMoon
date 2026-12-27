@@ -1,9 +1,15 @@
 package dev.asmrmoon.data.repository
 
 import dev.asmrmoon.data.remote.NetworkClient
+import dev.asmrmoon.data.remote.SiteError
 import dev.asmrmoon.model.MediaEntry
 import dev.asmrmoon.model.MediaType
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Response
@@ -19,6 +25,31 @@ import dev.asmrmoon.data.local.validatePlaylist
 
 class DownloadRepositoryTest {
     @get:Rule val temp = TemporaryFolder()
+
+    /** 阻塞中的网络调用也要随任务取消，不能等到 30 秒读取超时才释放下载名额。 */
+    @Test fun pausingCancelsActiveMediaRequest() = runBlocking {
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setBody("""{"code":200,"data":{"raw_url":"https://cdn.example/audio"}}"""))
+            val started = CompletableDeferred<Unit>()
+            val cancelled = CompletableDeferred<Boolean>()
+            val client = OkHttpClient.Builder().addInterceptor { chain ->
+                started.complete(Unit)
+                val deadline = System.nanoTime() + 5_000_000_000L
+                while (!chain.call().isCanceled() && System.nanoTime() < deadline) Thread.sleep(10)
+                cancelled.complete(chain.call().isCanceled())
+                throw java.io.IOException()
+            }.build()
+            val repo = DownloadRepository(NetworkClient.site(OkHttpClient(), server.url("/").toString()), client)
+            val worker = launch(Dispatchers.IO) {
+                retryDownload { repo.transfer("/audio.mp3", File(temp.root, "part"), {}) { _, _ -> } }
+            }
+            withTimeout(3_000) {
+                started.await()
+                worker.cancelAndJoin()
+                assertTrue(cancelled.await())
+            }
+        }
+    }
 
     /** 离线清单不得指向远程资源。 */
     @Test fun offlinePlaylistRejectsExternalLinks() {
@@ -47,6 +78,56 @@ class DownloadRepositoryTest {
                     .transfer("/audio.mp3", file, {}) { _, _ -> }
                 assertEquals("abcdef", file.readText())
             }
+        }
+    }
+
+    /** 订阅和普通账号浏览使用相同的权限。站点缩小页长或整页受限，不能漏读后面的作品。 */
+    @Test fun subscriptionListsOrdinaryPagesAndSkipsPrivateBranches() = runBlocking {
+        MockWebServer().use { server ->
+            val api = NetworkClient.site(OkHttpClient(), server.url("/").toString())
+            val client = DownloadRepository(api, OkHttpClient())
+            fun reply(data: String) {
+                server.enqueue(MockResponse().setBody("""{"code":200,"data":$data}"""))
+            }
+            reply("""{"per_page":2,"total":4,"content":[{"name":"locked","is_dir":true,"locked":{"reason":"password"}},{"name":"unlocked","is_dir":true}]}""")
+            reply("""{"per_page":2,"total":4,"has_more":true,"content":[{"name":"restricted","is_dir":true},{"name":"album","is_dir":true}]}""")
+            reply("""{"has_more":false,"content":[{"name":"a.mp3"}]}""")
+            server.enqueue(MockResponse().setBody("""{"code":403}"""))
+            reply("""{"total":1,"content":[{"name":"b.mp4"}]}""")
+            val files = mutableListOf<String>()
+            client.walk(MediaEntry("/artist", MediaType.FOLDER), {}, subscriptionProtected = { it == "/artist/unlocked" }) {
+                path, folder, _ -> if (!folder) files.add(path)
+            }
+            assertEquals(listOf("/artist/a.mp3", "/artist/album/b.mp4"), files)
+            assertEquals(5, server.requestCount)
+            val paths = List(server.requestCount) {
+                val request = com.google.gson.JsonParser.parseString(server.takeRequest().body.readUtf8()).asJsonObject
+                assertFalse(request["refresh"].asBoolean)
+                assertEquals("", request["password"].asString)
+                request["path"].asString
+            }
+            assertEquals(listOf("/artist", "/artist", "/artist", "/artist/restricted", "/artist/album"), paths)
+        }
+    }
+
+    /** 订阅根拒绝访问、子目录未翻完、空尾页和手动目录读取失败，都不能按完整快照提交。 */
+    @Test fun deniedRootAndPartialSnapshotsFail() = runBlocking {
+        MockWebServer().use { server ->
+            val client = DownloadRepository(NetworkClient.site(OkHttpClient(), server.url("/").toString()), OkHttpClient())
+            val root = MediaEntry("/artist", MediaType.FOLDER)
+            val denied = """{"code":403}"""
+            val folder = """{"code":200,"data":{"content":[{"name":"dir","is_dir":true}]}}"""
+            val page = """{"code":200,"data":{"has_more":true,"content":[{"name":"a.wav"}]}}"""
+            suspend fun fail(vararg responses: String, manual: Boolean = false): Throwable? {
+                for (response in responses) server.enqueue(MockResponse().setBody(response))
+                return runCatching {
+                    client.walk(root, {}, subscriptionProtected = if (manual) null else { _ -> false }) { _, _, _ -> }
+                }.exceptionOrNull()
+            }
+            assertTrue(fail(denied) is SiteError)
+            assertTrue(fail(folder, page, denied) is SiteError)
+            assertTrue(fail(page, """{"code":200,"data":{"content":[]}}""") is ExportProblem)
+            assertTrue(fail(folder, denied, manual = true) is SiteError)
         }
     }
 

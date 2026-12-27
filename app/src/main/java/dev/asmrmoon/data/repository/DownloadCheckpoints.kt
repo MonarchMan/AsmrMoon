@@ -78,7 +78,7 @@ internal class DownloadCheckpoints(
     }
 
     /** 2、写入者退出后及冷启动时以实际落盘量校正。HLS 的站点大小只是清单大小。 */
-    suspend fun restore(row: TransferFile, total: Long? = row.totalBytes, cold: Boolean = false) {
+    suspend fun restore(row: TransferFile, total: Long? = row.totalBytes, cold: Boolean = false): TransferProgress? {
         val file = temp(row.taskId, row.path)
         val playlist = row.path.endsWith(".m3u8", true)
         val bytes = try {
@@ -89,11 +89,12 @@ internal class DownloadCheckpoints(
             }
         } catch (_: IOException) {
             // 存储介质暂时不可用时保留单项旧值，不能让一条坏断点阻断整个下载队列。
-            return
-        } catch (_: SecurityException) { return }
+            return row.savedProgress()
+        } catch (_: SecurityException) { return row.savedProgress() }
         val expected = if (playlist || bytes == 0L) null else (total ?: row.sourceSize)?.takeIf { it >= bytes }
-        if (cold && bytes == row.downloadedBytes && expected == row.totalBytes) return
-        dao.checkpoint(row.taskId, row.path, bytes, expected, System.currentTimeMillis())
+        if (!cold || bytes != row.downloadedBytes || expected != row.totalBytes)
+            dao.checkpoint(row.taskId, row.path, bytes, expected, System.currentTimeMillis())
+        return TransferProgress(bytes, expected, held = true)
     }
 
     /** 3、过期仅移除断点，不能改变任务状态。跳过尚未释放的写入者，删除后按实际残留重新计量。 */

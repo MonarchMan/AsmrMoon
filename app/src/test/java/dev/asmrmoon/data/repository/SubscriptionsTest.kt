@@ -3,6 +3,9 @@ package dev.asmrmoon.data.repository
 import dev.asmrmoon.data.cache.mediaBlockKey
 import dev.asmrmoon.data.local.entity.SeenFile
 import dev.asmrmoon.data.local.entity.Subscription
+import dev.asmrmoon.data.remote.PasswordRequired
+import dev.asmrmoon.data.remote.SiteError
+import java.net.UnknownHostException
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -53,5 +56,17 @@ class SubscriptionsTest {
         assertNull(mediaBlockKey(null, path, source.copy(modified = null)))
         assertNull(mediaBlockKey("已保存的账号", path, source))
         assertNull(mediaBlockKey(null, "/author/list.m3u8", source))
+    }
+
+    /** 站点错误和网络错误分别给出原因，不回显站点原文或地址。 */
+    @Test fun failureReasonsDoNotExposeServerDetails() {
+        assertTrue(SiteError(403, "private").subscriptionMessage().startsWith("无权"))
+        assertTrue(SiteError(401).subscriptionMessage().contains("登录"))
+        assertTrue(SiteError(404).subscriptionMessage().contains("不存在"))
+        assertTrue(PasswordRequired().subscriptionMessage().contains("密码"))
+        assertTrue(UnknownHostException("private").subscriptionMessage().contains("域名解析失败"))
+        for (error in listOf(SiteError(403, "private"), UnknownHostException("private"), Exception("private"))) {
+            assertFalse(error.subscriptionMessage().contains("private"))
+        }
     }
 }

@@ -1,6 +1,8 @@
 package dev.asmrmoon.data.repository
 
 import dev.asmrmoon.data.remote.AsmrMoonApi
+import dev.asmrmoon.data.remote.PasswordRequired
+import dev.asmrmoon.data.remote.SiteError
 import androidx.core.net.toUri
 import dev.asmrmoon.data.remote.checked
 import dev.asmrmoon.data.remote.dto.FileRequest
@@ -9,6 +11,11 @@ import dev.asmrmoon.model.MediaEntry
 import dev.asmrmoon.model.MediaType
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.job
+import kotlinx.coroutines.DisposableHandle
+import okhttp3.Call
+import okhttp3.EventListener
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
@@ -44,37 +51,56 @@ internal class DownloadRepository(private val api: AsmrMoonApi, http: OkHttpClie
     private val blocks: dev.asmrmoon.data.cache.MediaBlocks? = null,
     private val keyFor: (String, SourceInfo) -> String? = { _, _ -> null }
 ) {
-    private val client = http.newBuilder().followSslRedirects(false).build()
+    private val media = http.newBuilder().followSslRedirects(false).build()
 
     private val segments = Semaphore(2)
     private val budget = PlaybackBandwidth()
 
-    /** 1、按页传递完整路径与站点元数据。未变更文件只用列表响应，不额外申请媒体地址。 */
-    suspend fun walk(item: MediaEntry, check: () -> Unit, refresh: Boolean = false,
+    /** 1、直接从站点按页读取元数据。订阅传入受保护路径判断，手动下载沿用用户的目录授权。 */
+    suspend fun walk(item: MediaEntry, check: () -> Unit, subscriptionProtected: ((String) -> Boolean)? = null,
+        waiting: ((Int) -> Unit)? = null,
         visit: suspend (String, Boolean, SourceInfo) -> Unit) {
         if (item.kind != MediaType.FOLDER) return visit(item.path, false, SourceInfo.from(item.bytes, item.modified))
         val pending = ArrayDeque(listOf(item.path))
-        while (pending.isNotEmpty()) {
+        directories@ while (pending.isNotEmpty()) {
             val parent = pending.removeFirst()
+            val descendant = subscriptionProtected != null && parent != item.path
             val seen = hashSetOf<String>()
             var page = 1
             do {
                 currentCoroutineContext().ensureActive()
                 check()
-                val req = ListRequest(parent, page, refresh = refresh)
-                val result = retryDownload { check(); api.list(req).checked() }
+                // 1.a、refresh 指令会要求服务器重建目录缓存，普通账号会收到 403。
+                // 直接请求普通列表就能绕过本机快照。每次重试前都重新检查临时解锁范围。
+                val req = ListRequest(parent, page)
+                val result = try {
+                    retryDownload(waiting) {
+                        check()
+                        if (subscriptionProtected?.invoke(parent) == true) throw PasswordRequired()
+                        api.list(req).checked()
+                    }
+                } catch (e: IOException) {
+                    // 1.b、仅跳过明确受限的子目录。根目录、已翻页的目录及网络错误不能当作空结果。
+                    if (descendant && page == 1 && (e is PasswordRequired || e is SiteError && e.status == 403))
+                        continue@directories
+                    throw e
+                }
                 check()
                 val children = result.content.orEmpty()
+                if (children.isEmpty() && (page > 1 || result.total > 0 || result.has_more == true))
+                    throw ExportProblem("目录分页不完整，请重试")
                 for (child in children) {
-                    if (refresh && child.locked != null) continue
                     val name = child.name?.takeIf(::safeDownloadName) ?: throw ExportProblem("目录包含无效文件名")
                     if (!seen.add(name)) throw ExportProblem("目录已变更，请重试")
                     val path = "$parent/$name"
+                    if (subscriptionProtected != null && (child.locked != null || subscriptionProtected(path))) continue
                     visit(path, child.directory, SourceInfo.from(child.size, child.modified))
                     if (child.directory) pending.add(path)
                 }
-                if (page.toLong() * req.per_page >= result.total) break
-                if (children.isEmpty()) throw ExportProblem("目录分页不完整")
+                // 1.c、站点可能缩小页长。即使整页都是受限项，也要继续读取下一页。
+                val limit = result.per_page?.takeIf { it > 0 } ?: req.per_page
+                val more = result.has_more ?: (page.toLong() * limit < result.total)
+                if (!more) break
                 page++
             } while (true)
         }
@@ -84,6 +110,18 @@ internal class DownloadRepository(private val api: AsmrMoonApi, http: OkHttpClie
     suspend fun transfer(path: String, target: File, checkOwner: () -> Unit,
         sink: DownloadSink = DownloadSink.Private(target), pressure: () -> Int = { 0 },
         awaitTurn: suspend () -> Unit = {},
+        progress: (Long, Long?) -> Unit): SourceInfo {
+        // 2.a、阻塞读取期间也能响应暂停和断网。子 Job 不等待自身读循环退出，只撤销本次传输的请求。
+        val calls = Job(currentCoroutineContext().job)
+        try {
+            val client = media.newBuilder().eventListenerFactory { DownloadCallListener(calls) }.build()
+            return transferWith(client, path, target, checkOwner, sink, pressure, awaitTurn, progress)
+        } finally { calls.complete() }
+    }
+
+    /** 普通传输、HLS 分片及 Media3 填补缓存空洞共用本次请求的取消边界。 */
+    private suspend fun transferWith(client: OkHttpClient, path: String, target: File, checkOwner: () -> Unit,
+        sink: DownloadSink, pressure: () -> Int, awaitTurn: suspend () -> Unit,
         progress: (Long, Long?) -> Unit): SourceInfo {
         val context = currentCoroutineContext()
         fun check() { context.ensureActive(); checkOwner() }
@@ -110,7 +148,7 @@ internal class DownloadRepository(private val api: AsmrMoonApi, http: OkHttpClie
             progress(bytes, total)
         }
         target.parentFile?.mkdirs()
-        // 2.a、在线缓冲时让出带宽，播放时按实际读取量限速，离线播放不参与限速。
+        // 2.b、在线缓冲时让出带宽，播放时按实际读取量限速，离线播放不参与限速。
         val playlist = path.endsWith(".m3u8", true)
         suspend fun copy(response: Response, output: OutputStream, total: Long?) {
             val buffer = ByteArray(65536)
@@ -129,7 +167,7 @@ internal class DownloadRepository(private val api: AsmrMoonApi, http: OkHttpClie
                 }
                 val n = input.read(buffer)
                 if (n < 0) break
-                output.write(buffer, 0, n)
+                writingDownload { output.write(buffer, 0, n) }
                 written += n
                 advance(n.toLong(), total)
                 if (pressure() == 1) delay(budget.reserve(n))
@@ -144,7 +182,7 @@ internal class DownloadRepository(private val api: AsmrMoonApi, http: OkHttpClie
                 if (blocks != null && version != null) {
                     var previous = 0L
                     try {
-                        cachedTransfer(blocks, dev.asmrmoon.data.cache.segmentKey(version, link), link, null,
+                        cachedTransfer(client, blocks, dev.asmrmoon.data.cache.segmentKey(version, link), link, null,
                             out, DownloadSink.Private(out), null, pressure, ::check, {}) { count, _ ->
                             advance(count - previous, null)
                             previous = count
@@ -159,7 +197,7 @@ internal class DownloadRepository(private val api: AsmrMoonApi, http: OkHttpClie
                 fetch(link).use { part ->
                     if (part.code != 200) throw ExportProblem("分片响应不完整")
                     requireSpace(target.parentFile!!, part.body.contentLength())
-                    out.outputStream().use { copy(part, it, null) }
+                    writingDownload { out.outputStream() }.use { copy(part, it, null) }
                 }
             }, { advance(it, null) }, awaitTurn).write(url, "index.m3u8")
             return source
@@ -167,22 +205,21 @@ internal class DownloadRepository(private val api: AsmrMoonApi, http: OkHttpClie
         val tag = File(target.parentFile, target.name + ".etag")
         val validator = tag.takeIf { it.isFile }?.readText()?.takeIf { it.startsWith('"') && it.endsWith('"') && it.length >= 2 && it.none { ch -> ch.code < 32 } }
         val offset = if (validator == null) 0 else sink.length()
-        // 2.b、有强验证器的旧断点继续执行 If-Range。新任务由 Media3 按字节区间补齐播放缓存的空洞。
+        // 2.c、有强验证器的旧断点继续执行 If-Range。新任务由 Media3 按字节区间补齐播放缓存的空洞。
         val key = keyFor(path, source)
         if (blocks != null && key != null && source.size != null && offset == 0L) {
             try {
-                cachedTransfer(blocks, key, url, source.size, target, sink, tag, pressure, ::check, awaitTurn, progress)
+                cachedTransfer(client, blocks, key, url, source.size, target, sink, tag, pressure, ::check, awaitTurn, progress)
                 tag.delete()
-                verifyHash(sink, remote.hashes, ::check)
+                // 只有成品校验明确失败才丢弃缓存。下载目录不可写不影响已缓存的播放数据。
+                try { verifyHash(sink, remote.hashes, ::check) }
+                catch (e: ExportProblem) { blocks.invalidate(key); throw e }
                 return source
             } catch (e: androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException) {
                 throw MediaFailure(e.responseCode)
             } catch (_: androidx.media3.datasource.cache.Cache.CacheException) {
                 // 缓存不可写时沿用原传输链路。不能把已经写入的字节再次追加到同一文件。
                 tag.delete()
-            } catch (e: ExportProblem) {
-                blocks.invalidate(key)
-                throw e
             }
         }
         val response = try { fetch(url, offset, validator) }
@@ -205,8 +242,8 @@ internal class DownloadRepository(private val api: AsmrMoonApi, http: OkHttpClie
                 throw IOException("续传范围无效")
             }
             requireSpace(target.parentFile!!, (total ?: source.size ?: 0) - bytes)
-            sink.open(bytes).use { out ->
-                if (!append) tag.writeText(it.header("ETag").orEmpty())
+            writingDownload { sink.open(bytes) }.use { out ->
+                if (!append) writingDownload { tag.writeText(it.header("ETag").orEmpty()) }
                 copy(it, out, total)
             }
             if (bytes == 0L || (total != null && total != bytes)) throw IOException("文件传输不完整")
@@ -218,7 +255,7 @@ internal class DownloadRepository(private val api: AsmrMoonApi, http: OkHttpClie
 
     /** 3、按文件顺序导出缓存与远端字节。独立落盘后才允许播放器把它当作离线文件。 */
     private suspend fun cachedTransfer(
-        cache: dev.asmrmoon.data.cache.MediaBlocks, key: String, url: HttpUrl, length: Long?,
+        client: OkHttpClient, cache: dev.asmrmoon.data.cache.MediaBlocks, key: String, url: HttpUrl, length: Long?,
         target: File, sink: DownloadSink, tag: File?, pressure: () -> Int,
         check: () -> Unit, awaitTurn: suspend () -> Unit,
         progress: (Long, Long?) -> Unit
@@ -233,8 +270,8 @@ internal class DownloadRepository(private val api: AsmrMoonApi, http: OkHttpClie
             val buffer = ByteArray(65536)
             var bytes = 0L
             var next = 0L
-            sink.open(0).use { out ->
-                tag?.writeText(validator?.takeIf { it.startsWith('"') && it.endsWith('"') }.orEmpty())
+            writingDownload { sink.open(0) }.use { out ->
+                writingDownload { tag?.writeText(validator?.takeIf { it.startsWith('"') && it.endsWith('"') }.orEmpty()) }
                 while (expected < 0 || bytes < expected) {
                     awaitTurn()
                     check()
@@ -245,7 +282,7 @@ internal class DownloadRepository(private val api: AsmrMoonApi, http: OkHttpClie
                     }
                     val count = input.read(buffer, 0, buffer.size)
                     if (count < 0) break
-                    out.write(buffer, 0, count)
+                    writingDownload { out.write(buffer, 0, count) }
                     bytes += count
                     progress(bytes, length)
                     if (pressure() == 1 && http.uri != null) delay(budget.reserve(count))
@@ -254,6 +291,16 @@ internal class DownloadRepository(private val api: AsmrMoonApi, http: OkHttpClie
             }
         } finally { input.close() }
     }
+}
+
+/** 每个请求独立解除监听，长 HLS 不持有先前分片的 Call 和地址。 */
+private class DownloadCallListener(private val lifetime: Job) : EventListener() {
+    private var handle: DisposableHandle? = null
+    override fun callStart(call: Call) {
+        handle = lifetime.invokeOnCompletion { cause -> if (cause != null) call.cancel() }
+    }
+    override fun callEnd(call: Call) { handle?.dispose() }
+    override fun callFailed(call: Call, ioe: IOException) { handle?.dispose() }
 }
 
 /** 所有网络流共享 512 KiB/s 预算。按单调时间累积配额，避免 HLS 并行分片各占一份带宽。 */

@@ -95,8 +95,7 @@ internal class DownloadDestination(private val context: Context) {
     fun pendingSize(marker: File): Long {
         if (Build.VERSION.SDK_INT < 29) return 0
         val uri = lookup(marker) ?: return 0
-        return try { context.contentResolver.openFileDescriptor(uri, "r")?.use { it.statSize.coerceAtLeast(0) } ?: 0 }
-        catch (_: java.io.FileNotFoundException) { 0L }
+        return context.contentResolver.pendingLength(uri)
     }
 
     @androidx.annotation.RequiresApi(29)

@@ -3,6 +3,7 @@ package dev.asmrmoon.data.repository
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
+import android.os.SystemClock
 import dev.asmrmoon.MoonApp
 import dev.asmrmoon.download.awaitSubscriptionWifi
 import dev.asmrmoon.data.local.dao.OfflineDao
@@ -19,7 +20,7 @@ import kotlinx.coroutines.sync.withLock
 /** 任务 ID 隔离不同账号和重复下载。空路径仅表示目录扫描。 */
 internal data class WorkKey(val id: String, val path: String = "")
 internal data class TransferProgress(val bytes: Long = 0, val total: Long? = null, val speed: Long = 0,
-    val message: String? = null, val held: Boolean = false)
+    val message: String? = null, val held: Boolean = false, val sampledAt: Long = 0)
 
 /** 进程重启后进度直接取自文件记录，不继承上个进程的速度和重试倒计时。 */
 internal fun TransferFile.savedProgress() = if (downloadedBytes > 0L && status in setOf("queued", "paused", "failed"))
@@ -33,8 +34,9 @@ internal enum class DownloadDrain { FINISHED, WAITING_FOR_WIFI }
 
 internal fun ConnectivityManager.networks() = callbackFlow {
     fun sendState() {
-        val caps = getNetworkCapabilities(activeNetwork)
-        trySend(when {
+        val network = activeNetwork
+        val caps = getNetworkCapabilities(network)
+        trySend(network to when {
             caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) != true -> DownloadLink.OFFLINE
             caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> DownloadLink.WIFI
             else -> DownloadLink.OTHER
@@ -48,7 +50,7 @@ internal fun ConnectivityManager.networks() = callbackFlow {
     registerDefaultNetworkCallback(callback)
     sendState()
     awaitClose { unregisterNetworkCallback(callback) }
-}
+}.distinctUntilChanged().map { it.second }
 
 /** 每个父任务只扫描一次。子项各自领取和发布，队列变化只唤醒一个调度循环。 */
 internal class DownloadQueue(
@@ -67,6 +69,7 @@ internal class DownloadQueue(
     /** 新单项在已有目录传输期间即可竞争空闲名额。 */
     fun wakeUp() { wake.trySend(Unit) }
     private val jobs = mutableMapOf<WorkKey, Job>()
+    private val recovery = DownloadRecovery()
     private val permitted = MutableStateFlow<Set<WorkKey>>(emptySet())
 
     /** 降低并发时保留已打开的文件与断点。普通文件按块等待，HLS 在申请分片名额前等待。 */
@@ -74,7 +77,9 @@ internal class DownloadQueue(
         if (key in permitted.value) return
         progress.update { map -> map[key]?.let { map + (key to it.copy(held = true, speed = 0)) } ?: map }
         permitted.first { key in it }
-        progress.update { map -> map[key]?.let { map + (key to it.copy(held = false)) } ?: map }
+        progress.update { map -> map[key]?.let {
+            map + (key to it.copy(held = false, sampledAt = SystemClock.elapsedRealtime()))
+        } ?: map }
     }
     /** 持有 gate 时调用，保护已收到取消命令但尚未退出的写入者。 */
     fun occupied() = jobs.keys.toSet()
@@ -95,6 +100,7 @@ internal class DownloadQueue(
 
     /** 活跃进度由内存提供，未领取的任务使用持久快照。 */
     private fun forget(id: String, path: String? = null) {
+        recovery.forget(id, path)
         progress.update { map -> map.filterKeys { it.id != id || path != null && it.path != path } }
     }
 
@@ -147,6 +153,9 @@ internal class DownloadQueue(
         if (action == "cancel" || action == "paused") {
             val affected = jobs.filterKeys { it.id == id && (path == null || it == key) }
             affected.values.forEach { it.cancel() }
+            // 1.a、退避中的任务没有活跃协程。手动暂停也要撤销它的预约和提示。
+            recovery.forget(id, path)
+            progress.update { map -> map.filterKeys { it.id != id || path != null && it.path != path || it in jobs } }
             if (action == "cancel") {
                 forget(id, path)
                 if (affected.isEmpty()) checkpoints.discard(key)
@@ -175,24 +184,36 @@ internal class DownloadQueue(
         coroutineScope {
             val ready = CompletableDeferred<Unit>()
             val persist = launch {
+                var savedAt = SystemClock.elapsedRealtime()
                 while (isActive) {
-                    delay(5_000L)
-                    gate.withLock { snapshot() }
+                    delay(1_000L)
+                    gate.withLock {
+                        val now = SystemClock.elapsedRealtime()
+                        advance(now)
+                        if (now - savedAt >= 5_000L) {
+                            snapshot()
+                            savedAt = now
+                        }
+                    }
                 }
             }
             val watch = launch {
-                combine(links, app.preferences.downloads, app.playbackPressure) { link, prefs, pressure ->
+                // 同为 Wi-Fi 的两条 VPN 也可能是不同线路。只响应网络身份或类型变化，避免能力回调重复唤醒。
+                var lastLink = -1
+                combine(links.withIndex(), app.preferences.downloads, app.playbackPressure) { event, prefs, pressure ->
+                    val link = event.value
                     val reason = when {
                         link == DownloadLink.OFFLINE -> "等待网络"
                         prefs.wifi && link != DownloadLink.WIFI -> "等待 Wi-Fi"
                         pressure >= 2 -> "优先缓冲播放"
                         else -> null
                     }
-                    Triple(prefs, reason, pressure to link)
+                    Triple(prefs, reason, pressure to event)
                 }.distinctUntilChanged().collect { (prefs, reason, state) ->
                     gate.withLock {
                         ready.complete(Unit)
-                        wifi.value = state.second == DownloadLink.WIFI
+                        val event = state.second
+                        wifi.value = event.value == DownloadLink.WIFI
                         if (!wifi.value) {
                             val automatic = dao.tasks().first().filter { it.subscriptionId != null }.map { it.id }
                             jobs.filterKeys { it.id in automatic }.values.forEach { it.cancel() }
@@ -200,6 +221,9 @@ internal class DownloadQueue(
                         options = prefs
                         waiting.value = reason
                         if (reason != null && reason != "优先缓冲播放") jobs.values.forEach { it.cancel() }
+                        if (lastLink >= 0 && lastLink != event.index && event.value != DownloadLink.OFFLINE)
+                            advance(SystemClock.elapsedRealtime(), reconnected = true)
+                        lastLink = event.index
                         wake.trySend(Unit)
                     }
                 }
@@ -215,8 +239,29 @@ internal class DownloadQueue(
                     wake.receive()
                 }
                 result
-            } finally { persist.cancel(); watch.cancel(); waiting.value = null }
+            } finally {
+                persist.cancel()
+                watch.cancel()
+                withContext(NonCancellable) {
+                    gate.withLock {
+                        recovery.clear()
+                        progress.update { map -> map.filterKeys { it in jobs } }
+                        waiting.value = null
+                    }
+                }
+            }
         }
+
+    /** 2.a、一个时钟驱动所有倒计时。只在到期时调度，平时不轮询数据库，也不为每个文件创建定时器。 */
+    private fun advance(now: Long, reconnected: Boolean = false) {
+        if (recovery.advance(now, reconnected)) wakeUp()
+        progress.update { map ->
+            map.mapValues { (key, state) ->
+                if (key in jobs) state.idle(now)
+                else state.copy(message = recovery.message(key, now))
+            }
+        }
+    }
 
     /** 3、同一路径只能有一个写入者。返回空表示仍有工作，须等下一次事件或写入者退出。 */
     private suspend fun schedule(scope: CoroutineScope, notify: (String, Long) -> Unit, automaticOnly: Boolean): DownloadDrain? {
@@ -235,7 +280,7 @@ internal class DownloadQueue(
             if (task.subscriptionId != null && task.owner != app.account.username.value) continue
             val id = task.id
             val busy = jobs.keys.any { it.id == id }
-            val rows = dao.candidates(id)
+            val rows = dao.candidates(id, recovery.candidateLimit(id))
             if (!busy && rows.isEmpty()) {
                 val finished = dao.children(id)
                 if (finished.isNotEmpty()) {
@@ -255,10 +300,11 @@ internal class DownloadQueue(
                 continue
             }
             if (rows.isEmpty()) {
-                if (!busy) start(scope, task, null, notify)
+                if (!busy && !recovery.waiting(WorkKey(id))) start(scope, task, null, notify)
             } else for (row in rows) {
                 if (jobs.size >= limit) break
-                if (row.status == "queued" && jobs.keys.none { it.path == row.path }) start(scope, task, row, notify)
+                if (row.status == "queued" && !recovery.waiting(WorkKey(id, row.path)) &&
+                    jobs.keys.none { it.path == row.path }) start(scope, task, row, notify)
             }
         }
         permitted.value = jobs.keys.filter { it.path.isNotEmpty() }.take(limit).toSet()
@@ -284,10 +330,14 @@ internal class DownloadQueue(
                 yield()
                 check()
                 notify(name, 0)
-                progress.update { it + (key to (file?.savedProgress()?.copy(held = false) ?: TransferProgress())) }
+                val initial = (file?.savedProgress() ?: TransferProgress()).copy(held = false,
+                    sampledAt = SystemClock.elapsedRealtime(), message = if (file == null) "正在读取目录" else null)
+                progress.update { it + (key to initial) }
                 if (file == null) {
                     val rows = mutableListOf<TransferFile>()
-                    network.walk(MediaEntry(task.path, task.kind), ::check) { path, folder, source ->
+                    network.walk(MediaEntry(task.path, task.kind), ::check, waiting = { seconds ->
+                        progress.update { it + (key to initial.retrying(seconds)) }
+                    }) { path, folder, source ->
                         if (!folder) rows.add(TransferFile(task.id, path, source.size, source.modified))
                     }
                     gate.withLock {
@@ -307,12 +357,9 @@ internal class DownloadQueue(
             catch (e: Exception) {
                 gate.withLock {
                     context.ensureActive()
-                    val message = when (e) {
-                        is ExportProblem -> e.message!!
-                        is MediaFailure -> "媒体服务返回 HTTP ${e.code}"
-                        is dev.asmrmoon.data.remote.SiteError -> "站点返回 ${e.status}"
-                        else -> "请检查网络或可用空间后重试"
-                    }
+                    // 4.a、网络暂时不可用时不落失败状态。先退出写入者，让出名额，重领时重新鉴权。
+                    if (recovery.defer(key, e, SystemClock.elapsedRealtime())) return@withLock
+                    val message = e.downloadMessage()
                     if (file == null) fail(task, message)
                     else dao.mark(task.id, file.path, "failed", message)
                 }
@@ -320,13 +367,23 @@ internal class DownloadQueue(
                 withContext(NonCancellable) {
                     gate.withLock {
                         jobs.remove(key)
+                        var restored: TransferProgress? = null
                         try {
                             if (file != null && dao.childStatus(task.id, file.path) in controllable) {
                                 // 取消可能落在两次采样之间。流关闭后再校正最后一段，不能把 HLS 半片计入。
-                                checkpoints.restore(file, progress.value[key]?.total ?: file.totalBytes)
+                                restored = checkpoints.restore(file, progress.value[key]?.total ?: file.totalBytes)
                             }
                         } finally {
-                            progress.update { it - key }
+                            val message = recovery.message(key, SystemClock.elapsedRealtime())
+                            if (message != null) {
+                                val saved = restored ?: TransferProgress(held = true)
+                                progress.update { it + (key to saved.copy(message = message)) }
+                                // 系统通知不会逐秒刷新，倒计时只交给下载页显示。
+                                if (jobs.isEmpty()) notify("等待网络恢复", 0)
+                            } else {
+                                recovery.remove(key)
+                                progress.update { it - key }
+                            }
                             wake.trySend(Unit)
                         }
                         if (jobs.keys.none { it.id == task.id } && dao.tasks().first().none { it.id == task.id })

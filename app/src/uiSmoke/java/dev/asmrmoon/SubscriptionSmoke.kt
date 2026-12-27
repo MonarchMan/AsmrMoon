@@ -4,12 +4,19 @@ import android.os.Looper
 import androidx.room.Room
 import dev.asmrmoon.data.local.DownloadDestination
 import dev.asmrmoon.data.local.database.LibraryDatabase
+import dev.asmrmoon.data.local.entity.Subscription
 import dev.asmrmoon.data.local.entity.Transfer
 import dev.asmrmoon.data.local.entity.TransferFile
+import dev.asmrmoon.data.remote.AsmrMoonApi
+import dev.asmrmoon.data.remote.ResponseBody
+import dev.asmrmoon.data.remote.dto.Directory
+import dev.asmrmoon.data.remote.dto.ListRequest
+import dev.asmrmoon.data.remote.dto.RemoteEntry
 import dev.asmrmoon.data.repository.DownloadCheckpoints
 import dev.asmrmoon.data.repository.DownloadLink
 import dev.asmrmoon.data.repository.DownloadQueue
 import dev.asmrmoon.data.repository.DownloadRepository
+import dev.asmrmoon.data.repository.Subscriptions
 import dev.asmrmoon.download.PERIODIC_SCAN
 import dev.asmrmoon.download.SubscriptionRuns
 import dev.asmrmoon.download.WIFI_TRANSFER
@@ -54,7 +61,77 @@ fun SmokeApp.verifyJobScheduling() = runBlocking {
                 check(finished == listOf(other) && !runs.stop(other))
             }
         }
-        withContext(Dispatchers.IO) { verifyWifiResume() }
+        withContext(Dispatchers.IO) {
+            verifyAuthorScan()
+            verifyWifiResume()
+        }
+    }
+}
+
+/** 普通账号可以读作者目录，但无权强制刷新站点缓存。用真实仓库与内存库验证订阅基线和入队边界。 */
+private suspend fun SmokeApp.verifyAuthorScan() {
+    val owner = MutableStateFlow<String?>("fixture")
+    val rule = Subscription("author", owner.value, "/验收/作者", batch = 1)
+    var updated = false
+    var denied = false
+    val site = object : AsmrMoonApi by account.api {
+        override suspend fun list(body: ListRequest): ResponseBody<Directory> {
+            if (body.refresh || denied || body.path == "${rule.path}/受限") return ResponseBody(403, null, null)
+            val entries: List<RemoteEntry> = when (body.path) {
+                rule.path -> listOf("作品", "受限", "密码").map { RemoteEntry(it, null, null, true) }
+                "${rule.path}/作品" -> buildList {
+                    add(RemoteEntry("旧作.wav", null, null, false))
+                    if (updated) {
+                        add(RemoteEntry("次新.wav", null, null, false, "2026-01-02T00:00:00Z"))
+                        add(RemoteEntry("最新.mp4", null, null, false, "2026-01-03T00:00:00Z"))
+                    }
+                }
+                else -> error("订阅不应访问密码目录")
+            }
+            return ResponseBody(200, null, Directory(entries, entries.size))
+        }
+    }
+    val db = Room.inMemoryDatabaseBuilder(this, LibraryDatabase::class.java).build()
+    val folder = File(cacheDir, UUID.randomUUID().toString())
+    try {
+        val dao = db.offline()
+        val links = MutableStateFlow(DownloadLink.WIFI)
+        val gate = Mutex()
+        val network = DownloadRepository(site, http)
+        val queue = DownloadQueue(this, dao, gate, network, links, DownloadCheckpoints(folder, dao, DownloadDestination(this)),
+            transfer = { _, _, _, _ -> error("检查仅应入队") }, invalidateFolders = {})
+        val rules = Subscriptions(dao, gate, queue, network, links, owner) { it.endsWith("/密码") }
+        // 1、首次扫描只记录可读作品，受限子目录不影响同级内容。
+        rules.save(rule)
+        check(!rules.scan(rule.id))
+        val initial = rules.rules.first().single()
+        val baseline = dao.observed(rule.id)
+        check(initial.initialized && initial.checkedAt > 0 && baseline.single().path == "${rule.path}/作品/旧作.wav")
+
+        // 2、切换身份或目录权限被收回时，已有基线与成功检查时间保持不变。
+        updated = true
+        owner.value = "other"
+        check(!rules.scan(rule.id) && rules.rules.first().isEmpty())
+        owner.value = rule.owner
+        denied = true
+        check(!rules.scan(rule.id))
+        val failed = rules.rules.first().single()
+        check(failed.checkedAt == initial.checkedAt && failed.message != initial.message)
+        check(dao.tasks().first().isEmpty() && dao.observed(rule.id) == baseline)
+
+        // 3、恢复访问后，按配额分两批领取，已领取的版本不可重复入队。
+        denied = false
+        for (name in listOf("最新.mp4", "次新.wav")) {
+            check(rules.scan(rule.id))
+            val task = dao.tasks().first().single()
+            check(task.owner == rule.owner && task.subscriptionId == rule.id)
+            check(dao.children(task.id).single().path == "${rule.path}/作品/$name")
+            dao.finish(task.id)
+        }
+        check(!rules.scan(rule.id) && dao.tasks().first().isEmpty() && dao.observed(rule.id).size == 3)
+    } finally {
+        db.close()
+        folder.deleteRecursively()
     }
 }
 

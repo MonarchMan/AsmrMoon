@@ -68,21 +68,27 @@ internal fun TransferRow(task: Transfer, summary: TransferSummary?, shell: Shell
     val total = summary?.total ?: 0
     val state = progress[WorkKey(task.id, task.path)] ?: summary?.takeIf { !directory && it.bytes > 0 }
         ?.let { TransferProgress(it.bytes, it.length, held = true) }
+    // 1.a、退避已释放并发名额，仍要显示倒计时。目录有其他文件正常传输时仅在明细提示。
+    val message = if (directory) {
+        progress[WorkKey(task.id)]?.message ?: if (active.isEmpty())
+            progress.entries.firstOrNull { it.key.id == task.id && it.value.message != null }?.value?.message
+        else null
+    } else state?.message
     val warning = when (task.status) {
         "failed" -> task.error ?: "下载失败"
         "paused" -> null
-        else -> waiting ?: if (task.subscriptionId != null && !wifi) "等待 Wi-Fi" else state?.message
+        else -> waiting ?: if (task.subscriptionId != null && !wifi) "等待 Wi-Fi" else message
     }
     val entry = MediaEntry(task.path, task.kind)
     val fraction = if (directory && total > 0) done.toFloat() / total else null
     val details = if (directory) {
-        val rate = active.values.sumOf { it.speed }
+        val rate = if (waiting == null) active.values.sumOf { it.speed } else 0L
         if (total == 0) "" else "$done / $total 个作品" +
             if (rate > 0) " · " + Formatter.formatShortFileSize(LocalContext.current, rate) + "/s" else ""
-    } else progressText(state, active.isNotEmpty())
+    } else progressText(state, active.isNotEmpty() && warning == null)
     val play = playAction(shell, task, entry, listOf(entry))
     TransferLine(shell, entry, task.path.substringAfterLast('/'), task.status,
-        fraction ?: state?.fraction(), active.isNotEmpty(), details, warning,
+        fraction ?: state?.fraction(), active.isNotEmpty() && waiting == null, details, warning,
         if (directory) expand else play, if (directory) open else null) {
         Controls(shell, task.id, task.status, null, active.isEmpty(), task.priority > 0)
     }
@@ -92,17 +98,18 @@ internal fun TransferRow(task: Transfer, summary: TransferSummary?, shell: Shell
 @Composable
 internal fun TransferChild(task: Transfer, row: TransferFile, queue: List<MediaEntry>, shell: Shell) {
     val progress by shell.vm.progress.collectAsStateWithLifecycle()
+    val waiting by shell.vm.downloadWaiting.collectAsStateWithLifecycle()
     val current = progress[WorkKey(task.id, row.path)] ?: row.savedProgress()
     val complete = row.status == "done" || row.status == "reused"
     val status = if (task.status == "paused" && row.status == "queued") "paused" else row.status
     val entry = media(row.path)
     val action = playAction(shell, task, entry, queue)
-    val running = status == "queued" && current?.held == false
+    val running = status == "queued" && current?.held == false && waiting == null
     Box(Modifier.padding(start = 16.dp)) {
         TransferLine(shell, entry, row.path.removePrefix(task.path + "/"), status,
             if (complete) 1f else current?.fraction(), running,
             if (complete) "" else progressText(current, running),
-            row.error ?: current?.message?.takeIf { running }, action) {
+            row.error ?: current?.message?.takeIf { status == "queued" && waiting == null }, action) {
             if (complete) Icon(Icons.Rounded.Check, null, Modifier.padding(12.dp), tint = colors.primary)
             else Controls(shell, task.id, status, row.path, current?.held != false, row.priority > 0)
         }

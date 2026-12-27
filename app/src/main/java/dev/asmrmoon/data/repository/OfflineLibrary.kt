@@ -404,10 +404,10 @@ internal class OfflineLibrary(
         val privateFile = hls || (old?.let { it.storage.isNotEmpty() } ?: (task.kind == MediaType.FOLDER))
         // 4.a、已有旧版私有断点继续原文件。新单项直接写系统待发布区。
         val sink = if (!privateFile && android.os.Build.VERSION.SDK_INT >= 29 && !temp.isFile)
-            destination.pending(name, temp) else DownloadSink.Private(temp)
-        var state = TransferProgress()
+            writingDownload { destination.pending(name, temp) } else DownloadSink.Private(temp)
+        var state = (item.savedProgress() ?: TransferProgress()).copy(held = false)
         val resolved = retryDownload(waiting = { seconds ->
-            report(state.copy(speed = 0, message = "${seconds} 秒后重试"))
+            report(state.retrying(seconds))
         }) {
             check()
             var last = 0L
@@ -417,7 +417,7 @@ internal class OfflineLibrary(
                 val now = android.os.SystemClock.elapsedRealtime()
                 if (now - last >= 500 || last == 0L) {
                     val speed = if (last == 0L) 0L else ((n - previous) * 1000 / (now - last)).coerceAtLeast(0)
-                    state = TransferProgress(n, total, speed)
+                    state = TransferProgress(n, total, speed, sampledAt = now)
                     report(state)
                     previous = n
                     last = now
@@ -452,8 +452,10 @@ internal class OfflineLibrary(
                 }
                 if (android.os.Build.VERSION.SDK_INT >= 29 && sink is DownloadSink.Pending) {
                     stage(sink.uri)
-                    sink.publish()
-                } else destination.save(name, ::stage) { out -> temp.inputStream().use { it.copyTo(out) } }
+                    writingDownload { sink.publish() }
+                } else writingDownload {
+                    destination.save(name, ::stage) { out -> temp.inputStream().use { it.copyTo(out) } }
+                }
                 temp.delete()
                 record
             }
