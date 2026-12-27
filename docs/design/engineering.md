@@ -95,6 +95,10 @@ adb -s "$ANDROID_SERIAL" shell am instrument -w dev.asmrmoon.uitest.test/dev.asm
 
 可在 `am instrument -w` 后加入 `-e stage local-migration` 单独验证 v6 到 v7。测试按已发布的 v6 快照创建临时库，通过 Room 迁移并核对原六张表，再写入本机文件和目录，重开数据库检查关联。
 
+指定 `-e stage download-recovery` 验证默认网络仍连通时的域名解析故障、待发布文件首次读长、断点追加和暂停保护。指定 `-e stage navigation` 或 `-e stage navigation-list` 分别验证网格和列表中的历史菜单、目录跳转、搜索返回与单条删除。指定 `-e stage history-press` 或 `-e stage history-large` 验证晨光常规字号和月夜 1.6 倍字号下的历史副标题、标签内外按压反馈与作者跳转。
+
+指定 `-e stage download-actions` 检查历史删除保留文件、图标排序与三种下载删除确认。`-e stage 5` 验证社区消息与评论标签的点击与横滑切换、分页失败重试、设置回写和一次返回。`-e stage comments-focus` 验证铃铛进入讨论后的定位、已读和返回。 `-e stage 6` 验证订阅首次检查、权限、分批入队和 Wi-Fi 续传。`-e stage subscription-row` 核对订阅列表的长路径、类型与编辑入口。
+
 通过时输出 `ASMRMOON_UI_OK`。再次执行最后一条命令可重复回归。
 
 1. 从听听进入世界，验证目录部分选中后补齐全选、再次点按清空勾选、退出多选、重复批量收藏以及跨一级页面保留子目录。从「我的收藏」检查视频空结果、显示全部、音频筛选和排序菜单。游客切换到站点收藏时取消登录，应回到本地列表。

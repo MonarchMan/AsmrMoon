@@ -40,10 +40,10 @@ class NavigationSmoke : Instrumentation() {
         start()
     }
 
-    /** 仅指定场景使用隔离的大字号，普通导航、消息和编辑用例仍采用设备字号。 */
+    /** 仅指定场景使用隔离的大字号，不改手机系统字号。 */
     override fun callActivityOnCreate(activity: Activity, icicle: Bundle?) {
         super.callActivityOnCreate(activity, icicle)
-        if (stage == "comments-large" && activity is MoonActivity) activity.largeCommentText()
+        if (stage in setOf("comments-large", "history-large") && activity is MoonActivity) activity.largeCommentText()
     }
 
     /** 向 am instrument 和 Gradle 发送同一份单项测试结果，失败时只报告步骤，不输出界面内容。 */
@@ -71,6 +71,14 @@ class NavigationSmoke : Instrumentation() {
                 "updates" -> latestUpdates()
                 "listen-press" -> app.withListenPreview { listenPress(app) }
                 "navigation", "navigation-list" -> directoryNavigation(app, stage == "navigation-list")
+                "history-press", "history-large" -> historyPress(app, stage == "history-large")
+                "download-actions" -> downloadActions(app)
+                "download-recovery" -> {
+                    step = "验证域名解析失败后断点续传和暂停保护"
+                    app.verifyDownloadRecovery()
+                    step = "验证首次写入前的长度、续传追加和发布恢复"
+                    app.verifyDownloads()
+                }
                 "queue-window" -> queueWindow(app)
                 "queue-dynamic", "queue-resume" -> queueDynamic(app, stage == "queue-resume")
                 "queue-rewind" -> queueRewind(app)
@@ -117,9 +125,10 @@ class NavigationSmoke : Instrumentation() {
                     expect("登录 ASMR Moon")
                 }
                 "6" -> {
-                    step = "验证周期订阅与等待 Wi-Fi 的独立取消"
+                    step = "验证作者目录订阅、周期任务与等待 Wi-Fi 的独立取消"
                     app.verifyJobScheduling()
                 }
+                "subscription-row" -> subscriptionRow(app)
                 "6-search" -> landscapeSearch()
                 "favorites" -> favoriteGroups(app)
                 "favorite-recovery" -> favoriteRecovery(app)
@@ -178,7 +187,56 @@ class NavigationSmoke : Instrumentation() {
         }
     }
 
+    /** 分段点击的上下边界保持原色，按住时文字仍有反馈。只在内存里比较本应用控件的局部像素。 */
+    private fun historyPress(app: SmokeApp, large: Boolean) {
+        app.navigationMedia()
+        app.favoriteGrid(false)
+        val path = "/测试/作者 #1%/合辑/按压验收.wav"
+        app.memory.mark(path, 755_000L)
+        app.history.record(path)
+        launchFixture()
+        tap("我的")
+        tap("设置")
+        tap("外观")
+        tap(if (large) Appearance.NIGHT.title else Appearance.DAY.title)
+        back("播放历史")
+        tap("播放历史")
+        expect("已听 12:35")
+        val tab = Rect().also { rect -> awaitNode("视频") { it.isClickable }.getBoundsInScreen(rect) }
+        val strip = (2 * targetContext.resources.displayMetrics.density).toInt()
+        fun sample(): Pair<List<Int>, List<Int>> {
+            check(automation.rootInActiveWindow?.packageName?.toString() == targetContext.packageName)
+            val screen = checkNotNull(automation.takeScreenshot())
+            return try {
+                val edge = listOf(tab.top + strip, tab.bottom - strip).flatMap { y ->
+                    (tab.left until tab.right).map { x -> screen.getPixel(x, y) }
+                }
+                val inside = (tab.centerY() - strip..tab.centerY() + strip).flatMap { y ->
+                    (tab.left until tab.right).map { x -> screen.getPixel(x, y) }
+                }
+                edge to inside
+            } finally { screen.recycle() }
+        }
+        SystemClock.sleep(450)
+        val before = sample()
+        holdListen(tab.centerX(), tab.centerY()) {
+            val during = sample()
+            step = "按住标签不改变外轨上下方的像素"
+            check(during.first == before.first)
+            step = "按住标签时文字有反馈"
+            check(during.second != before.second)
+        }
+        expect("暂无视频")
+        tap("音频")
+        expect("已听 12:35")
+        tap("作者 #1%")
+        awaitNode("世界") { it.isSelected }
+        expect("音轨1")
+        check(app.memory.position(path) == 755_000L)
+    }
+
     /** 每次在新进程先核对上次保存的外观，再为下一次冷启动切换，避免预读偏好掩盖首帧问题。 */
+    @Suppress("DEPRECATION") // API 26 起均需判断单选状态。
     private fun checkAppearance(saved: Appearance, next: Appearance) {
         launchFixture()
         tap("我的")
@@ -394,6 +452,30 @@ class NavigationSmoke : Instrumentation() {
             awaitNode(label) { it.isSelected }
             idle()
         }
+        // 目录入口只保留在历史菜单。两个布局都从最新一条记录进入，检查弹窗而非底下的作者副标题。
+        fun openLatestMenu(checkProgress: Boolean = false) {
+            tap("听听")
+            expect("最近播放")
+            tap("全部 ›")
+            expect("播放历史")
+            selected("我的")
+            if (checkProgress) {
+                expect("已听 12:35")
+                if (list) expect("作者 #1%")
+                tap("视频")
+                expect("暂无视频")
+                tap("音频")
+                expect("已听 12:35")
+                tap("全部")
+                expect("已听 12:35")
+            }
+            tap("更多操作")
+            expect("从头播放")
+            expect("所在目录")
+            step = "历史菜单不再重复作者入口和旧删除操作"
+            val menu = checkNotNull(automation.rootInActiveWindow)
+            check(find(menu, "作者") { true } == null && find(menu, "移除记录") { true } == null)
+        }
         withController { player ->
             fun set(path: String) {
                 runOnMainSync { player.pause(); player.setMediaItem(queueItem(path)) }
@@ -413,33 +495,39 @@ class NavigationSmoke : Instrumentation() {
             tap("我的")
             expect("网格视图")
             tap("音轨46")
+            tap("更多操作")
+            expect("作者")
+            step = "播放器菜单保留作者，移除所在目录"
+            check(find(checkNotNull(automation.rootInActiveWindow), "所在目录") { true } == null)
+            back("收起播放器")
             tap("作品详情")
             tap("作者主页 · 作者 #1% ›")
             selected("世界")
             expect("音轨45")
             back("夜风")
-            // 2、从听听里的播放器打开多层目录，返回到先前的世界页面。
-            tap("听听")
-            set("$author/合辑/合辑作品.wav")
-            tap("合辑作品")
-            tap("更多操作")
+            // 2、从听听的历史快捷入口打开多层目录，返回到先前的世界页面。
+            val work = "$author/合辑/合辑作品.wav"
+            app.memory.mark(work, 755_000L)
+            app.history.record(work)
+            openLatestMenu(checkProgress = true)
             tap("所在目录")
             selected("世界")
             expect("同级作品")
             back("夜风")
-            // 3、同一入口在本机作品上应进入我的并定位到导入文件夹。
+            // 3、本机播放器的艺术家链接进入我的，返回后仍保留历史与设置两层。
             set(local)
             tap("导入样本")
             tap("导入艺术家 ›")
             selected("我的")
             expect("导入目录")
+            back("播放历史")
             back("网格视图")
             tap("世界")
             expect("夜风")
             awaitPlayer("导航不修改队列和播放意图") {
                 player.mediaItemCount == 1 && player.currentMediaItem?.mediaId == local && !player.playWhenReady
             }
-            // 4、同目录搜索中打开作品所在位置，返回仍能继续查看搜索结果。
+            // 4、搜索播放后从最新记录打开原目录，返回仍能继续查看搜索结果。
             tap("搜索当前目录")
             expect("提交搜索")
             val editor = checkNotNull(automation.rootInActiveWindow.findFocus(AccessibilityNodeInfo.FOCUS_INPUT))
@@ -450,7 +538,10 @@ class NavigationSmoke : Instrumentation() {
             expect("moonlight")
             tap("moonlight")
             expect("收起播放器")
-            tap("更多操作")
+            val result = "/回归目录/moonlight.wav"
+            awaitPlayer("搜索结果实际起播后排在历史首位") { app.history.recent.value.firstOrNull() == result }
+            back("搜索结果")
+            openLatestMenu()
             tap("所在目录")
             expect("细雨")
             selected("世界")
@@ -458,11 +549,19 @@ class NavigationSmoke : Instrumentation() {
             expect("moon")
             expect("搜索结果")
             back("夜风")
-            // 5、听听的历史快捷入口切换到我的，并保留世界的原目录。
-            tap("听听")
-            tap("全部 ›")
-            expect("播放历史")
-            selected("我的")
+            // 5、只删当前作品的历史，播放器仍使用原队列，世界保留原来的浏览位置。
+            openLatestMenu()
+            tap("删除")
+            awaitPlayer("删除单条历史不改变当前作品") {
+                result !in app.history.recent.value && player.currentMediaItem?.mediaId == result
+            }
+            // 删除另一条带有断点的历史，避免正在播放的条目自行保存进度掩盖问题。
+            expect("已听 12:35")
+            tap("更多操作")
+            tap("删除")
+            awaitPlayer("仅删除历史，保留已有断点") {
+                work !in app.history.recent.value && app.memory.position(work) == 755_000L
+            }
             tap("世界")
             expect("夜风")
         }
@@ -646,6 +745,50 @@ class NavigationSmoke : Instrumentation() {
                 }
             }
         }
+    }
+
+    /** 同一文件同时存在于历史与下载时，只有本地下载页能发起文件删除。 */
+    private fun downloadActions(app: SmokeApp) {
+        val file = app.localSample()
+        try {
+            app.history.clearRecent()
+            app.history.record(app.samplePath)
+            launchFixture()
+            tap("我的")
+            tap("播放历史")
+            tap("更多操作")
+            expect("所在目录")
+            check(find(checkNotNull(automation.rootInActiveWindow), "删除下载") { true } == null)
+            tap("删除")
+            expect("暂无播放历史")
+            step = "历史删除后保留下载文件"
+            check(app.samplePath !in app.history.recent.value && file.exists())
+            back("我的收藏")
+            tap("本地下载")
+            expect("testSample.wav")
+            repeat(3) { tap("下载排序") }
+            tap("批量选择")
+            tap("全选")
+            expect("已选 1")
+            inspectFixture()
+            tap("删除所选")
+            expect("删除 1 个本地文件？")
+            tap("取消")
+            tap("按组管理")
+            tap("类型")
+            tap("音频")
+            tap("删除所选")
+            expect("删除 1 个本地文件？")
+            tap("取消")
+            // 等对话框真正交还焦点，避免把紧跟的系统返回派给正在退出的弹窗。
+            expect("按组管理")
+            back("批量选择")
+            tap("更多操作")
+            tap("删除")
+            expect("删除 1 个本地文件？")
+            tap("取消")
+            check(file.exists())
+        } finally { file.delete(); app.removeSample() }
     }
 
     /** 1、菜单追加和插队都收紧同路径约束。2、移走文件后仅在线入口允许回退。 */
@@ -1160,6 +1303,43 @@ class NavigationSmoke : Instrumentation() {
         }
     }
 
+    /** 隔离包只展示暂停的规则，不发起实际检查。长路径不能把类型或编辑入口挤掉。 */
+    private fun subscriptionRow(app: SmokeApp) {
+        launchFixture()
+        val row = dev.asmrmoon.data.local.entity.Subscription("example", app.account.username.value,
+            "/中文音声/很长的目录名称用于验证横向空间不足的情况/示例作者", filter = "video", enabled = false)
+        kotlinx.coroutines.runBlocking { app.library.offline().saveRule(row) }
+        try {
+            tap("我的")
+            tap("本地下载")
+            tap("订阅下载")
+            expect("示例作者")
+            expect(" · 视频")
+            expect("已暂停")
+            check(find(checkNotNull(automation.rootInActiveWindow), "视频 · 每次最多 3 项 · 已暂停") { true } == null)
+            inspectFixture()
+            tap("编辑订阅")
+            expect("每次最多")
+            tap("取消")
+        } finally { kotlinx.coroutines.runBlocking { app.library.offline().removeRule(row) } }
+    }
+
+    /** 从正文中部滑动，避免触发系统边缘返回。两边都核对真实可见内容及标签语义。 */
+    private fun swipeCommunity(inbox: Boolean) {
+        step = if (inbox) "向左滑到消息" else "向右滑回我的评论"
+        val root = checkNotNull(automation.rootInActiveWindow)
+        check(root.packageName == targetContext.packageName)
+        val bounds = android.graphics.Rect()
+        root.getBoundsInScreen(bounds)
+        val offset = bounds.width() / 3 * if (inbox) 1 else -1
+        val y = bounds.centerY()
+        val command = automation.executeShellCommand(
+            "input swipe ${bounds.centerX() + offset} $y ${bounds.centerX() - offset} $y 310")
+        android.os.ParcelFileDescriptor.AutoCloseInputStream(command).use { it.readBytes() }
+        awaitNode(if (inbox) "消息通知" else "我的评论") { it.isSelected }
+        expect(if (inbox) "全部已读" else "搜索我的评论")
+    }
+
     /** 仅在隔离包操作模拟账号，校验分页请求次数、切换标签后的开关和排序参数。 */
     @Suppress("DEPRECATION")
     private fun community(app: SmokeApp) {
@@ -1169,6 +1349,7 @@ class NavigationSmoke : Instrumentation() {
             launchFixture()
             tap("我的")
             tap("我的社区")
+            expect("搜索我的评论", "社区首次进入默认展示")
             tap("消息通知")
             tap("加载更多")
             awaitPlayer("第二页首次失败") { app.pageAttempts.get() == 1 }
@@ -1177,7 +1358,18 @@ class NavigationSmoke : Instrumentation() {
             expect("提到了你")
             expect("系统通知")
             check(app.pageAttempts.get() == 2)
-            back("社区设置")
+            // 消息只替换社区正文。切回时仍能看见第二页，系统返回一次直接回到「我的」。
+            expect("社区设置")
+            tap("我的评论")
+            expect("搜索我的评论")
+            tap("消息通知")
+            expect("提到了你")
+            swipeCommunity(inbox = false)
+            swipeCommunity(inbox = true)
+            expect("提到了你")
+            check(app.pageAttempts.get() == 2)
+            back("我的收藏")
+            tap("我的社区")
             fun settings() {
                 tap("社区设置")
                 tap("资料与站内通知")
