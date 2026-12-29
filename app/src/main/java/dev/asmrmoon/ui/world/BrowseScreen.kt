@@ -158,7 +158,12 @@ internal fun BrowseScreen(shell: Shell, location: Location, entry: androidx.navi
     val labels = remember(tags) {
         tags?.labels.orEmpty().filterNot { it.name.isNullOrBlank() }
     }
-    val compact by compactHeader(list)
+    // 搜索结果独立滚动，收起搜索时仍沿用世界根目录原来的标题状态。
+    val home = root && entry.destination.route == "root"
+    val compact = if (home) {
+        val directoryCompact by compactHeader(directoryList)
+        if (search) compactHeader(resultList).value else directoryCompact
+    } else compactHeader(list, collapsible = false).value
     val short = isShortLandscape()
     val openSearch = { expanded = true; requestFocus = true }
     val title = when { root -> "世界"; author -> if (compact) folder.name else ""; else -> folder.name }
@@ -188,7 +193,7 @@ internal fun BrowseScreen(shell: Shell, location: Location, entry: androidx.navi
         Column(Modifier.fillMaxSize().then(if (root) Modifier.pageLight(PageLight.World, list) else Modifier)
             .padding(horizontal = if (root) 19.dp else 16.dp)) {
             BrowseChrome(!selecting) {
-                if (!compactSearch(focused)) Header(title, if (root && entry.destination.route == "root") null else if (expanded) ::closeSearch else shell::back, compact) {
+                if (!compactSearch(focused)) Header(title, if (home) null else if (expanded) ::closeSearch else shell::back, compact) {
                     if (root && !expanded && short) RootSearchEntry(Modifier.weight(3f).padding(end = 8.dp), true, openSearch)
                     if (!root) {
                         if (!expanded) Glyph(Icons.Rounded.Search, "搜索当前目录", action = openSearch)
