@@ -107,6 +107,8 @@ dependencies {
     implementation("androidx.compose.material:material-icons-extended:1.7.8")
     implementation("androidx.navigation:navigation-compose:2.10.2")
     implementation("androidx.activity:activity-compose:1.13.1")
+    // Android 14 起走系统凭据提供方，旧系统沿用 Autofill，不强制依赖 Google Play 服务。
+    implementation("androidx.credentials:credentials:1.6.0")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.11.1")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.11.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")

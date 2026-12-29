@@ -8,7 +8,7 @@
 
 **资料和安全**　登录时在写入加密令牌的同一个偏好事务中写入设备标识摘要。轮换令牌保留摘要，注销时同步清除。恢复旧会话时允许读设备列表，找不到本机时禁止远程退出。退出设备前仓库重新获取会话列表核对目标。用户名和密码修改保留已有第三方绑定，成功后清除本地会话。图片选择器的 URI 在本机采样、转正并重新编码，用户确认后才上传。
 
-[SecureSessionStore](../../app/src/main/java/dev/asmrmoon/data/local/SecureSessionStore.kt) 使用 Keystore 中的 AES 密钥和 GCM 加密令牌。安装级 Client-Id 与用户身份分离。只在内存处理密码和动态验证码。登录使用站点约定的摘要，仍须 HTTPS。
+[SecureSessionStore](../../app/src/main/java/dev/asmrmoon/data/local/SecureSessionStore.kt) 使用 Keystore 中的 AES 密钥和 GCM 加密令牌。安装级 Client-Id 与用户身份分离。应用不落盘保存密码或动态验证码。用户可选择把用户名和密码交给系统密码管理器。登录使用站点约定的摘要，仍须 HTTPS。
 
 登录返回的候选令牌通过 `GET /api/me` 核验后才发布用户名。账号仓库串行处理主动登录、退出、修改资料和解除绑定。后台恢复独立执行，发现新登录正在核验时直接跳过。冷启动暂时无法核验时显示「已保存的账号」，重试成功后替换为真实用户名，已确认的用户名不因临时故障退回占位文字。恢复路径见[冷启动流程](navigation.md#7-应用冷启动与状态恢复)。
 
@@ -41,7 +41,7 @@ stateDiagram-v2
 
 ## 3. 用户登录与身份认证
 
-用户主动提交用户名、密码及可选动态验证码。只有身份验证通过才显示登录成功。
+用户手动输入或从系统选择已存密码，按需补充动态验证码后主动提交。只有身份验证通过才显示登录成功。
 
 ```mermaid
 sequenceDiagram
@@ -50,6 +50,7 @@ sequenceDiagram
     participant A as AccountRepository
     participant S as 站点
     participant L as 安全存储
+    participant P as 系统密码管理器
     U->>A: 提交登录
     A->>S: login
     alt 需要补充验证码或请求失败
@@ -62,6 +63,10 @@ sequenceDiagram
     S-->>A: 返回身份
     alt 验证通过
     A-->>U: 发布已登录身份
+    opt 本次密码登录成功且需要保存
+    U->>P: 请求保存或更新用户名与密码
+    P-->>U: 结束保存流程，保留登录状态
+    end
     else 身份校验失败
     A->>L: 清除候选令牌
     A-->>U: 提示未能核验
@@ -77,11 +82,20 @@ sequenceDiagram
 6. 让随后的站点身份请求使用该令牌。
 7. 读取当前用户名和禁用标记。
 8. 要求业务成功、非空用户名、非 guest、账号未禁用。
-9. 目标返回触发登录的页面，不自动重放收藏或发言动作。
+9. 核验通过后按需请求保存密码，随后返回触发登录的页面，不自动重放收藏或发言动作。
 10. 新登录核验失败或取消时，只回滚本次登录的候选令牌，包括核验时轮换得到的令牌。
 11. 保留可修正的输入，不把令牌写入错误提示。
 
 **边界与恢复**　登录后核验失败与离线恢复旧会话分开处理。登录后继续原入口，站点收藏的登录请求在成功后进入相应列表。
+
+### 3.1 系统密码管理器
+
+1. [登录页](../../app/src/main/java/dev/asmrmoon/ui/account/LoginScreen.kt) 为用户名和密码标注 Autofill 语义，动态验证码排除在填充和保存范围外。Android 14 及以上还可通过 [Credential Manager](https://developer.android.com/identity/passwords) 主动选择密码。选择后只填表，取消保留原输入。
+2. [AccountState](../../app/src/main/java/dev/asmrmoon/ui/account/AccountState.kt) 只向本次密码登录的发起方回传核验通过的身份。登录页重新确认前台条目和当前账号。恢复会话、Google 登录、失败和中途返回均不请求保存。直接使用选择器返回的原账号和密码时跳过重复保存。
+3. [LoginPasswords](../../app/src/main/java/dev/asmrmoon/ui/account/LoginPasswords.kt) 将新输入或已修改的用户名与密码交给系统。Android 8–13 或系统没有可用的保存提供方时提交 [Autofill 会话](https://developer.android.com/develop/ui/compose/text/autofill)。保存成功、用户拒绝或服务报错后均关闭其余填充请求，避免重复提示。密码保存结果不改变已验证的登录状态。
+4. 登录条目离开栈顶时取消未提交的填充，返回表单后开启独立会话。系统选择器暂时遮挡、预测返回中途取消均保留当前会话。退出账号不删除用户在系统内保存的密码。
+
+系统按应用身份提供凭据。网页与应用能否共享密码取决于站点的 Digital Asset Links 关联及密码管理器支持。客户端不会向系统声明代其他站点请求密码。
 
 ## 4. 令牌轮换与会话失效
 

@@ -1,6 +1,7 @@
 package dev.asmrmoon.playback
 
 import android.graphics.*
+import androidx.core.content.res.ResourcesCompat
 import dev.asmrmoon.MoonApp
 import dev.asmrmoon.R
 import dev.asmrmoon.model.MediaEntry
@@ -35,7 +36,10 @@ internal suspend fun notificationCover(app: MoonApp, item: MediaEntry): ByteArra
     }
     // 媒体封面使用彩色自适应图标，沿用原有的 56 px 圆形角标范围。
     canvas.clipPath(Path().apply { addCircle(213f, 213f, 28f, Path.Direction.CW) })
-    app.getDrawable(R.mipmap.ic_moon)?.apply { setBounds(185, 185, 241, 241); draw(canvas) }
+    ResourcesCompat.getDrawable(app.resources, R.mipmap.ic_moon, app.theme)?.apply {
+        setBounds(185, 185, 241, 241)
+        draw(canvas)
+    }
     ByteArrayOutputStream().use { out ->
         bitmap.compress(Bitmap.CompressFormat.JPEG, 85, out)
         bitmap.recycle()

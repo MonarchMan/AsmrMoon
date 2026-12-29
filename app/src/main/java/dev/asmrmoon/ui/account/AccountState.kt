@@ -119,14 +119,15 @@ internal class AccountState(private val app: MoonApp, private val scope: Corouti
         }
     }
 
-    fun authenticate(name: String, password: String, otp: String) {
+    /** 仅本次密码登录通过 /me 后回传核验身份。会话恢复、Google 登录和退出不会产生密码保存请求。 */
+    fun authenticate(name: String, password: String, otp: String, verified: (String) -> Unit = {}) {
         if (authBusy.value) return
         val logout = username.value != null
         authBusy.value = true
         authNotice.value = null
         scope.launch {
             try {
-                if (logout) app.account.logout() else app.account.login(name, password, otp)
+                if (logout) app.account.logout() else app.account.login(name, password, otp).username?.let(verified)
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
                 authNotice.value = if (logout) AuthNotice("已清除本机登录，未能确认服务器会话已注销")

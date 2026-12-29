@@ -57,6 +57,8 @@ app/src/main/java/dev/asmrmoon/
 
 构建配置见 [根构建脚本](../../build.gradle.kts) 和 [应用构建脚本](../../app/build.gradle.kts)。沿用现有 Compose 和 Media3 依赖组合。使用 Navigation Compose，单独验证根栈恢复和系统返回。依赖由 MoonApp 组装，在测试中替换网络、存储和时钟边界。首轮保留现有依赖注入方式。
 
+[系统密码管理器](account.md#31-系统密码管理器)使用 AndroidX Credentials。应用清单对两项不适用的检查做了局部豁免。第三方客户端不声明与网站共享密码，因而没有 `asset_statements`。Android 8–13 仅使用 Autofill，无需旧版 Play 服务适配库。如果将来获得站点的凭据共享授权或把选择器扩展到旧系统，应重新核对 `CredManMissingDal` 和 `CredentialDependency`。
+
 ## 4. 性能与流畅度
 
 验收场景包括首屏恢复、长列表滚动、播放层展开、切曲、视频收起及返回。按设备刷新率统计帧截止时间。首轮目标为稳定交互丢帧比例低于 5%，主线程无超过 100 ms 的停顿，本地点按在 100 ms 内得到可见反馈。上述指标待真机测量，方法见 [UI 验收规范](ui.md)。
@@ -107,6 +109,7 @@ adb -s "$ANDROID_SERIAL" shell am instrument -w dev.asmrmoon.uitest.test/dev.asm
 | `navigation-video` | 静音分享预览退出后恢复队列与断点，展开播放器、全屏视频、切换比例与倍速并逐层关闭 |
 | `navigation-tags`、`favorite-origin` | 标签全集与直达的不同路径、收藏作者名单及筛选 |
 | `navigation-login`、`navigation-downloads` | 登录取消与成功后回原分组、下载设置两种来源 |
+| `login-passwords` | 使用随机临时凭据向 Compose 派发填充，隔离系统密码库。核验动态码排除、取消选择、失败重试、首次保存、退出再登录、免重复保存及拒绝更新后保留登录 |
 | `navigation-cold`、`navigation-external` | 冷启动资源链接、热启动目录与文件链接、消息通知 |
 
 预测返回用例向实际宿主的返回分发器注入进度，检查前后页面的生命周期与条目身份。系统边缘识别需在正常包另做手势验证。Activity 重建与系统回收进程分开记录。

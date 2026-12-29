@@ -33,6 +33,7 @@ class NavigationSmoke : Instrumentation() {
     private var stage: String? = null
     private var inspectSeconds = 0
     @Volatile private var moon = java.lang.ref.WeakReference<MoonActivity>(null)
+    private val passwords by lazy { LoginPasswordsSmoke() }
 
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
@@ -41,11 +42,15 @@ class NavigationSmoke : Instrumentation() {
         start()
     }
 
-    /** 仅指定场景使用隔离的大字号，不改手机系统字号。 */
+    /** 仅指定场景替换宿主配置，避免改动系统字号或调用手机密码库。 */
     override fun callActivityOnCreate(activity: Activity, icicle: Bundle?) {
         super.callActivityOnCreate(activity, icicle)
-        if (activity is MoonActivity) moon = java.lang.ref.WeakReference(activity)
-        if (stage in setOf("comments-large", "history-large") && activity is MoonActivity) activity.largeCommentText()
+        if (activity !is MoonActivity) return
+        moon = java.lang.ref.WeakReference(activity)
+        when (stage) {
+            "comments-large", "history-large" -> activity.largeCommentText()
+            "login-passwords" -> passwords.install(activity)
+        }
     }
 
     /** 向 am instrument 和 Gradle 发送同一份单项测试结果，失败时只报告步骤，不输出界面内容。 */
@@ -90,6 +95,7 @@ class NavigationSmoke : Instrumentation() {
                 }
                 "navigation-tags" -> tagNavigation(app)
                 "navigation-login" -> loginNavigation(app)
+                "login-passwords" -> loginPasswords(app)
                 "navigation-downloads" -> downloadNavigation()
                 "favorite-origin" -> favoriteOrigin(app)
                 "navigation", "navigation-list" -> directoryNavigation(app, stage == "navigation-list")
@@ -2324,6 +2330,79 @@ class NavigationSmoke : Instrumentation() {
         back("睡眠定时")
         awaitNode("睡眠定时") { it.contentDescription?.toString() == "睡眠定时" }
         exerciseShare()
+    }
+
+    /** 在独立包内跑通表单与离线身份核验，只有登录成功且凭据为新输入时才请求保存。 */
+    private fun loginPasswords(app: SmokeApp) {
+        fun fill(checkOtp: Boolean, changePassword: Boolean = false) {
+            step = if (checkOtp) "核对两步验证不参与密码填充" else "按账号与密码语义模拟系统填充"
+            var result: Result<Unit>? = null
+            runOnMainSync { result = runCatching { passwords.fill(checkOtp, changePassword) } }
+            checkNotNull(result).getOrThrow()
+            idle()
+        }
+        kotlinx.coroutines.runBlocking {
+            app.account.restore()
+            if (app.account.username.value != null) app.account.logout()
+        }
+        try {
+            launchFixture()
+            tap("我的")
+            // 1、展开动态码并填入临时凭据。取消选择保留原有输入，返回不保存。
+            tap("登录 ASMR Moon")
+            expect("使用已存密码")
+            check(passwords.picks == 0)
+            tap("两步验证")
+            expect("动态验证码")
+            fill(checkOtp = true)
+            tap("两步验证")
+            tap("使用已存密码")
+            step = "取消选择仍可手动提交"
+            awaitNode("登录") { it.isClickable && it.isEnabled }
+            check(passwords.picks == 1 && app.account.username.value == null)
+            back("我的收藏")
+            check(passwords.saves == 0)
+
+            // 2、同一份输入先被站点拒绝，再重试通过。拒绝时不保存，通过后只交付一次。
+            tap("登录 ASMR Moon")
+            expect("使用已存密码")
+            fill(checkOtp = false)
+            app.rejectPasswordLogin = true
+            tap("登录")
+            expect("用户名或密码不正确，请检查后重试")
+            check(passwords.saves == 0 && app.account.username.value == null)
+            app.rejectPasswordLogin = false
+            tap("登录")
+            expect("我的收藏")
+            step = "核验成功只保存一次匹配的凭据"
+            check(app.account.username.value == "fixture" && passwords.saves == 1 && passwords.savedCorrectly)
+
+            // 3、选择已有凭据只填表单，须用户提交。未修改的凭据不重复请求保存。
+            kotlinx.coroutines.runBlocking { app.account.logout() }
+            tap("登录 ASMR Moon")
+            tap("使用已存密码")
+            step = "选择已存密码后等待用户手动登录"
+            awaitNode("登录") { it.isClickable && it.isEnabled }
+            check(passwords.picks == 2 && app.account.username.value == null)
+            tap("登录")
+            expect("我的收藏")
+            step = "已存凭据未修改不重复保存"
+            check(app.account.username.value == "fixture" && passwords.saves == 1)
+
+            // 4、更换密码后才允许更新。用户拒绝更新也必须保留成功的登录。
+            kotlinx.coroutines.runBlocking { app.account.logout() }
+            tap("登录 ASMR Moon")
+            tap("使用已存密码")
+            awaitNode("登录") { it.isClickable && it.isEnabled }
+            fill(checkOtp = false, changePassword = true)
+            tap("登录")
+            expect("我的收藏")
+            step = "更新密码被取消后保留登录状态"
+            check(app.account.username.value == "fixture" && passwords.saves == 2 && passwords.savedCorrectly)
+        } finally {
+            app.rejectPasswordLogin = false
+            kotlinx.coroutines.runBlocking { if (app.account.username.value != null) app.account.logout() }
+        }
     }
 
     /** 听听直达的收藏分组是唯一路由。登录只能选择原页面的标签，不得新开第二个收藏页。 */

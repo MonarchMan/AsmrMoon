@@ -80,6 +80,8 @@ class SmokeApp : MoonApp() {
     // 取流和作品资料共用 fs/get。负数表示尚未取流，静音样本就绪后才让首次资料请求失败。
     val detailRequests = AtomicInteger(-1)
     @Volatile var inspectDeviceRequests = false
+    /** 密码回填验收先拒绝一次登录，避免只验证成功分支，其他场景默认正常响应。 */
+    @Volatile var rejectPasswordLogin = false
     internal val deviceRequests = AtomicInteger()
     internal val hlsSample = OfflineHlsSample()
     val pageAttempts = AtomicInteger()
@@ -318,7 +320,9 @@ class SmokeApp : MoonApp() {
                 }
                 else -> throw IOException("离线验收未预置此请求")
             }
-            val json = """{"code":200,"data":$data}"""
+            val json = if (rejectPasswordLogin && url.encodedPath == "/api/auth/login/hash") {
+                """{"code":401,"message":"unauthorized"}"""
+            } else """{"code":200,"data":$data}"""
             Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200).message("OK")
                 .body(json.toResponseBody("application/json".toMediaType())).build()
         }.build()

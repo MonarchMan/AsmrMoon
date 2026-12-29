@@ -72,9 +72,11 @@ internal fun ancestorDepth(directories: List<String?>, target: String): Int? {
     return null
 }
 
-/** 只读当前控制器的实际页面，排除导航图节点。 */
-internal fun NavHostController.pages(): List<NavBackStackEntry> =
-    navigatorProvider.getNavigator(ComposeNavigator::class.java).backStack.value
+/** 只读实际页面。退出账号时会遍历所有标签，未访问的控制器尚未绑定 NavHost，没有可清理的页面。 */
+internal fun NavHostController.pages(): List<NavBackStackEntry> {
+    val navigator = navigatorProvider.getNavigator(ComposeNavigator::class.java)
+    return if (navigator.isAttached) navigator.backStack.value else emptyList()
+}
 
 /** 按条目数量退出，不能按路由模板查找，同一路由可以来自不同的访问链。 */
 internal fun NavHostController.retainPages(count: Int) {

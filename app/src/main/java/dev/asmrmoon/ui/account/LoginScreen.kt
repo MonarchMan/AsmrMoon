@@ -15,6 +15,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.TextObfuscationMode
 import androidx.compose.foundation.text.input.clearText
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import dev.asmrmoon.ui.components.BackChevron
@@ -24,6 +25,8 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.autofill.ContentDataType
+import androidx.compose.ui.autofill.ContentType
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.paint
 import androidx.compose.ui.draw.scale
@@ -39,9 +42,12 @@ import androidx.compose.ui.text.input.*
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.credentials.PasswordCredential
+import androidx.credentials.exceptions.NoCredentialException
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.withResumed
 import dev.asmrmoon.R
 import dev.asmrmoon.ui.components.Glyph
 import dev.asmrmoon.ui.components.MoonIconLabel
@@ -51,6 +57,8 @@ import dev.asmrmoon.ui.library.SITE_AFTER_LOGIN
 import dev.asmrmoon.ui.navigation.Shell
 import dev.asmrmoon.ui.theme.colors
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 
 /** 游客入口和登录表单共用桌面图层，裁去 72 单位画布四周的留量，只显示中心 48 单位。 */
 @Composable
@@ -126,10 +134,17 @@ internal fun LoginScreen(shell: Shell, site: Boolean) {
     val settingsFailed by vm.settingsFailed.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) { vm.fetchArtwork() }
     val user by vm.account.username.collectAsStateWithLifecycle()
-    val busy by vm.account.authBusy.collectAsStateWithLifecycle()
+    val authenticating by vm.account.authBusy.collectAsStateWithLifecycle()
     val error by vm.account.authNotice.collectAsStateWithLifecycle()
     val focus = LocalFocusManager.current
     SecureForm()
+    val login = LocalLifecycleOwner.current
+    val passwords = rememberLoginPasswords(shell.nav)
+    val scope = rememberCoroutineScope()
+    var picking by remember { mutableStateOf(false) }
+    var picked by remember { mutableStateOf<PasswordCredential?>(null) }
+    var verified by remember { mutableStateOf<String?>(null) }
+    val busy = authenticating || picking || user != null
     var name by rememberSaveable { mutableStateOf("") }
     val password = remember { TextFieldState() }
     var reveal by remember { mutableStateOf(false) }
@@ -149,31 +164,78 @@ internal fun LoginScreen(shell: Shell, site: Boolean) {
     LaunchedEffect(lastFieldFocused, scroll.maxValue, typing) {
         if (lastFieldFocused && scroll.maxValue > 0 && !typing) submitArea.bringIntoView()
     }
-    val valid = name.isNotBlank() && password.text.isNotEmpty() && (!twoStep || otp.isNotBlank()) && !busy && user == null
+    val valid = name.isNotBlank() && password.text.isNotEmpty() && (!twoStep || otp.isNotBlank()) && !busy
     fun clearError() { vm.account.authNotice.value = null }
     LaunchedEffect(error, busy) {
         if (error?.needsCode == true && !busy) twoStep = true
     }
     LaunchedEffect(password) {
-        snapshotFlow { password.text }.drop(1).collect { clearError() }
+        snapshotFlow { password.text }.drop(1).collect {
+            if (!it.contentEquals(picked?.password)) picked = null
+            clearError()
+        }
+    }
+    fun pickPassword() {
+        if (busy || picking) return
+        focus.clearFocus()
+        reveal = false
+        picking = true
+        scope.launch {
+            try {
+                val value = passwords.pick() ?: return@launch
+                if (shell.nav.currentBackStackEntry !== login || vm.account.username.value != null) return@launch
+                // 选择只填入表单。两步验证仍由本人完成，换账号不能沿用上一条动态码。
+                name = value.id
+                password.setTextAndPlaceCursorAtEnd(value.password)
+                picked = value
+                otp = ""
+                clearError()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: NoCredentialException) {
+                shell.ui.message("没有找到此应用的已存密码")
+            } catch (_: Exception) {
+                shell.ui.message("暂时无法打开密码管理器，请手动输入")
+            } finally {
+                picking = false
+            }
+        }
     }
     fun submit() {
         if (!valid || vm.account.username.value != null) return
         focus.clearFocus()
         reveal = false
-        vm.account.authenticate(name, password.text.toString(), if (twoStep) otp else "")
+        name = name.trim()
+        verified = null
+        vm.account.authenticate(name, password.text.toString(), if (twoStep) otp else "") { verified = it }
         otp = ""
     }
-    // 1、只允许当前登录条目交付结果，用户已经返回时忽略迟到响应。取消或失败不写标记。
-    val login = LocalLifecycleOwner.current
-    LifecycleResumeEffect(user, busy) {
-        if (user != null && !busy && shell.nav.currentBackStackEntry === login) {
-            password.clearText()
-            // 2、只向发起登录的那一页交付一次选择意图。页面内的分组、搜索和位置由原条目保留。
+    // 1、等待本次核验完成，只有发起请求的登录条目仍在前台时才允许调用系统和交付结果。
+    LaunchedEffect(user, authenticating) {
+        val account = user ?: return@LaunchedEffect
+        if (authenticating) return@LaunchedEffect
+        fun current() = shell.nav.currentBackStackEntry === login && vm.account.username.value == account
+        if (!login.lifecycle.withResumed { current() }) return@LaunchedEffect
+        val unchanged = picked?.let { it.id == name && password.text.contentEquals(it.password) } == true
+        picked = null
+        if (verified == account && !unchanged && name.isNotBlank() && password.text.isNotEmpty()) {
+            verified = null
+            try {
+                // 2、仅交付用户名和原密码。保存前不能清空输入框，否则旧系统无法读取当前填充值。
+                passwords.save(name, password.text.toString())
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                shell.ui.message("登录成功，密码未能保存到系统")
+            }
+        }
+        password.clearText()
+        // 3、系统窗口返回时重新核对入口。取消保存不撤销登录，不重放站点收藏动作。
+        login.lifecycle.withResumed {
+            if (!current()) return@withResumed
             if (site) shell.nav.previousBackStackEntry?.savedStateHandle?.set(SITE_AFTER_LOGIN, true)
             shell.back()
         }
-        onPauseOrDispose { }
     }
     val shape = RoundedCornerShape(16.dp)
     val fieldColors = OutlinedTextFieldDefaults.colors(
@@ -191,7 +253,8 @@ internal fun LoginScreen(shell: Shell, site: Boolean) {
                     LoginIntro(site)
                     Spacer(Modifier.height(30.dp))
                 }
-                OutlinedTextField(name, { name = it; clearError() }, Modifier.fillMaxWidth(),
+                OutlinedTextField(name, { name = it; clearError() },
+                    Modifier.fillMaxWidth().semantics { contentType = ContentType.Username },
                     label = { Text("用户名") }, leadingIcon = { Icon(Icons.Rounded.PersonOutline, null) },
                     trailingIcon = if (name.isNotEmpty() && !busy) {
                         { Glyph(Icons.Rounded.Cancel, "清空用户名") { name = ""; clearError() } }
@@ -200,7 +263,8 @@ internal fun LoginScreen(shell: Shell, site: Boolean) {
                     keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Next),
                     keyboardActions = KeyboardActions(onNext = { passwordFocus.requestFocus() }))
                 Spacer(Modifier.height(10.dp))
-                OutlinedSecureTextField(password, Modifier.fillMaxWidth().focusRequester(passwordFocus)
+                OutlinedSecureTextField(password, Modifier.fillMaxWidth().semantics { contentType = ContentType.Password }
+                    .focusRequester(passwordFocus)
                     .onFocusChanged { if (!twoStep) lastFieldFocused = it.isFocused },
                     label = { Text("密码") }, leadingIcon = { Icon(Icons.Rounded.Lock, null) },
                     enabled = !busy, shape = shape, colors = fieldColors,
@@ -212,24 +276,33 @@ internal fun LoginScreen(shell: Shell, site: Boolean) {
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password,
                         imeAction = if (twoStep) ImeAction.Next else ImeAction.Done),
                     onKeyboardAction = { if (twoStep) codeFocus.requestFocus() else submit() })
-                MoonIconLabel({
-                    twoStep = !twoStep
-                    otp = ""
-                    clearError()
-                    if (!twoStep) focus.clearFocus()
-                }, enabled = !busy, modifier = Modifier.align(Alignment.Start)
-                    .semantics { stateDescription = if (twoStep) "已展开" else "已收起" }) {
-                    Text("两步验证")
-                    Icon(if (twoStep) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null, Modifier.size(18.dp))
+                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    MoonIconLabel({
+                        twoStep = !twoStep
+                        otp = ""
+                        clearError()
+                        if (!twoStep) focus.clearFocus()
+                    }, enabled = !busy, modifier = Modifier
+                        .semantics { stateDescription = if (twoStep) "已展开" else "已收起" }) {
+                        Text("两步验证")
+                        Icon(if (twoStep) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null, Modifier.size(18.dp))
+                    }
+                    if (passwords.canPick) MoonIconLabel(::pickPassword, enabled = !busy) {
+                        Icon(Icons.Rounded.Key, null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(5.dp))
+                        Text("使用已存密码")
+                    }
                 }
                 AnimatedVisibility(twoStep, enter = expandVertically(tween(180)) + fadeIn(tween(150)),
                     exit = shrinkVertically(tween(150)) + fadeOut(tween(100))) {
                     OutlinedTextField(otp, { otp = it.filter { ch -> ch in '0'..'9' }; clearError() },
-                        Modifier.fillMaxWidth().padding(bottom = 12.dp).focusRequester(codeFocus)
+                        Modifier.fillMaxWidth().padding(bottom = 12.dp)
+                            .semantics { contentDataType = ContentDataType.None }
+                            .focusRequester(codeFocus)
                             .onFocusChanged { lastFieldFocused = it.isFocused },
                         label = { Text("动态验证码") }, leadingIcon = { Icon(Icons.Rounded.Pin, null) },
                         shape = shape, colors = fieldColors, isError = error?.needsCode == true, singleLine = true,
-                        enabled = !busy, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword,
+                        enabled = !busy, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number,
                             imeAction = ImeAction.Done), keyboardActions = KeyboardActions(onDone = { submit() }))
                     LaunchedEffect(twoStep, busy, error?.needsCode) {
                         if (twoStep && !busy && (error == null || error?.needsCode == true)) {
@@ -245,11 +318,16 @@ internal fun LoginScreen(shell: Shell, site: Boolean) {
                 Button(::submit, Modifier.fillMaxWidth().heightIn(min = 54.dp).bringIntoViewRequester(submitArea), enabled = valid,
                     colors = ButtonDefaults.buttonColors(disabledContainerColor = colors.primary.copy(alpha = .12f),
                         disabledContentColor = colors.primary.copy(alpha = .74f)), shape = shape) {
-                    if (busy) {
+                    if (authenticating) {
                         CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = colors.primary)
                         Spacer(Modifier.width(10.dp))
                     }
-                    Text(if (busy) "正在登录…" else "登录", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                    val label = when {
+                        authenticating -> "正在登录…"
+                        user != null -> "登录成功"
+                        else -> "登录"
+                    }
+                    Text(label, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                 }
                 if (settings?.allow_register == "true") FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     TextButton({ shell.nav.navigate("register") }, enabled = !busy) { Text("注册账号") }
@@ -261,7 +339,7 @@ internal fun LoginScreen(shell: Shell, site: Boolean) {
                 Row(Modifier.padding(top = 18.dp), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                     Icon(Icons.Rounded.VerifiedUser, null, Modifier.size(15.dp), tint = colors.onSurfaceVariant)
-                    Text("登录凭据在本机加密保存，不保存密码", color = colors.onSurfaceVariant, fontSize = 12.sp)
+                    Text("密码由系统管理，应用只保存加密的登录凭据", color = colors.onSurfaceVariant, fontSize = 12.sp)
                 }
             }
         }
