@@ -76,7 +76,8 @@ private fun JsonObject.summary(): String {
 internal fun Community(shell: Shell, session: InboxSession, visible: Boolean,
     context: (String, Long) -> Unit, close: () -> Unit) {
     val chat = shell.vm.chat
-    val pager = rememberPagerState(initialPage = 0) { 2 }
+    val pager = rememberPagerState(initialPage = session.page) { 2 }
+    SideEffect { session.page = pager.settledPage }
     var feed by rememberSaveable { mutableStateOf(Feed.MINE) }
     val settings = feed != Feed.MINE
     val showingInbox = !settings && pager.settledPage == 1

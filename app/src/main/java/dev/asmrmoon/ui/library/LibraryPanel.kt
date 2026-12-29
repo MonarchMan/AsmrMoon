@@ -1,84 +1,101 @@
 package dev.asmrmoon.ui.library
 
+import android.net.Uri
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import dev.asmrmoon.data.remote.dto.FavoriteAuthor
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.asmrmoon.data.remote.dto.SiteLabel
+import dev.asmrmoon.data.repository.CatalogRepository
 import dev.asmrmoon.model.MediaEntry
 import dev.asmrmoon.model.MediaType
-import dev.asmrmoon.ui.components.FullPage
-import dev.asmrmoon.ui.components.RefreshArea
+import dev.asmrmoon.ui.components.NameText
+import dev.asmrmoon.ui.components.PageList
 import dev.asmrmoon.ui.components.RetryHint
 import dev.asmrmoon.ui.components.describe
 import dev.asmrmoon.ui.components.rowPress
 import dev.asmrmoon.ui.navigation.Shell
 import kotlinx.coroutines.CancellationException
 
-/** 从根目录直达标签作品时，返回直接回到原目录；从标签全集进入时保留上一级。 */
-internal data class LibraryTarget(val mode: String, val label: SiteLabel? = null)
+/** 无名标签仍可通过编号定位，路由的最后一段也不能留空。 */
+private val SiteLabel.title get() = name?.takeIf(String::isNotBlank) ?: "标签 $id"
 
-@Composable
-internal fun LibraryPanel(target: LibraryTarget, shell: Shell, close: () -> Unit) {
-    val mode = target.mode
-    val vm = shell.vm
-    var label by remember(target) { mutableStateOf(target.label) }
-    var labels by remember { mutableStateOf<List<SiteLabel>>(emptyList()) }
-    var authors by remember { mutableStateOf<List<FavoriteAuthor>>(emptyList()) }
-    var tagged by remember { mutableStateOf<List<MediaEntry>>(emptyList()) }
-    var error by remember { mutableStateOf<String?>(null) }
-    var loading by remember { mutableStateOf(true) }
-    var retry by remember { mutableIntStateOf(0) }
-    val rows = tagged
-    LaunchedEffect(mode, label, retry) {
-        error = null
-        loading = true
+/** 直接进入作品只压入结果页，经过全集则保留全集条目。名称可能含有斜杠和井号，按段编码一次。 */
+internal fun Shell.tags(label: SiteLabel? = null) {
+    val route = if (label == null) "tags" else "tag/${label.id}/${Uri.encode(label.title)}"
+    nav.navigate(route) { launchSingleTop = true }
+}
+
+/** 根目录标签区、标签全集和单个标签的结果各自保留一份显示快照。 */
+internal data class TagPage(
+    val labels: List<SiteLabel> = emptyList(),
+    val rows: List<MediaEntry> = emptyList(),
+    val loading: Boolean = true,
+    val error: String? = null,
+)
+
+/** 快照只属于当前导航条目和账号。恢复时首帧即可测量原列表，避免空内容把滚动位置压回开头。 */
+private class TagViewModel : ViewModel() {
+    private var owner by mutableStateOf<String?>(null)
+    private var page by mutableStateOf(TagPage())
+
+    /** 身份变化的首帧不展示旧账号的标签作品。 */
+    fun current(user: String?) = if (owner == user) page else TagPage()
+
+    /** 重新进入时由目录仓库判断缓存有效期。刷新失败沿用原列表，离开页面取消本次读取。 */
+    suspend fun read(catalog: CatalogRepository, user: String?, id: Long?, force: Boolean) {
+        val previous = current(user)
+        owner = user
+        page = previous.copy(loading = force || previous.loading || previous.error != null, error = null)
         try {
-            when (mode) {
-                "收藏作者" -> authors = vm.catalog.authors()
-                "标签" -> if (label == null) labels = vm.catalog.labels(retry > 0) else tagged = vm.catalog.tagged(label!!.id, retry > 0)
-            }
+            page = if (id == null) TagPage(labels = catalog.labels(force).distinctBy { it.id }, loading = false)
+            else TagPage(rows = catalog.tagged(id, force).distinctBy { it.path }, loading = false)
         } catch (e: Exception) {
             if (e is CancellationException) throw e
-            error = describe(e)
-        } finally { loading = false }
-    }
-    val nested = label != null && target.label == null
-    androidx.activity.compose.BackHandler(nested && shell.ui.detail == null && shell.ui.actions == null) { label = null }
-    FullPage({ if (nested) label = null else close() }, label?.name ?: mode) {
-        RefreshArea(loading, { retry++ }) {
-        LazyColumn(Modifier.fillMaxSize()) {
-            error?.let { item { RetryHint(it) } }
-            when {
-                loading -> Unit
-
-                mode == "收藏作者" -> {
-                    item { TextButton({ vm.library.site.filter(null); close() }) { Text("全部收藏") } }
-                    items(authors) { a -> TextButton({ vm.library.site.filter(a.author); close() }) {
-                        Text("${a.author.orEmpty().ifBlank { "未知作者" }} · ${a.count}")
-                    } }
-                }
-                mode == "标签" && label == null -> {
-                    if (labels.isEmpty() && error == null) item { Text("站点暂无可用标签") }
-                    items(labels) { l -> TextButton({ label = l }) { Text(l.name.orEmpty()) } }
-                }
-                rows.isEmpty() && error == null -> item { Text("此标签下暂无作品") }
-                else -> items(rows) { row ->
-                    Column(Modifier.fillMaxWidth().rowPress {
-                        if (row.kind == MediaType.FOLDER) shell.folder(row) else shell.start(row, rows)
-                        close()
-                    }.padding(vertical = 12.dp)) {
-                        Text(row.name)
-                        val sec = vm.library.resumeAt(row.path) / 1000
-                        Text(if (sec > 0) "续播 · ${sec / 60}分${sec % 60}秒" else row.path.substringBeforeLast('/'),
-                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
-                    }
-                }
-            }
+            page = previous.copy(loading = false, error = describe(e))
         }
     }
+}
+
+/** 账号尚未恢复时暂缓请求。以编号而非每次重建的 DTO 作为查询条件。 */
+@Composable
+internal fun tagPage(shell: Shell, id: Long?, refresh: Int): TagPage {
+    val user by shell.vm.account.username.collectAsStateWithLifecycle()
+    val busy by shell.vm.account.authBusy.collectAsStateWithLifecycle()
+    val model = viewModel<TagViewModel> { TagViewModel() }
+    LaunchedEffect(model, user, id, busy, refresh) {
+        if (!busy) model.read(shell.vm.catalog, user, id, refresh > 0)
+    }
+    return model.current(user)
+}
+
+/** 两种标签页复用普通二级页。先由资源入口校验访问权限，取消、校验失败和收起播放均留在结果页。 */
+@Composable
+internal fun LibraryPanel(shell: Shell, label: SiteLabel? = null) {
+    var refresh by remember { mutableIntStateOf(0) }
+    val page = tagPage(shell, label?.id, refresh)
+    PageList(shell, label?.title ?: "标签", back = true, refreshing = page.loading, refresh = { refresh++ }) {
+        page.error?.let { item { RetryHint(it) } }
+        if (page.labels.isEmpty() && page.rows.isEmpty() && !page.loading && page.error == null) {
+            item { Text(if (label == null) "站点暂无可用标签" else "此标签下暂无作品") }
+        }
+        items(page.labels, key = { it.id }) { tag ->
+            TextButton({ shell.tags(tag) }) { NameText(tag.title) }
+        }
+        items(page.rows, key = { it.path }) { row ->
+            Column(Modifier.fillMaxWidth().rowPress {
+                if (row.kind == MediaType.FOLDER) shell.folder(row) else shell.start(row, page.rows)
+            }.heightIn(min = 48.dp).padding(vertical = 12.dp)) {
+                NameText(row.name)
+                val sec = shell.vm.library.resumeAt(row.path) / 1000
+                Text(if (sec > 0) "续播 · ${sec / 60}分${sec % 60}秒" else row.path.substringBeforeLast('/'),
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
+            }
+        }
     }
 }

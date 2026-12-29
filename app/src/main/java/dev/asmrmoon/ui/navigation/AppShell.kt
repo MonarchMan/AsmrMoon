@@ -55,7 +55,6 @@ import dev.asmrmoon.ui.community.Comments
 import dev.asmrmoon.ui.community.Community
 import dev.asmrmoon.ui.detail.Details
 import dev.asmrmoon.ui.library.LibraryPanel
-import dev.asmrmoon.ui.library.LibraryTarget
 import dev.asmrmoon.ui.library.LibraryScreen
 import dev.asmrmoon.ui.library.SiteConfirmation
 import dev.asmrmoon.ui.listen.ListenScreen
@@ -148,7 +147,7 @@ internal class Shell(val vm: MoonViewModel, val nav: NavHostController, val play
         if (entry.origin == MediaOrigin.DEVICE) return vm.library.favorite(entry, !saved)
         when (val destination = target ?: vm.settings.destination.value) {
             FavoriteDestination.LOCAL -> vm.library.favorite(entry, !saved)
-            else -> if (vm.account.username.value == null) { ui.detail = null; account() }
+            else -> if (vm.account.username.value == null) account()
                 else vm.library.site.toggle(entry, saved,
                     local.takeIf { destination == FavoriteDestination.BOTH })
         }
@@ -180,7 +179,7 @@ internal class Shell(val vm: MoonViewModel, val nav: NavHostController, val play
     fun panel(value: Panel) { ui.panel = value }
     fun account(site: Boolean = false) {
         vm.account.authNotice.value = null
-        ui.expanded = false
+        parkLayers()
         val route = if (vm.account.username.value != null) "profile" else if (site) "login/site" else "login/back"
         nav.navigate(route) { launchSingleTop = true }
     }
@@ -215,8 +214,8 @@ internal class ShellState(val playerTabs: PagerState, val selectPlayerTab: (Int)
         if (id != null && focusFor(path) == id) discussion = path
     }
 
-    var libraryPanel by mutableStateOf<LibraryTarget?>(null)
     var community by mutableStateOf(false)
+    var session: InboxSession? = null
     var inbox by mutableStateOf(false)
     val scrollToTop = kotlinx.coroutines.flow.MutableSharedFlow<Unit>(extraBufferCapacity = 1)
 }
@@ -269,7 +268,10 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, inboxRequest: B
     }
     var tab by rememberSaveable { mutableIntStateOf(0) }
     // 消息页被讨论或详情覆盖时保留状态。关闭消息页或切换账号即释放原会话。
-    val inbox = if (ui.inbox || ui.community) username?.let { user -> remember(user) { InboxSession(user) } } else null
+    val inbox = if (ui.inbox || ui.community) username?.let { user ->
+        remember(user) { ui.session?.takeIf { it.user == user } ?: InboxSession(user) }
+    } else null
+    SideEffect { ui.session = inbox }
     LaunchedEffect(inboxRequest, authBusy, username) {
         if (inboxRequest && !authBusy) {
             tab = 2
@@ -277,7 +279,6 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, inboxRequest: B
             ui.expanded = false
             ui.panel = null
             ui.detail = null
-            ui.libraryPanel = null
             ui.discussion = null
             // 从系统提醒再次进入时有新消息，主动刷新。普通返回不触发这个分支。
             inbox?.pages?.refresh()
@@ -305,11 +306,17 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, inboxRequest: B
     }
     val latest by rememberUpdatedState(shell)
     val latestFavorites by rememberUpdatedState(favoriteSnapshot)
+    // 完成返回时才会更换当前条目。预测手势中途取消不会触发恢复。
+    LaunchedEffect(entry, authBusy, playback.controller, current?.path, device == null) {
+        val source = entry ?: return@LaunchedEffect
+        if (!authBusy && source === nav.currentBackStackEntry) latest.restoreLayers(source)
+    }
     fun switch(index: Int) {
         focus.clearFocus()
         val selection = selectTab(tab, nav.pages().map { pageTab(it.destination.route, tab) }, index)
         if (selection.scroll) { ui.scrollToTop.tryEmit(Unit); return }
         nav.retainPages(selection.keep)
+        nav.currentBackStackEntry?.forgetLayers()
         if (selection.reset) controllers[selection.host].retainPages(1)
         if (tab != selection.host) {
             switched = true
@@ -338,7 +345,6 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, inboxRequest: B
         ui.detail = null
         ui.panel = null
         ui.accessRequest = null
-        ui.libraryPanel = null
         ui.discussion = null
         ui.inbox = false
         ui.community = false
@@ -359,7 +365,6 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, inboxRequest: B
             if (signedIn) {
                 ui.expanded = false
                 ui.panel = null
-                ui.libraryPanel = null
                 controllers.forEach { it.popBackStack("root", false) }
                 tab = 2
                 ui.discussion = null
@@ -382,9 +387,8 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, inboxRequest: B
     // 社区与独立消息页共用同一层。打开评论或详情时保留原页，返回时只移走上层。
     val community = inbox?.let { if (ui.community) Overlay.Community(it) else Overlay.Inbox(it) }
     val foreground = ui.share?.let(Overlay::Share)
-        ?: ui.detail?.let(Overlay::Detail)
         ?: ui.discussion?.let(Overlay::Discussion)
-        ?: ui.libraryPanel?.let(Overlay::Library)
+        ?: ui.detail?.let(Overlay::Detail)
     val overlay = foreground ?: community
     val activity = androidx.activity.compose.LocalActivity.current as dev.asmrmoon.MoonActivity
     val pip by activity.smallWindow
@@ -421,8 +425,8 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, inboxRequest: B
     val detailDrag = remember { mutableFloatStateOf(0f) }
     val manualBack = androidx.compose.animation.core.animateFloatAsState(detailDrag.floatValue,
         if (detailDrag.floatValue == 0f) tween(150) else androidx.compose.animation.core.snap(), label = "详情返回")
-    LaunchedEffect(pageVisible) {
-        if (!pageVisible) {
+    LaunchedEffect(foreground, pageVisible) {
+        if (foreground != null || !pageVisible) {
             detailDrag.floatValue = 0f
             overlayBack.snapTo(0f)
         }
@@ -494,6 +498,12 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, inboxRequest: B
                                             it.name == e.arguments?.getString("category")
                                         }
                                         if (category != null) dev.asmrmoon.ui.listen.UpdatesScreen(latest, category)
+                                    }
+                                    moonPage(nav, "tags") { LibraryPanel(latest) }
+                                    moonPage(nav, "tag/{id}/{name}") { e ->
+                                        val id = e.arguments?.getString("id")?.toLongOrNull()
+                                        val name = e.arguments?.getString("name")
+                                        LibraryPanel(latest, id?.let { dev.asmrmoon.data.remote.dto.SiteLabel(it, name) })
                                     }
                                     moonPage(nav, "attachments/{path}") { e ->
                                         dev.asmrmoon.ui.detail.AttachmentScreen(latest, e.arguments?.getString("path").orEmpty())
@@ -576,7 +586,6 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, inboxRequest: B
                 when (foreground) {
                     is Overlay.Detail -> ui.detail = null
                     is Overlay.Share -> ui.share = null
-                    is Overlay.Library -> ui.libraryPanel = null
                     is Overlay.Discussion -> ui.discussion = null
                     else -> Unit
                 }
@@ -602,7 +611,6 @@ private sealed interface Overlay {
     data class Inbox(val session: InboxSession) : Overlay
     data class Community(val session: InboxSession) : Overlay
     data class Discussion(val path: String) : Overlay
-    data class Library(val target: LibraryTarget) : Overlay
     data class Detail(val source: DetailSource) : Overlay
     data class Share(val link: dev.asmrmoon.domain.ShareLink) : Overlay
 }
@@ -655,7 +663,6 @@ private fun OverlayContent(page: Overlay, shell: Shell, username: String?, activ
                 if (active && ui.discussion == page.path) ui.discussion = null
             }
         }
-        is Overlay.Library -> LibraryPanel(page.target, shell) { ui.libraryPanel = null }
         is Overlay.Detail -> {
             val (item, rows, section, localOnly) = page.source
             val site by vm.library.site.list.collectAsStateWithLifecycle()
@@ -669,7 +676,7 @@ private fun OverlayContent(page: Overlay, shell: Shell, username: String?, activ
                 close()
                 if (localOnly) shell.local(item, rows) else shell.start(item, rows,
                     single = section == LibrarySection.HISTORY, page = page.source.page)
-            }, { close(); ui.discussion = item.path },
+            }, { ui.discussion = item.path },
                 if (removing.isEmpty() && section == LibrarySection.SITE_UNFILTERED && site.canReorder(rows, vm.library.site.author)) ({ step ->
                     close(); vm.library.site.move(item, step, rows)
                 }) else null, rows.firstOrNull() != item,

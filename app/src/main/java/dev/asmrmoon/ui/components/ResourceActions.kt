@@ -139,7 +139,6 @@ internal fun ResourceMenu(shell: Shell, item: MediaEntry, rows: List<MediaEntry>
                     ActionItem(Icons.Rounded.AttachFile, "附件") {
                         close()
                         shell.access(item) {
-                            ui.libraryPanel = null
                             shell.nav.navigate("attachments/" + android.net.Uri.encode(item.path))
                         }
                     }

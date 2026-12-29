@@ -69,8 +69,6 @@ internal fun AccessDialog(shell: Shell, request: AccessRequest) {
             }) { Text(if (busy) "正在验证…" else "解锁") }
             else if (lock.reason == "tier") TextButton({
                 dismiss()
-                shell.ui.detail = null
-                shell.ui.libraryPanel = null
                 shell.account()
             }) { Text(if (username == null) "登录" else "查看等级") }
         })

@@ -12,6 +12,8 @@ internal class InboxRequest(val cursor: String? = null)
 
 /** 仅随当前账号的社区或独立消息入口存活。切换社区标签复用原列表，主动切换消息筛选才重新取第一页。 */
 internal class InboxSession(val user: String) {
+    /** 从消息详情继续访问目录后，重新进入同一会话时直达离开前的标签。 */
+    var page = 0
     /** 系统提醒只发起一次定位，社区的当前标签由横向分页器维护。 */
     var requestInbox by mutableStateOf(false)
     var saving by mutableStateOf(false)

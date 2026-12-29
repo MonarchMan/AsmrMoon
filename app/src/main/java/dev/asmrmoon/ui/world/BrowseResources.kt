@@ -8,7 +8,7 @@ import androidx.compose.material.icons.rounded.Tag
 import androidx.compose.foundation.shape.RoundedCornerShape
 import dev.asmrmoon.data.remote.dto.SiteLabel
 import dev.asmrmoon.ui.components.NameText
-import dev.asmrmoon.ui.library.LibraryTarget
+import dev.asmrmoon.ui.library.tags
 import dev.asmrmoon.ui.theme.colors
 import androidx.compose.material3.*
 import dev.asmrmoon.ui.components.RefreshArea
@@ -166,11 +166,11 @@ internal fun BrowseResources(
                         }
                         if (!selecting && root && labels.isNotEmpty() && !state.hasMore) item("site-labels") {
                             Section("标签") {
-                                TextButton({ shell.ui.libraryPanel = LibraryTarget("标签") }) { Text("全部 ›") }
+                                TextButton({ shell.tags() }) { Text("全部 ›") }
                             }
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 labels.take(4).forEach { label ->
-                                    TextButton({ shell.ui.libraryPanel = LibraryTarget("标签", label) },
+                                    TextButton({ shell.tags(label) },
                                         shape = RoundedCornerShape(14.dp), contentPadding = PaddingValues(horizontal = 12.dp),
                                         colors = ButtonDefaults.textButtonColors(containerColor = colors.surface)) {
                                         Icon(Icons.Rounded.Tag, null, Modifier.size(16.dp))

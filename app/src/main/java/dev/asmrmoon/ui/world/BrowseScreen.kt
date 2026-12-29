@@ -48,8 +48,8 @@ import dev.asmrmoon.ui.components.NameText
 import dev.asmrmoon.ui.components.compactHeader
 import dev.asmrmoon.ui.components.compactSearch
 import dev.asmrmoon.ui.components.isShortLandscape
-import dev.asmrmoon.ui.library.LibraryTarget
-import dev.asmrmoon.data.remote.dto.SiteLabel
+import dev.asmrmoon.ui.library.tagPage
+import dev.asmrmoon.ui.library.tags
 import dev.asmrmoon.ui.theme.PageLight
 import dev.asmrmoon.ui.theme.pageLight
 import dev.asmrmoon.ui.theme.LocalNight
@@ -85,7 +85,6 @@ internal fun BrowseScreen(shell: Shell, location: Location, entry: androidx.navi
     var directoryFilter by rememberSaveable { mutableIntStateOf(0) }
     var resultFilter by rememberSaveable { mutableIntStateOf(0) }
     var crumbs by remember { mutableStateOf(false) }
-    var labels by remember(user) { mutableStateOf<List<SiteLabel>?>(emptyList()) }
     val query = field.text.trim()
     val search = expanded && query.isNotEmpty()
     val target = Location(if (siteWide) "/" else location.path, query, kind)
@@ -134,7 +133,7 @@ internal fun BrowseScreen(shell: Shell, location: Location, entry: androidx.navi
         hadIme = focused && imeVisible
     }
     BackHandler((selecting || expanded) && !shell.ui.expanded && shell.ui.panel == null &&
-        shell.ui.detail == null && shell.ui.discussion == null && shell.ui.libraryPanel == null) {
+        shell.ui.detail == null && shell.ui.discussion == null) {
         if (selecting) firstSelection = null else closeSearch()
     }
 
@@ -154,13 +153,10 @@ internal fun BrowseScreen(shell: Shell, location: Location, entry: androidx.navi
         results.open(target, user)
     }
     var labelRefresh by remember { mutableIntStateOf(0) }
-    LaunchedEffect(user, root, labelRefresh) {
-        // 读取失败时保留已有标签；首屏没有缓存则留下可进入的重试入口。
-        if (root) try {
-            labels = shell.vm.catalog.labels(labelRefresh > 0).filterNot { it.name.isNullOrBlank() }
-        } catch (e: CancellationException) { throw e } catch (_: Exception) {
-            if (labels.isNullOrEmpty()) labels = null
-        }
+    // 根页保留标签区域的高度。按返回恢复到列表末尾时，不因标签尚未重取而跳到上方。
+    val tags = if (root) tagPage(shell, null, labelRefresh) else null
+    val labels = remember(tags) {
+        tags?.labels.orEmpty().filterNot { it.name.isNullOrBlank() }
     }
     val compact by compactHeader(list)
     val short = isShortLandscape()
@@ -214,7 +210,9 @@ internal fun BrowseScreen(shell: Shell, location: Location, entry: androidx.navi
                         sort = sort.next()
                         directoryList.requestScrollToItem(0)
                     }
-                    if (root && labels == null) TextButton({ closeSearch(); shell.ui.libraryPanel = LibraryTarget("标签") }) { Text("标签") }
+                    if (tags?.error != null && labels.isEmpty()) {
+                        TextButton({ focus.clearFocus(); shell.tags() }) { Text("标签") }
+                    }
                     if (!root) ResourceMenu(shell, folder, filterEntries(directory.state.entries, directoryFilter), beforeOpen = ::closeSearch)
                 }
                 Column(Modifier.fillMaxWidth().animateContentSize(tween(160))) {
@@ -250,7 +248,7 @@ internal fun BrowseScreen(shell: Shell, location: Location, entry: androidx.navi
                         else -> Modifier
                     }
                     BrowseResources(shell, entry, folder, model, list, search, busy || search && state.location != target, filter, ::setFilter,
-                        activeSort.field, activeSort.descending, labels.orEmpty(), Modifier.fillMaxSize().then(interaction),
+                        activeSort.field, activeSort.descending, labels, Modifier.fillMaxSize().then(interaction),
                         firstSelection, onSelect = { path ->
                             focused = false
                             focus.clearFocus()

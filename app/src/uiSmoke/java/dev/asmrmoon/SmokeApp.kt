@@ -75,6 +75,8 @@ class SmokeApp : MoonApp() {
     val streams = AtomicInteger()
     val downloadsRead = AtomicInteger()
     val retryPath = "/回归目录/重试样本.wav"
+    /** 隔离导航验收专用，其他目录样本不展示标签。 */
+    @Volatile var showTags = false
     // 取流和作品资料共用 fs/get。负数表示尚未取流，静音样本就绪后才让首次资料请求失败。
     val detailRequests = AtomicInteger(-1)
     @Volatile var inspectDeviceRequests = false
@@ -263,7 +265,11 @@ class SmokeApp : MoonApp() {
                     "{}"
                 }
                 "/api/public/settings" -> "{}"
-                "/api/label/list" -> """{"content":[]}"""
+                "/api/label/list" -> if (showTags)
+                    """{"content":[{"id":303,"name":"测试 / 标签 #1%"},{"id":304,"name":"标签乙"}]}"""
+                    else """{"content":[]}"""
+                "/api/label_file_binding/get_file_by_label" ->
+                    """[{"id":305,"path":"/测试/作者 #1%","type":1,"is_dir":true},{"id":306,"path":"/测试/曲目.wav","type":3}]"""
                 "/api/public/share/info" ->
                     """{"share_id":"offline","allow_preview":true,"has_password":false,"authed":true}"""
                 "/api/public/share/get" ->

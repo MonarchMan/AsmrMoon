@@ -71,6 +71,9 @@ class NavigationSmoke : Instrumentation() {
                 "updates" -> latestUpdates()
                 "listen-press" -> app.withListenPreview { listenPress(app) }
                 "origin" -> navigationOrigin(app)
+                "navigation-player" -> playerNavigation(app)
+                "navigation-detail" -> detailNavigation(app)
+                "navigation-tags" -> tagNavigation(app)
                 "favorite-origin" -> favoriteOrigin(app)
                 "navigation", "navigation-list" -> directoryNavigation(app, stage == "navigation-list")
                 "history-press", "history-large" -> historyPress(app, stage == "history-large")
@@ -516,6 +519,127 @@ class NavigationSmoke : Instrumentation() {
         tap("返回")
         expect("收藏作者甲")
         back("我的歌单")
+    }
+
+    /** 根页直达和通过全集进入相同标签，分别保留各自的返回深度与特殊字符。 */
+    private fun tagNavigation(app: SmokeApp) {
+        app.showTags = true
+        val tag = "测试 / 标签 #1%"
+        launchFixture()
+        tap("世界")
+        tap(tag)
+        expect("曲目.wav")
+        tap("作者 #1%")
+        expect("音轨1")
+        back("曲目.wav")
+        expect(tag)
+        back("搜索作品或作者")
+        tap("全部 ›")
+        tap(tag)
+        expect("曲目.wav")
+        tap("返回")
+        expect("标签乙")
+        back("搜索作品或作者")
+    }
+
+    /** 从历史中的独立详情进入作者、评论后均先回详情，离开播放器期间切歌不再弹出旧播放器。 */
+    private fun detailNavigation(app: SmokeApp) {
+        app.history.clearRecent()
+        val track = "/测试/作者 #1%/音轨46.wav"
+        app.history.record(track)
+        launchFixture()
+        tap("全部 ›")
+        expect("播放历史")
+        tap("更多操作")
+        tap("详情")
+        tap("作者主页 · 作者 #1% ›")
+        expect("音轨45")
+        back("作者主页 · 作者 #1% ›")
+        revealInList("评论区")
+        tap("评论区")
+        expect("最新")
+        back("作品详情")
+        back("播放历史")
+        selectedTab("我的")
+        withController { player ->
+            runOnMainSync { player.pause(); player.setMediaItem(queueItem(track)) }
+            awaitPlayer("当前静音作品准备好") { player.currentMediaItem?.mediaId == track }
+            back("最近播放")
+            tap("音轨46")
+            tap("作者 #1% ›")
+            expect("音轨45")
+            val other = "/回归目录/夜风.mp3"
+            runOnMainSync { player.setMediaItem(queueItem(other)) }
+            awaitPlayer("从媒体会话换曲") { player.currentMediaItem?.mediaId == other }
+            back("最近播放")
+            selectedTab("听听")
+            expect("夜风")
+            awaitPlayer("返回不切回原作品") { player.currentMediaItem?.mediaId == other && !player.playWhenReady }
+        }
+    }
+
+    /** 站点和本机分别进入世界、我的。返回恢复原播放器标签，再收起才露出发起页。 */
+    private fun playerNavigation(app: SmokeApp) {
+        val local = app.navigationMedia()
+        launchFixture()
+        withController { player ->
+            fun set(path: String) {
+                runOnMainSync { player.pause(); player.setMediaItem(queueItem(path)) }
+                awaitPlayer("切换暂停样本") { player.currentMediaItem?.mediaId == path && !player.playWhenReady }
+            }
+            // 1、从设置上的播放器进入站点作者，同时检查第二页定位和暂停意图。
+            tap("世界")
+            tap("回归目录")
+            expect("夜风")
+            tap("我的")
+            tap("设置")
+            expect("网格视图")
+            val track = "/测试/作者 #1%/音轨46.wav"
+            set(track)
+            tap("音轨46")
+            tap("作者 #1% ›")
+            selectedTab("世界")
+            expect("音轨45")
+            back("收起播放器")
+            awaitNode("正在播放") { it.isSelected }
+            expect("作者 #1% ›")
+            tap("更多操作")
+            expect("作者")
+            step = "播放器菜单保留作者，移除所在目录"
+            check(find(checkNotNull(automation.rootInActiveWindow), "所在目录") { true } == null)
+            back("收起播放器")
+            // 2、再次进入同一作者，标题返回应恢复作品详情页，不能跳到正在播放。
+            tap("作品详情")
+            tap("作者主页 · 作者 #1% ›")
+            selectedTab("世界")
+            expect("音轨45")
+            tap("返回")
+            expect("作者主页 · 作者 #1% ›")
+            awaitNode("作品详情") { it.isSelected }
+            awaitPlayer("站点目录往返不改变当前作品和暂停状态") {
+                player.mediaItemCount == 1 && player.currentMediaItem?.mediaId == track && !player.playWhenReady
+            }
+            tap("收起播放器")
+            expect("网格视图")
+            selectedTab("我的")
+            // 3、从世界上的本机播放器进入导入目录。返回播放器再收起，两个原标签仍各自保留。
+            tap("世界")
+            expect("夜风")
+            set(local)
+            tap("导入样本")
+            tap("导入艺术家 ›")
+            selectedTab("我的")
+            expect("导入目录")
+            back("收起播放器")
+            expect("导入艺术家 ›")
+            back("夜风")
+            selectedTab("世界")
+            tap("我的")
+            expect("网格视图")
+            awaitPlayer("本机目录往返不改变队列和暂停状态") {
+                player.mediaItemCount == 1 && player.currentMediaItem?.mediaId == local && !player.playWhenReady
+            }
+        }
     }
 
     /** 列表、网格均检查跨栈逐级返回、已有搜索页隔离以及按底栏恢复手动浏览位置。 */

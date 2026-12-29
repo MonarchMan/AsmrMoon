@@ -88,15 +88,7 @@ internal class NavigationCoordinator {
     fun open(target: NavigationTarget, shell: Shell) {
         val nav = shell.nav
         val entry = nav.currentBackStackEntry ?: return
-        val ui = shell.ui
-        ui.actions = null
-        ui.panel = null
-        ui.expanded = false
-        ui.detail = null
-        ui.libraryPanel = null
-        ui.discussion = null
-        ui.inbox = false
-        ui.community = false
+        val covered = shell.parkLayers()
         // 1、仅复用栈顶实际相同的页面。关键词和筛选保留在原条目，定位需要另开完整目录。
         val same = when (target) {
             is NavigationTarget.World -> target.path == "/" && shell.home == 1 && entry.destination.route == "root" ||
@@ -106,7 +98,7 @@ internal class NavigationCoordinator {
             is NavigationTarget.Mine -> try { nav.getBackStackEntry(target.route) === entry }
                 catch (_: IllegalArgumentException) { false }
         }
-        if (!same || target !is NavigationTarget.Mine && entry.savedStateHandle.get<Boolean>(FILTERED) == true) {
+        if (covered || !same || target !is NavigationTarget.Mine && entry.savedStateHandle.get<Boolean>(FILTERED) == true) {
             nav.navigate(target.route)
         }
         // 2、定位只交给本次实际落到的目录，不改变其他标签的目录和搜索快照。
