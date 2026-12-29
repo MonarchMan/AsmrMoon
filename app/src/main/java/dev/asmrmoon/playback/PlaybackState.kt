@@ -8,6 +8,7 @@ data class PlaybackState(
     val queue: List<String> = emptyList(),
     val index: Int = -1,
     val previous: Int = -1,
+    val before: List<String> = emptyList(),
     val previousPlayed: String? = null,
     val next: Int = -1,
     val wantsPlay: Boolean = false,

@@ -133,7 +133,7 @@ internal fun ListenScreen(shell: Shell, favorites: List<MediaEntry>, explore: ()
                             val press = rememberPress(entry.path)
                             val open = Modifier.width(tileWidth).pressClick(press) {
                                 if (queuePreview) {
-                                    vm.player.jump(shell.playback.queue.indexOf(entry.path))
+                                    vm.player.select(entry.path)
                                     shell.ui.expanded = true
                                 } else if (entry.path == active?.path) {
                                     // 打开当前作品时保留原队列和进度。

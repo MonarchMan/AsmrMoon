@@ -3,12 +3,9 @@ package dev.asmrmoon.ui.player
 import android.os.SystemClock
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.*
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.foundation.*
-import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
@@ -39,7 +36,6 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.LayoutDirection
@@ -60,20 +56,17 @@ import dev.asmrmoon.model.MediaType
 import dev.asmrmoon.model.title
 import dev.asmrmoon.playback.PlaybackState
 import dev.asmrmoon.playback.SleepTimer
-import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import dev.asmrmoon.ui.components.FavoriteButton
 import dev.asmrmoon.ui.components.ResourceMenu
 import dev.asmrmoon.ui.components.Glyph
 import dev.asmrmoon.ui.components.Label
-import dev.asmrmoon.ui.components.MoonArt
+import dev.asmrmoon.ui.components.MoonIconButton
+import dev.asmrmoon.ui.components.MoonIconLabel
 import dev.asmrmoon.ui.components.NameText
-import dev.asmrmoon.ui.components.artworkPress
-import dev.asmrmoon.ui.components.pressClick
-import dev.asmrmoon.ui.components.rememberPress
+import dev.asmrmoon.ui.components.iconAction
 import dev.asmrmoon.ui.components.textAction
 import dev.asmrmoon.ui.navigation.Panel
 import dev.asmrmoon.ui.navigation.Shell
@@ -160,19 +153,14 @@ private fun PlayButton(shell: Shell, large: Boolean = false, compact: Boolean = 
         else -> Icons.Rounded.PlayArrow to "播放"
     }
     if (large) {
-        val source = remember { MutableInteractionSource() }
-        val pressed by source.collectIsPressedAsState()
-        val scale by animateFloatAsState(if (pressed) .96f else 1f, tween(if (pressed) 80 else 130),
-            label = "主播放键")
-        FilledIconButton(shell::toggle, Modifier.size(if (compact) 54.dp else 68.dp).graphicsLayer { scaleX = scale; scaleY = scale },
-            interactionSource = source,
-            colors = IconButtonDefaults.filledIconButtonColors(containerColor = colors.onBackground, contentColor = colors.background)) {
+        MoonIconButton(shell::toggle, Modifier.size(if (compact) 54.dp else 68.dp),
+            containerColor = colors.onBackground, contentColor = colors.background) {
             Crossfade(icon, animationSpec = tween(120), label = "播放状态") {
                 Icon(it, if (it == icon) label else null, Modifier.size(if (compact) 30.dp else 36.dp))
             }
         }
     } else {
-        IconButton(onClick = shell::toggle) {
+        MoonIconButton(onClick = shell::toggle) {
             Box(Modifier.size(36.dp).background(colors.onBackground, CircleShape), Alignment.Center) {
                 Crossfade(icon, animationSpec = tween(120), label = "迷你播放状态") {
                     Icon(it, if (it == icon) label else null, Modifier.size(23.dp), tint = colors.background)
@@ -185,58 +173,13 @@ private fun PlayButton(shell: Shell, large: Boolean = false, compact: Boolean = 
 @Composable
 internal fun MiniPlayer(shell: Shell, item: MediaEntry, compact: Boolean = false) {
     val state = shell.playback
-    var displacement by remember { mutableFloatStateOf(0f) }
-    val translation by animateFloatAsState(displacement,
-        if (displacement == 0f) spring(dampingRatio = .84f, stiffness = 460f) else snap(), label = "迷你条回弹")
+    val carousel = rememberMiniCarousel(shell, item)
     val padding = if (compact) PaddingValues(horizontal = 6.dp, vertical = 4.dp)
         else PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 6.dp)
-    Box(Modifier.fillMaxWidth().padding(padding)
-        .semantics {
-            customActions = buildList {
-                if (state.canGoBack) add(CustomAccessibilityAction("上一首") { shell.vm.player.previous(); true })
-                if (state.next >= 0) add(CustomAccessibilityAction("下一首") { shell.vm.player.jump(state.next); true })
-            }
-        }
-        .pointerInput(item.path, state.canGoBack, state.next) {
-            var distance = Offset.Zero
-            var horizontal = false
-            try {
-                detectDragGestures(onDragStart = { distance = Offset.Zero }, onDragCancel = { displacement = 0f },
-                    onDragEnd = {
-                        displacement = 0f
-                        if (horizontal && kotlin.math.abs(distance.x) >= 44.dp.toPx()) {
-                            if (distance.x < 0f) shell.vm.player.jump(state.next)
-                            else if (state.canGoBack) shell.vm.player.previous()
-                        } else if (!horizontal && distance.y < -36.dp.toPx()) shell.ui.expanded = true
-                    }) { change, amount ->
-                    if (distance == Offset.Zero) horizontal = kotlin.math.abs(amount.x) > kotlin.math.abs(amount.y)
-                    change.consume()
-                    distance += amount
-                    if (horizontal) {
-                        val available = if (distance.x < 0f) state.next >= 0 else state.canGoBack
-                        val limit = (if (available) 28.dp else 9.dp).toPx()
-                        displacement = limit * kotlin.math.tanh(distance.x / (if (available) 82.dp else 100.dp).toPx())
-                    }
-                }
-            } finally { displacement = 0f }
-        }.graphicsLayer { translationX = translation }
-        .miniSurface(state.playing)) {
-        Row(Modifier.fillMaxWidth().heightIn(min = if (compact) 56.dp else 64.dp).padding(start = 10.dp, end = 3.dp), verticalAlignment = Alignment.CenterVertically) {
-            val press = rememberPress(item.path)
-            Row(Modifier.weight(1f).pressClick(press) { shell.ui.expanded = true }.padding(vertical = if (compact) 5.dp else 9.dp),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Crossfade(item, Modifier.size(if (compact) 40.dp else 44.dp).coverAnchor(mini = true)
-                    .artworkPress(press), animationSpec = tween(180), label = "迷你封面") {
-                    MoonArt(it.takeUnless { track -> track.kind == MediaType.AUDIO && track.device == null }, Modifier.fillMaxSize(),
-                        cachedOnly = shell.vm.player.localOnly(it.path))
-                }
-                Column(Modifier.weight(1f)) {
-                    Crossfade(item.title, animationSpec = tween(160), label = "迷你标题") {
-                        NameText(it, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                    }
-                    Label(state.error ?: item.device?.artist ?: authorOf(item)?.name ?: "展开播放器")
-                }
-            }
+    Box(Modifier.fillMaxWidth().padding(padding).miniGesture(carousel, shell).miniSurface(state.playing)) {
+        Row(Modifier.fillMaxWidth().heightIn(min = if (compact) 56.dp else 64.dp).padding(start = 10.dp, end = 3.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            MiniPages(shell, item, compact, carousel, Modifier.weight(1f))
             FavoriteButton(shell, item)
             PlayButton(shell)
             Glyph(Icons.AutoMirrored.Rounded.QueueMusic, "播放队列") { shell.panel(Panel.Queue) }
@@ -460,7 +403,7 @@ internal fun FullPlayer(shell: Shell, item: MediaEntry, progress: State<Float>, 
                             if (state.seekable && player.duration > 0) SeekInterval(forward = true) {
                                 player.seekTo((player.currentPosition + 15000).coerceAtMost(player.duration.coerceAtLeast(0)))
                             }
-                            Glyph(Icons.Rounded.SkipNext, "下一首", state.next >= 0) { shell.vm.player.jump(state.next) }
+                            Glyph(Icons.Rounded.SkipNext, "下一首", state.next >= 0) { shell.vm.player.next() }
                         }
                         Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp))
                             .background(Color.White.copy(alpha = .075f)).padding(vertical = if (landscape) 0.dp else 6.dp)) {
@@ -483,7 +426,7 @@ internal fun shouldDismissPlayer(distance: Float, velocity: Float): Boolean =
 /** 与双击视频相同的十五秒步长。数字和回转箭头组成一个可读屏的按钮。 */
 @Composable
 private fun SeekInterval(forward: Boolean, seek: () -> Unit) {
-    IconButton(onClick = seek, modifier = Modifier.semantics {
+    MoonIconButton(onClick = seek, modifier = Modifier.semantics {
         contentDescription = if (forward) "前进 15 秒" else "后退 15 秒"
     }) {
         val tint = LocalContentColor.current
@@ -506,7 +449,7 @@ private fun SeekInterval(forward: Boolean, seek: () -> Unit) {
 
 @Composable
 private fun VideoToggle(audioOnly: Boolean, toggle: () -> Unit) {
-    TextButton(onClick = toggle) {
+    MoonIconLabel(onClick = toggle) {
         Crossfade(audioOnly, animationSpec = tween(140), label = "画面开关") { hidden ->
             Icon(if (hidden) Icons.Rounded.Videocam else Icons.Rounded.VideocamOff, null, Modifier.size(20.dp))
         }
@@ -518,7 +461,7 @@ private fun VideoToggle(audioOnly: Boolean, toggle: () -> Unit) {
 @Composable
 private fun RowScope.Tool(icon: ImageVector, name: String, iconsOnly: Boolean, active: Boolean = false, action: () -> Unit) {
     val color = if (active) colors.secondary else colors.onSurface
-    Column(Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).clickable(onClick = action)
+    Column(Modifier.weight(1f).iconAction(onClick = action)
         .heightIn(min = 48.dp).padding(vertical = 6.dp), horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center) {
         Crossfade(icon, animationSpec = tween(140), label = "工具状态") { Icon(it, name.takeIf { iconsOnly }, tint = color) }

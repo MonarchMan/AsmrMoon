@@ -80,6 +80,7 @@ class NavigationSmoke : Instrumentation() {
                     app.verifyDownloads()
                 }
                 "queue-window" -> queueWindow(app)
+                "mini-swipe" -> miniSwipe(app)
                 "queue-dynamic", "queue-resume" -> queueDynamic(app, stage == "queue-resume")
                 "queue-rewind" -> queueRewind(app)
                 "queue-restore" -> queueRewind(app, restore = true)
@@ -575,7 +576,7 @@ class NavigationSmoke : Instrumentation() {
             val x = "/other/X.wav"
             val y = "/other/Y.wav"
             val z = "/other/Z.wav"
-            val expected = listOf(z, y, x) + paths.drop(20).take(27)
+            val expected = listOf(z, y, x) + paths.drop(21).take(28)
             fun queue() = List(player.mediaItemCount) { player.getMediaItemAt(it).mediaId }
             if (restore) {
                 awaitPlayer("冷启动恢复手动次序，暂停且不取流") {
@@ -589,20 +590,20 @@ class NavigationSmoke : Instrumentation() {
             awaitPlayer("续页断网后恢复、类型筛选和去重") {
                 app.pageReads.get() >= 2 && queue() == paths.take(4) + "/分页/跨页.wav"
             }
-            // 2、1000 首来源实际只向系统发送 30 项。
+            // 2、1000 首来源只向系统发送当前和 30 条待播。
             runOnMainSync { app.playQueue(paths) }
-            awaitPlayer("服务限制实际时间线") { queue() == paths.take(30) && player.isPlaying }
-            runOnMainSync { player.seekTo(19, 0) }
-            awaitPlayer("低水位补足 29 首") { queue() == paths.drop(19).take(30) && player.currentMediaItemIndex == 0 }
+            awaitPlayer("服务限制实际时间线") { queue() == paths.take(31) && player.isPlaying }
+            runOnMainSync { player.seekTo(20, 0) }
+            awaitPlayer("低水位补足 30 首") { queue() == paths.drop(20).take(31) && player.currentMediaItemIndex == 0 }
             runOnMainSync {
                 check(app.insertQueue(listOf(x)) == 1)
                 check(app.insertQueue(listOf(y)) == 1)
             }
             awaitPlayer("后加入的 Y 优先，当前作品不变") {
-                queue() == listOf(paths[19]) + expected.drop(1) && player.isPlaying
+                queue() == listOf(paths[20]) + expected.drop(1) && player.isPlaying
             }
             runOnMainSync { app.editQueue(x, y) }
-            awaitPlayer("调序、移除和撤销") { queue().take(3) == listOf(paths[19], x, y) }
+            awaitPlayer("调序、移除和撤销") { queue().take(3) == listOf(paths[20], x, y) }
             runOnMainSync { app.editQueue(y, x); app.playQueue(listOf(z), single = true) }
             awaitPlayer("单条历史不替换原有待播") { queue() == expected && player.isPlaying }
             runOnMainSync { player.pause() }
@@ -658,60 +659,107 @@ class NavigationSmoke : Instrumentation() {
             }
             runOnMainSync { player.pause() }
             awaitPlayer("保留实际窗口并暂停在 D") {
-                !player.isPlaying && player.currentMediaItemIndex == 0 && player.mediaItemCount == 30
+                !player.isPlaying && player.currentMediaItemIndex == 0 && player.mediaItemCount == 31
             }
             tap("我的")
             tap("播放队列")
             expect("D")
+            expect("C", "D 的上一首是队列相邻的 C，与历史中最近听过的 A 无关")
             expect("移出队列")
             inspectFixture()
         }
     }
 
-    /** 从系统会话跨目录回听，再由下一次独立进程核对真实持久化结果。 */
+    /** 目录内的相邻位置与永久历史各自独立。回退、清空历史和冷恢复均不能改动播放顺序。 */
     private fun queueRewind(app: SmokeApp, restore: Boolean = false) {
-        val guest = "/上一目录/回听.wav"
         val queue = listOf("/新目录/前一条.wav", "/新目录/当前.wav", "/新目录/下一条.wav")
         launchFixture()
         withController(keepQueue = true) { player ->
-            val expected = queue.drop(1) + queue.first()
             fun paths() = List(player.mediaItemCount) { player.getMediaItemAt(it).mediaId }
+            fun at(i: Int) = player.currentMediaItemIndex == 0 && paths() == queue.drop(i) + queue.take(i)
             if (restore) {
-                awaitPlayer("冷恢复排除临时回听项，并保留上一进程的永久历史") {
-                    paths() == expected && player.currentMediaItemIndex == 0 && !player.playWhenReady &&
-                        app.history.sessionRecent.value.isEmpty() && app.history.recent.value.firstOrNull() == guest
-                }
+                awaitPlayer("冷恢复保持实际停留的位置和相邻顺序") { at(1) && !player.playWhenReady }
+                runOnMainSync { player.seekToPreviousMediaItem() }
+                awaitPlayer("重启后未起播仍可回退") { at(0) && !player.playWhenReady }
                 return@withController
             }
-            runOnMainSync {
-                player.setMediaItem(queueItem(guest))
-                player.prepare()
-                player.play()
-            }
-            awaitPlayer("播过另一目录的作品") { player.isPlaying && app.history.sessionRecent.value == listOf(guest) }
+            app.history.clearRecent()
+            app.history.record("/上一目录/其他作品.wav")
             runOnMainSync { app.playQueue(queue, 1) }
-            awaitPlayer("新目录中间项实际起播") {
-                player.isPlaying && app.history.sessionRecent.value == listOf(queue[1], guest)
-            }
-            repeat(2) { attempt ->
-                runOnMainSync { player.seekToPreviousMediaItem() }
-                awaitPlayer("系统上一首应回到实播项而非未听的相邻项") {
-                    player.isPlaying && player.currentMediaItem?.mediaId == guest && player.mediaItemCount == 4 &&
-                        app.history.sessionRecent.value == listOf(guest, queue[1])
-                }
-                if (attempt == 0) {
-                    runOnMainSync { player.seekToNextMediaItem() }
-                    awaitPlayer("系统下一首按回听路线前进并归还临时项") {
-                        player.isPlaying && paths() == expected && player.currentMediaItemIndex == 0 &&
-                            app.history.sessionRecent.value.firstOrNull() == queue[1]
-                    }
-                }
+            awaitPlayer("从新目录中间实际起播") {
+                player.isPlaying && at(1) && app.history.sessionRecent.value.firstOrNull() == queue[1]
             }
             runOnMainSync { player.pause() }
-            val prefs = app.getSharedPreferences("queue", android.content.Context.MODE_PRIVATE)
-            awaitPlayer("回听期间写盘仍使用原始队列") {
-                prefs.getString("current", null) == queue[1] && prefs.getString("paths", null)?.contains("回听") == false
+            awaitPlayer("暂停后按系统按钮切歌") { !player.playWhenReady }
+            app.history.clearRecent()
+            // 连续快切不产生实播历史。穿过队尾再后退，也应回到上一轮最后一首。
+            for ((forward, index) in listOf(false to 0, true to 1, true to 2, true to 0, false to 2, false to 1)) {
+                runOnMainSync { if (forward) player.seekToNextMediaItem() else player.seekToPreviousMediaItem() }
+                awaitPlayer("系统切到相邻位置 $index 并保持暂停") {
+                    at(index) && !player.playWhenReady && app.history.recent.value.isEmpty()
+                }
             }
+            val prefs = app.getSharedPreferences("queue", android.content.Context.MODE_PRIVATE)
+            awaitPlayer("回退后保存当前作品") { prefs.getString("current", null) == queue[1] }
+        }
+    }
+
+    /** 在迷你条发送真实拖动事件。松手前取样封面，核对跟手位移、固定的按钮和切换时机。 */
+    private fun miniSwipe(app: SmokeApp) {
+        val paths = listOf("/samples/晨曦.wav", "/samples/午后.wav", "/samples/落日.wav")
+        launchFixture()
+        withController { player ->
+            runOnMainSync { app.playQueue(paths, 1) }
+            awaitPlayer("中间作品起播") { player.currentMediaItem?.mediaId == paths[1] && player.isPlaying }
+            tap("我的")
+            val dp = targetContext.resources.displayMetrics.density
+            fun bounds(label: String) = Rect().also { rect ->
+                awaitNode(label) { it.isClickable }.getBoundsInScreen(rect)
+            }
+            fun swipe(from: Int, to: Int, ratio: Float) {
+                step = "迷你条从 $from 拖至 $to"
+                val label = paths[from].substringAfterLast('/').substringBeforeLast('.')
+                val area = bounds(label)
+                val button = bounds("播放队列")
+                val start = if (ratio < 0) area.left + area.width() * 4 / 5 else area.left + area.width() / 5
+                val delta = (area.width() * ratio).toInt()
+                val down = SystemClock.uptimeMillis()
+                fun send(action: Int, dx: Int) {
+                    val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action,
+                        (start + dx).toFloat(), area.exactCenterY(), 0)
+                    event.source = InputDevice.SOURCE_TOUCHSCREEN
+                    try { check(automation.injectInputEvent(event, true)) } finally { event.recycle() }
+                }
+                check(automation.rootInActiveWindow?.packageName?.toString() == targetContext.packageName)
+                send(MotionEvent.ACTION_DOWN, 0)
+                try {
+                    for (i in 1..12) {
+                        send(MotionEvent.ACTION_MOVE, delta * i / 12)
+                        SystemClock.sleep(18)
+                    }
+                    SystemClock.sleep(160)
+                    runOnMainSync { check(player.currentMediaItem?.mediaId == paths[from]) }
+                    check(button == bounds("播放队列"))
+                    if (ratio > .4f) {
+                        // 晨曦从左边进入，午后的落日封面移动到手指附近。在中轴取上下两处颜色，确认渐变图已移过半栏。
+                        val image = checkNotNull(automation.takeScreenshot())
+                        try {
+                            val x = area.left + delta + (10 * dp).toInt()
+                            val y = area.centerY()
+                            val top = image.getPixel(x, y - (12 * dp).toInt())
+                            val bottom = image.getPixel(x, y + (12 * dp).toInt())
+                            check(kotlin.math.abs(android.graphics.Color.red(top) - android.graphics.Color.red(bottom)) > 20)
+                        } finally { image.recycle() }
+                    }
+                } finally { send(MotionEvent.ACTION_UP, delta) }
+                SystemClock.sleep(460)
+                awaitPlayer("从 $from 松手后应停在 $to") { player.currentMediaItem?.mediaId == paths[to] }
+            }
+            swipe(1, 1, .16f)
+            swipe(1, 0, .53f)
+            swipe(0, 1, -.53f)
+            swipe(1, 2, -.53f)
+            swipe(2, 1, .53f)
         }
     }
 

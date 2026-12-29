@@ -19,7 +19,7 @@
 | [PlaybackMemory](../../app/src/main/java/dev/asmrmoon/playback/PlaybackMemory.kt) | 断点、队列、同步偏好、定时状态 | 进程共享，只有定时保留在内存 |
 | [ListeningTracker](../../app/src/main/java/dev/asmrmoon/playback/ListeningTracker.kt) | 计量真实播放、串行发送会话事件 | 统计错误不阻断解码 |
 
-[PlaybackQueue](../../app/src/main/java/dev/asmrmoon/playback/PlaybackQueue.kt) 提供队列筛选和完成位置规则，[SleepTimer](../../app/src/main/java/dev/asmrmoon/playback/SleepTimer.kt) 定义定时状态。播放顺序由 Media3 时间线管理，不另建并行队列。唱片外框与中心轴在绘制层缓存，只有封面图层随播放状态旋转。完整播放器点击模式按钮时，AppPreferences 在一次 DataStore 事务内切换到下一个模式。播放服务订阅同一份设置，不重建队列。目标将 PlayerBar 中分散的播放调用收敛到控制入口，保留视频渲染所需的 Player 绑定。
+[PlaybackQueue](../../app/src/main/java/dev/asmrmoon/playback/PlaybackQueue.kt) 提供队列筛选和完成位置规则，[SleepTimer](../../app/src/main/java/dev/asmrmoon/playback/SleepTimer.kt) 定义定时状态。服务用 QueuePlan 管理前后位置，Media3 只接收当前和有限待播窗口。唱片外框与中心轴在绘制层缓存，只有封面图层随播放状态旋转。完整播放器点击模式按钮时，AppPreferences 在一次 DataStore 事务内切换到下一个模式。播放服务订阅同一份设置，不重建队列。目标将 PlayerBar 中分散的播放调用收敛到控制入口，保留视频渲染所需的 Player 绑定。
 
 播放器的普通视频、全屏和系统画中画共用一个 MediaController。AppShell 切换视频输出位置，并通过 SystemBarAppearance 统一管理系统栏。横屏手势导航只隐藏底部手势条，全屏隐藏全部系统栏。退出全屏时按当前窗口恢复，画中画期间交给系统处理。Activity 管理画中画参数，AppShell 通过 [VideoOrientation](../../app/src/main/java/dev/asmrmoon/ui/player/VideoOrientation.kt) 管理方向，退出全屏后仍能等待窗口完成旋转。
 
@@ -141,15 +141,15 @@ sequenceDiagram
 
 播放服务按当前条目、播放模式、视频连播偏好及睡眠定时统一计算曲末暂停。视频连播默认开启，关闭后音频仍按原模式继续。临时加速不写偏好。外部播放需用户确认，普通下载只读授权单个文件，在线资源重新解析临时地址，不传账号凭据。仅离线的 HLS 不向外授权分片目录。
 
-### 6.1 队列窗口和回听
+### 6.1 队列窗口和当前位置
 
 1. 服务在 `isPlaying` 为真时记录媒体标识，跳过分享预览。恢复暂停队列、预缓冲和未起播的失败项都不会新增历史。删除、清空和淘汰由[历史仓库](resources.md#6-歌单和历史)统一处理。
-2. [QueueWindow](../../app/src/main/java/dev/asmrmoon/playback/QueueWindow.kt) 排除当前项，取最近 20 条实播记录反向显示。加上当前作品和最多 29 条待播，界面最多 50 行，历史不足也不扩大待播范围。
-3. [QueuePlan](../../app/src/main/java/dev/asmrmoon/playback/QueuePlan.kt) 分开保存来源标识、轮次、游标和待播。每批加入时跳过当前和已手动安排的作品，把新批次按原顺序放在最前。自动项可以提升为手动项，超出窗口的自动项按原顺序退回。手动项占满 29 条时返回实际加入和溢出数量。换来源时保留未播放的手动项。
+2. [QueueWindow](../../app/src/main/java/dev/asmrmoon/playback/QueueWindow.kt) 按播放顺序排列前 20 条、当前项和后 30 条，最多 51 行。短队列回绕时同一标识只展示一次。队列上方包括跳过的作品，清空播放历史不会改变播放位置。
+3. [QueuePlan](../../app/src/main/java/dev/asmrmoon/playback/QueuePlan.kt) 分开保存来源标识、轮次、游标和待播。每批加入时跳过当前和已手动安排的作品，把新批次按原顺序放在最前。自动项可以提升为手动项，超出窗口的自动项按原顺序退回。手动项占满 30 条时返回实际加入和溢出数量。换来源时保留未播放的手动项。
 4. [QueueManager](../../app/src/main/java/dev/asmrmoon/playback/QueueManager.kt) 在服务主线程串行修改时间线。向前切歌后裁去前缀，只替换有变化的尾部。自动项移除后本轮跳过。撤销恢复前一份排程，后续编辑和切歌不会被旧操作覆盖。
-5. 待播剩余不超过 10 条时尝试补足 29 条。[QueuePage](../../app/src/main/java/dev/asmrmoon/playback/QueuePage.kt) 为目录、搜索和站点收藏保留类型、范围及分页条件。只加载元数据，分页失败退避重试，换来源取消请求，账号不一致时禁止补页。尚有下一页时不提前回绕。歌单、本地收藏、下载和本机媒体使用点播时的列表顺序。
-6. [QueueRewind](../../app/src/main/java/dev/asmrmoon/playback/QueueRewind.kt) 按本次实播记录计算回退目标，系统和应用内上一首共用同一逻辑。回听时将返回路径投影到窗口前端，最多仍为 30 项。回到原作品后恢复暂时让位的待播项。历史页和听听最近播放直接切换当前作品，保留后续安排。
-7. 保存歌单只取常规窗口的当前和待播项。回听途中退出时恢复到回听前的作品，回听作品独立保存断点。跨进程不保留本次历史标记和临时返回路线。
+5. 待播剩余不超过 10 条时尝试补足 30 条。[QueuePage](../../app/src/main/java/dev/asmrmoon/playback/QueuePage.kt) 为目录、搜索和站点收藏保留类型、范围及分页条件。只加载元数据，分页失败退避重试，换来源取消请求，账号不一致时禁止补页。尚有下一页时不提前回绕。歌单、本地收藏、下载和本机媒体使用点播时的列表顺序。
+6. [QueueSessionPlayer](../../app/src/main/java/dev/asmrmoon/playback/QueueSessionPlayer.kt) 将系统切歌请求交给同一个 QueueManager。前进把越过的作品保留在前序，后退将原位置和中间项放回待播开头。回退时超出窗口的尾项暂存，前进后按原序补回。顺序模式从目录中段开始时可立即回到相邻上一首。随机模式复用本轮已有顺序。
+7. 保存歌单只取当前和待播窗口。跨进程保存实际位置及每项的手动、离线和轮次标记。更换目录按新来源建立前序，从听听或历史页单独点播保留后续安排。
 
 
 ### 6.2 手动切歌与自动连播
@@ -164,9 +164,9 @@ sequenceDiagram
     participant P as 播放器
     participant L as 播放记忆
     participant H as 历史仓库
-    alt 回听或上一首
-    C->>H: 读取本次已播放的作品
-    C->>P: 安排返回路径并定位回听项
+    alt 上一首或下一首
+    C->>P: 按当前位置解析相邻作品，核验手势预览目标
+    P->>L: 保存离开作品的断点并读取目标断点
     else 手动选曲
     U->>C: 选择队列项
     C->>L: 查询目标断点
@@ -181,11 +181,11 @@ sequenceDiagram
     end
     opt 作品实际起播
     P->>H: 去重并置顶
-    H-->>U: 更新队列历史和资料库
+    H-->>U: 更新听听与资料库的实播记录
     end
 ```
 
-1. 上一首优先回听本次实际播放过的作品，没有历史时使用原生上一项。下一首使用真实时间线，随机播放也不重新抽取。
+1. 上一首、下一首与队列点选都从本轮排列确定目标，未起播的作品仍保留位置。系统媒体键保留暂停意图。迷你条只在放手后提交切换，如果目标已变则取消本次操作。
 2. 定位其他曲目时读取其保存进度。
 3. 越界忽略。同曲已结束时从默认位置重新播放。
 4. 「本首结束」定时优先暂停。顺序模式由来源末尾接回首项，窗口本身不循环。单项来源可自动重播。单曲循环使用 `REPEAT_MODE_ONE`。随机模式按轮打乱已知来源，分页到达后继续打乱新项，手动顺序保持不变。通知栏、锁屏和队列看到同一份待播。

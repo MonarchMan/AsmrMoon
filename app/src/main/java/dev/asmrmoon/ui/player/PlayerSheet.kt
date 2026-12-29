@@ -3,6 +3,7 @@ package dev.asmrmoon.ui.player
 import android.os.SystemClock
 import androidx.compose.foundation.*
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -37,6 +38,7 @@ import dev.asmrmoon.ui.components.FormDialog
 import dev.asmrmoon.ui.components.Glyph
 import dev.asmrmoon.ui.components.Label
 import dev.asmrmoon.ui.components.MoonArt
+import dev.asmrmoon.ui.components.MoonIconLabel
 import dev.asmrmoon.ui.components.NameText
 import dev.asmrmoon.ui.components.isShortLandscape
 import dev.asmrmoon.ui.components.rowContour
@@ -214,10 +216,9 @@ internal fun QueueContent(shell: Shell, compact: Boolean = false, save: (@Compos
     if (state.controller == null) return
     val player = shell.vm.player
     val options by player.options.collectAsStateWithLifecycle()
-    // 1、上下窗口均来自真实播放顺序。打开时露出最近一两条，用户翻阅后不强制跟随切歌。
-    val recent by player.sessionRecent.collectAsStateWithLifecycle()
-    val window = remember(state.queue, state.index, options.mode, recent) {
-        queueWindow(state.queue, state.index, options.mode, recent)
+    // 1、队列按照播放位置排列，回退和跳选不受历史置顶、删除或未起播的影响。
+    val window = remember(state.queue, state.index, state.before) {
+        queueWindow(state.queue, state.index, state.before)
     }
     val merged = compact || isShortLandscape()
     val priorRows = if (merged) 1 else 2
@@ -227,7 +228,20 @@ internal fun QueueContent(shell: Shell, compact: Boolean = false, save: (@Compos
     val scrolling by list.interactionSource.collectIsDraggedAsState()
     var browsing by remember { mutableStateOf(false) }
     LaunchedEffect(scrolling, drag.active) { if (scrolling || drag.active != null) browsing = true }
-    LaunchedEffect(state.path, start) { if (!browsing && !list.isScrollInProgress) list.requestScrollToItem(start) }
+    // 2、只在高亮行不可见时跟随，已部分露出时只滚动被挡住的距离。用户主动浏览后不抢位置。
+    LaunchedEffect(state.path, window.history.size) {
+        if (browsing || list.isScrollInProgress) return@LaunchedEffect
+        withFrameNanos { }
+        if (browsing || list.isScrollInProgress) return@LaunchedEffect
+        val layout = list.layoutInfo
+        val row = layout.visibleItemsInfo.firstOrNull { it.key == state.path }
+        when {
+            row == null -> list.requestScrollToItem(start)
+            row.offset < layout.viewportStartOffset -> list.animateScrollBy((row.offset - layout.viewportStartOffset).toFloat())
+            row.offset + row.size > layout.viewportEndOffset ->
+                list.animateScrollBy((row.offset + row.size - layout.viewportEndOffset).toFloat())
+        }
+    }
     var removed by remember(state.path) { mutableStateOf<String?>(null) }
     val title = "${Panel.Queue.title} · ${window.size}"
     if (!merged) PanelTitle(title, save)
@@ -241,7 +255,7 @@ internal fun QueueContent(shell: Shell, compact: Boolean = false, save: (@Compos
             Glyph(options.mode.icon, options.mode.title) {
                 if (compact) shell.vm.player.cycleMode() else shell.panel(Panel.ModePicker)
             }
-        } else TextButton({ shell.panel(Panel.ModePicker) }) {
+        } else MoonIconLabel({ shell.panel(Panel.ModePicker) }) {
             Icon(options.mode.icon, null)
             Spacer(Modifier.width(6.dp))
             Text(options.mode.title)
@@ -257,12 +271,12 @@ internal fun QueueContent(shell: Shell, compact: Boolean = false, save: (@Compos
         }
         if (merged) save?.invoke()
     }
-    // 2、用当前作品自然分隔历史与待播。两侧可能包含同一文件，行键仍须独立。
+    // 3、同一窗口的路径唯一。切换前后沿用同一行键，保留滚动锚点。
     LazyColumn(state = list, modifier = Modifier.heightIn(max = 460.dp)) {
-        items(window.history, key = { "history:$it" }) { path ->
+        items(window.history, key = { it }) { path ->
             val entry = shell.resolve(path) ?: return@items
             Row(Modifier.animateItem().fillMaxWidth().clip(RoundedCornerShape(14.dp))
-                .clickable { shell.access(entry) { player.replay(path); close() } }
+                .clickable { shell.access(entry) { player.select(path); close() } }
                 .heightIn(min = if (compact) 48.dp else 64.dp).padding(horizontal = 10.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (!compact) Box(Modifier.alpha(.7f)) { MoonArt(entry, Modifier.size(44.dp), cachedOnly = true) }
@@ -270,11 +284,10 @@ internal fun QueueContent(shell: Shell, compact: Boolean = false, save: (@Compos
                     NameText(entry.title, color = colors.onSurfaceVariant)
                     if (!compact) (entry.device?.artist ?: authorOf(entry)?.name)?.let { Label(it) }
                 }
-                Icon(Icons.Rounded.History, "回听", Modifier.size(18.dp), tint = colors.onSurfaceVariant)
             }
         }
         window.current?.let { path ->
-            item(key = "current:$path") {
+            item(key = path) {
                 val entry = shell.resolve(path) ?: return@item
                 Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(selectedSurface(colors.surface))
                     .clickable { player.select(path); close() }.heightIn(min = if (compact) 48.dp else 64.dp)

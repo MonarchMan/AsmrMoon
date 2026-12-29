@@ -31,9 +31,9 @@ internal fun Modifier.pressClick(source: MutableInteractionSource, enabled: Bool
 
 /** 只观察原生交互事件，不额外拦截触摸。动画进度在绘制阶段读取。 */
 @Composable
-private fun pressProgress(source: InteractionSource): State<Float> {
+private fun pressProgress(source: InteractionSource, releaseMillis: Int = 160): State<Float> {
     val progress = remember(source) { Animatable(0f) }
-    LaunchedEffect(source) {
+    LaunchedEffect(source, releaseMillis) {
         var pressed = false
         var focused = false
         var hovered = false
@@ -61,7 +61,7 @@ private fun pressProgress(source: InteractionSource): State<Float> {
                 if (event is PressInteraction.Release && progress.value < .5f) {
                     progress.animateTo(.5f, tween(45))
                 }
-                progress.animateTo(target, tween(if (target > progress.value) 80 else 160))
+                progress.animateTo(target, tween(if (target > progress.value) 80 else releaseMillis))
             }
         }
     }
@@ -83,10 +83,10 @@ internal fun Modifier.artworkPress(source: InteractionSource, shape: Shape = Rou
     }
 }
 
-/** 无底色图标只在绘制时轻压，保留键盘焦点和滚动取消时的反馈。 */
+/** 图标在绘制层同步缩放与淡化，保留键盘焦点和滚动取消时的反馈。 */
 @Composable
 internal fun Modifier.iconPress(source: InteractionSource): Modifier {
-    val amount by pressProgress(source)
+    val amount by pressProgress(source, releaseMillis = 150)
     return graphicsLayer {
         scaleX = 1f - .12f * amount
         scaleY = scaleX

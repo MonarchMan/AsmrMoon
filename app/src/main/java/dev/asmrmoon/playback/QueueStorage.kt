@@ -33,6 +33,16 @@ internal fun QueuePlan.encode() = JsonObject().apply {
     addProperty("random", random)
     putIds("manual", manual)
     putIds("skipped", skipped)
+    // 位置可跨轮重复，不能用路径集合还原。旧版 paths 与 localOnly 仍保存实际时间线。
+    add("positions", JsonArray().apply {
+        for (item in past + point + ahead) add(JsonArray().apply {
+            add(item.id)
+            add(item.local)
+            add(item.manual)
+            add(item.first)
+        })
+    })
+    addProperty("index", past.size)
 }.toString()
 
 private fun JsonObject.putIds(key: String, ids: Collection<String>) {
@@ -59,7 +69,27 @@ private fun JsonObject.source(): QueueSource {
     return QueueSource(ids, page, deck, ids("offline").intersect(known))
 }
 
-/** 2、兼容旧版完整列表及原来的随机顺序。选中位置之后最多恢复 29 项，后续由来源继续供应。 */
+/** 2、按位置恢复前序和让位项。路径沿用旧版校验规则，但不同轮次的条目不能被去重。 */
+private fun JsonObject.restorePositions(base: QueuePlan): QueuePlan {
+    if (!has("positions")) return base
+    return try {
+        val index = get("index").asInt
+        val rows = getAsJsonArray("positions")
+        require(index in 0..QUEUE_HISTORY_LIMIT && rows.size() in (index + 1)..SAVED_POSITION_LIMIT)
+        val points = rows.map { row ->
+            val values = row.asJsonArray
+            val id = listOf(values[0].asString).mediaPaths().single()
+            QueuePoint(id, values[1].asBoolean, values[2].asBoolean, values[3].asBoolean)
+        }
+        val restored = base.copy(point = points[index], past = points.take(index), ahead = points.drop(index + 1))
+        require(restored.paths == base.paths && restored.offline == base.offline)
+        restored
+    } catch (_: RuntimeException) {
+        base
+    }
+}
+
+/** 3、兼容原有待播窗口和旧版完整列表。损坏的位置数据不影响当前播放和已有离线限制。 */
 internal fun restorePlan(
     paths: List<String>, index: Int, offline: Set<String>, original: List<String>?,
     source: String?, window: String?,
@@ -71,14 +101,17 @@ internal fun restorePlan(
             val state = JsonParser.parseString(window).asJsonObject
             val offset = state.get("offset").asInt
             require(offset in 0..src.deck.size)
-            val waiting = paths.drop(1)
-            return QueuePlan(current, src, offset, waiting, state.ids("manual").intersect(waiting.toSet()),
-                offline, state.get("random").asBoolean, state.ids("skipped").toSet())
+            val manual = state.ids("manual").toSet()
+            val waiting = paths.drop(1).map { QueuePoint(it, it in offline, it in manual) }
+            return state.restorePositions(QueuePlan(QueuePoint(current, current in offline), src, offset, waiting,
+                random = state.get("random").asBoolean, skipped = state.ids("skipped").toSet()))
         } catch (_: RuntimeException) {
             // 旧键仍包含最近一次可用的有序窗口。
         }
     }
     val ids = if (original == null) paths else orderedPaths(original, paths)
-    return QueuePlan(current, QueueSource(ids, deck = paths, offline = offline), index + 1,
-        offline = offline.intersect(setOf(current)), random = original != null).fill(true)
+    val past = paths.subList((index - QUEUE_HISTORY_LIMIT).coerceAtLeast(0), index)
+        .map { QueuePoint(it, it in offline, first = it == paths.first()) }
+    return QueuePlan(QueuePoint(current, current in offline, first = index == 0),
+        QueueSource(ids, deck = paths, offline = offline), index + 1, past = past, random = original != null).fill(true)
 }

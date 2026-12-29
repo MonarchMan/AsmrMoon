@@ -41,6 +41,8 @@ import dev.asmrmoon.MoonActivity
 import dev.asmrmoon.playback.ExternalSubtitles
 import dev.asmrmoon.ui.components.FormDialog
 import dev.asmrmoon.ui.components.Glyph
+import dev.asmrmoon.ui.components.MoonIconButton
+import dev.asmrmoon.ui.components.MoonIconLabel
 import dev.asmrmoon.ui.components.ChoiceMenu
 import dev.asmrmoon.ui.components.MoonMenu
 import androidx.compose.ui.layout.ContentScale
@@ -211,9 +213,8 @@ internal fun VideoStage(shell: Shell, activity: MoonActivity, modifier: Modifier
                         Row(Modifier.align(Alignment.Center).offset(y = -lift), horizontalArrangement = Arrangement.spacedBy(16.dp),
                             verticalAlignment = Alignment.CenterVertically) {
                             if (fullscreen && state.seekable) Glyph(Icons.Rounded.FastRewind, "快退15秒") { seek(false) }
-                            FilledIconButton(shell::toggle, modifier = Modifier.size(if (fullscreen) 60.dp else 50.dp),
-                                colors = IconButtonDefaults.filledIconButtonColors(containerColor = Color.Black.copy(alpha = .62f),
-                                    contentColor = Color.White)) {
+                            MoonIconButton(shell::toggle, modifier = Modifier.size(if (fullscreen) 60.dp else 50.dp),
+                                containerColor = Color.Black.copy(alpha = .62f), contentColor = Color.White) {
                                 Icon(toggleIcon, toggleLabel, Modifier.size(30.dp))
                             }
                             if (fullscreen && state.seekable) Glyph(Icons.Rounded.FastForward, "快进15秒") { seek(true) }
@@ -232,7 +233,7 @@ internal fun VideoStage(shell: Shell, activity: MoonActivity, modifier: Modifier
                                 Glyph(toggleIcon, toggleLabel, action = shell::toggle)
                                 Glyph(Icons.Rounded.SkipNext, "下一个", state.next >= 0) {
                                     interaction++
-                                    shell.vm.player.jump(state.next)
+                                    shell.vm.player.next()
                                 }
                                 Spacer(Modifier.weight(1f))
                                 FullscreenSpeed(shell, speedMenu) { speedMenu = it }
@@ -362,9 +363,9 @@ private fun FullscreenQueue(shell: Shell, close: () -> Unit) {
 private fun FullscreenSpeed(shell: Shell, expanded: Boolean, onExpanded: (Boolean) -> Unit) {
     val options by shell.vm.player.options.collectAsStateWithLifecycle()
     Box {
-        TextButton(onClick = { onExpanded(true) }, modifier = Modifier.semantics {
+        MoonIconLabel(onClick = { onExpanded(true) }, modifier = Modifier.semantics {
             contentDescription = "播放倍速"
-        }, colors = ButtonDefaults.textButtonColors(contentColor = Color.White)) {
+        }, contentColor = Color.White) {
             Text(speedLabel(options.speed), maxLines = 1)
         }
         ChoiceMenu("播放倍速", expanded, playbackSpeeds, options.speed, ::speedLabel,

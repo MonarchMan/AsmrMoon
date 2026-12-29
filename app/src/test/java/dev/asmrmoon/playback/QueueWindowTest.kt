@@ -1,88 +1,77 @@
 package dev.asmrmoon.playback
 
-import dev.asmrmoon.model.Mode
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
+import org.junit.Assert.*
 import org.junit.Test
 
-/** 队列展示的边界、循环顺序和拖动槽位独立于设备上的播放器。 */
+/** 队列显示由稳定顺序和光标决定。实播历史不参与取值，窗口只展示可操作的唯一作品。 */
 class QueueWindowTest {
-    @Test fun twoWindowsDoNotTruncateTheTimeline() {
-        val queue = List(500) { "作品$it" }
-        val window = queueWindow(queue, 490, Mode.ORDER, listOf(queue[490]) + queue.take(45).reversed())
-        assertEquals(queue.subList(25, 45), window.history)
-        assertEquals(queue.drop(491) + queue.take(20), window.upcoming)
-        assertEquals(29, window.upcoming.size)
-        assertEquals(50, window.size)
-        assertEquals(500, queue.size)
+    private val ids = List(100) { "/music/$it.wav" }
+
+    @Test fun boundedWindowAlwaysReservesOneCurrentSlot() {
+        val window = queueWindow(ids.drop(50), 0, ids.take(50))
+        assertEquals(ids.subList(30, 50), window.history)
+        assertEquals(ids[50], window.current)
+        assertEquals(ids.subList(51, 81), window.upcoming)
+        assertEquals(51, window.size)
+        assertEquals(31, queueWindow(ids, 0, emptyList()).size)
+        assertEquals(1, queueWindow(ids.take(1), 0, emptyList()).size)
+        assertEquals(0, queueWindow(emptyList(), -1, ids).size)
     }
 
-    /** 标题计数跟随实际展示行数。历史不足时待播仍限 29 条，不从后续作品借位。 */
-    @Test fun countIncludesOnlyVisibleRowsAcrossModes() {
-        val queue = List(60) { "作品$it" }
-        for (mode in Mode.entries) {
-            val first = queueWindow(queue, 0, mode, emptyList())
-            assertEquals(30, first.size)
-            assertEquals(queue.subList(1, 30), first.upcoming)
-            assertEquals(33, queueWindow(queue, 3, mode, queue.take(4).reversed()).size)
-            assertEquals(1, queueWindow(queue.take(1), 0, mode, emptyList()).size)
-            assertEquals(0, queueWindow(emptyList(), -1, mode, queue).size)
+    /** 切歌尚未裁掉前缀时不重复显示同一行，当前项也不会成为自己的上一首。 */
+    @Test fun temporaryTimelineAndOlderPlanDoNotDuplicateKeys() {
+        val window = queueWindow(ids, 2, ids.take(3))
+        assertEquals(ids.take(2), window.history)
+        assertEquals(ids[2], window.current)
+        assertEquals(ids.drop(3).take(30), window.upcoming)
+    }
+
+    /** 短目录跨尾可回退，行顺序不动，只有当前项高亮位置变化。 */
+    @Test fun shortOrderStaysFixedThroughWrapAndRewind() {
+        val source = ids.take(4)
+        var plan = QueuePlan(source.first()).start(source[2], QueueSource(source), false)
+        fun assertOrder() {
+            val window = queueWindow(plan.paths, 0, plan.before)
+            assertEquals(source, window.history + window.current!! + window.upcoming)
+        }
+        repeat(20) {
+            assertOrder()
+            plan = plan.advance(plan.waiting.first())
+        }
+        // 最多保留 20 个前序位置。回到第一个完整轮次的开头，仍可看见这一轮的全部四首。
+        repeat(18) {
+            plan = plan.back(plan.past.last().id)
+            assertOrder()
         }
     }
 
-    @Test fun historyIsChronologicalAndTheCurrentItemIsExcludedEvenBeforePlayback() {
-        val queue = listOf("B", "D", "A", "C")
-        assertEquals(QueueWindow(listOf("B", "C", "A"), "D", listOf("A", "C", "B")),
-            queueWindow(queue, 1, Mode.ORDER, listOf("D", "A", "C", "B")))
-        assertEquals(listOf("B", "D", "A"), queueWindow(queue, 3, Mode.ORDER,
-            listOf("A", "D", "B")).history)
-    }
-
-    @Test fun randomAndSingleUseTheRealSuffixAndOrderWrapsOnlyOnce() {
-        val queue = listOf("D", "B", "C", "A")
-        for (mode in Mode.entries) {
-            val window = queueWindow(queue, 2, mode, emptyList())
-            assertEquals(if (mode == Mode.ORDER) listOf("A", "D", "B") else listOf("A"), window.upcoming)
-            assertEquals(emptyList<String>(), queueWindow(listOf("A"), 0, mode, emptyList()).upcoming)
-            assertEquals(emptyList<String>(), queueWindow(emptyList(), -1, mode, emptyList()).upcoming)
+    /** 拖动后仍可前进和后退，顺序和手动加入位置保持不变。 */
+    @Test fun everyDragDirectionPreservesNeighboursAcrossNavigation() {
+        val base = QueuePlan(ids.first()).start(ids.first(), QueueSource(ids), false)
+            .add(listOf("/extra.wav"), true).first
+        for (from in base.waiting.indices) for (to in base.waiting.indices) {
+            val moved = base.move(base.waiting[from], base.waiting[to], from < to)
+            val expected = base.waiting.toMutableList().apply { add(to, removeAt(from)) }
+            assertEquals(expected, moved.waiting)
+            val returned = moved.advance(moved.waiting[4]).back(base.current)
+            assertEquals(expected, returned.waiting)
+            assertEquals(base.manual, returned.manual)
+            assertEquals(base.offline, returned.offline)
         }
     }
 
-    /** 穷举所有起点与移动方向，包括跨越真实队尾和仅移动窗口最后一项。 */
-    @Test fun movesMatchThePreviewThroughEveryWrapPosition() {
-        val timeline = List(35) { it.toString() }
-        for ((index, current) in timeline.withIndex()) {
-            val visible = queueWindow(timeline, index, Mode.ORDER, emptyList()).upcoming
-            for (start in visible.indices) for (end in visible.indices) {
-                if (start == end) continue
-                val from = timeline.indexOf(visible[start])
-                val to = queueMoveTarget(from, timeline.indexOf(visible[end]), start < end)
-                val moved = timeline.toMutableList().apply { add(to, removeAt(from)) }
-                val preview = visible.toMutableList().apply { add(end, removeAt(start)) }
-                assertEquals(preview, queueWindow(moved, moved.indexOf(current), Mode.ORDER, emptyList()).upcoming)
+    /** 任意短列表的第一轮中，当前指针移动时应始终看见同一批作品。 */
+    @Test fun shortRoundsShowEveryPositionOnlyOnce() {
+        for (count in 2..21) for (random in listOf(false, true)) {
+            var plan = QueuePlan(ids.first()).start(ids.first(), QueueSource(ids.take(count)), random)
+            val order = plan.paths
+            repeat(count) {
+                val window = queueWindow(plan.paths, 0, plan.before)
+                assertEquals(order, window.history + window.current!! + window.upcoming)
+                plan = plan.advance(plan.waiting.first())
             }
+            assertEquals(order.last(), plan.past.last().id)
+            assertTrue(plan.before.isEmpty())
         }
-    }
-
-    @Test fun rewindSkipsNewerStepsAndUnavailableFiles() {
-        val steps = listOf(RewindStep("A", "D", 0), RewindStep("C", "A", null))
-        val recent = listOf("C", "A", "D", "removed", "B")
-        assertEquals("B", previousPlayed(recent, "C", steps) { it != "removed" })
-        assertNull(previousPlayed(recent.dropLast(1), "C", steps) { it != "removed" })
-    }
-
-    @Test fun savingPlaylistRestoresMovedSlotsAndExcludesBorrowedHistory() {
-        val rewind = QueueRewind()
-        rewind.steps.value = listOf(RewindStep("A", "D", 0), RewindStep("other", "A", -1))
-        assertEquals(listOf("A", "B", "C", "D"),
-            rewind.playlist(listOf("B", "C", "other", "A", "D")))
-        assertEquals(RemainingQueue(listOf("A", "B", "C", "D"), 3),
-            rewind.persistentQueue(listOf("B", "C", "other", "A", "D"), "other"))
-    }
-
-    @Test fun restoringUsesTheOriginalNeighborsAfterAnEarlierItemWasDeleted() {
-        val rewind = QueueRewind()
-        rewind.steps.value = listOf(RewindStep("B", "D", 1, "A", "C"))
-        assertEquals(listOf("B", "C", "D"), rewind.playlist(listOf("C", "B", "D")))
     }
 }

@@ -11,7 +11,6 @@ internal class QueueManager(
     private val app: MoonApp, private val player: Player, private val scope: CoroutineScope,
 ) {
     private val memory get() = app.memory
-    private val rewind get() = memory.rewind
     private val plan get() = memory.plan
     private var mode = if (plan?.random == true) Mode.RANDOM else Mode.ORDER
     private var request: Job? = null
@@ -45,23 +44,11 @@ internal class QueueManager(
         }
         request?.cancel()
         undo = null
-        rewind.clear()
         render(next, if (reuse) null else position)
         if (reuse && (restart || memory.finished(player))) player.seekTo(0)
         if (player.playbackState == Player.STATE_IDLE) player.prepare()
         player.play()
         fetch()
-    }
-
-    /** 用户在回听中主动编辑时，以屏幕上的当前项和返回顺序作为新起点。纯回听仍不会写入队列。 */
-    private fun editable(base: QueuePlan): QueuePlan {
-        val route = rewind.steps.value.asReversed()
-        if (route.isEmpty()) return base
-        val playing = route.first().path
-        val back = route.map { it.returnTo }
-        val projected = base.single(playing).add(back, false).first
-        val local = base.offline + (back + playing).filter(rewind::offline)
-        return projected.copy(offline = local.intersect(projected.paths.toSet()))
     }
 
     /** 2、空会话将首项设为暂停的当前项。连续编辑不等待跨会话控制器异步回传。 */
@@ -74,10 +61,8 @@ internal class QueueManager(
             val paths = List(player.mediaItemCount) { player.getMediaItemAt(it).mediaId }
             restorePlan(paths, paths.indexOf(id), paths.filterTo(hashSetOf(), memory::localOnly), null, null, null)
         } ?: QueuePlan(ids.first(), random = mode == Mode.RANDOM)
-        val active = editable(base)
-        val (next, result) = active.add(ids, local)
-        if (!empty && next == active) return result
-        rewind.clear()
+        val (next, result) = base.add(ids, local)
+        if (!empty && next == base) return result
         render(next, if (empty) memory.position(next.current) else null)
         return if (empty) result.copy(added = result.added + 1) else result
     }
@@ -85,21 +70,17 @@ internal class QueueManager(
     /** 3、拖动和移除只处理仍存在的待播路径。撤销恢复编辑前窗口，包括被补位挤出的项。 */
     fun move(expected: String?, id: String, anchor: String, down: Boolean) {
         reconcile()
-        val base = plan?.let(::editable) ?: return
-        if (expected != current || id == current || anchor == current || id == anchor) return
-        val rows = base.waiting.toMutableList()
-        if (anchor !in rows || !rows.remove(id)) return
-        rows.add(rows.indexOf(anchor) + if (down) 1 else 0, id)
-        rewind.clear()
-        render(base.copy(waiting = rows))
+        val base = plan ?: return
+        if (expected != current) return
+        val next = base.move(id, anchor, down)
+        if (next !== base) render(next)
     }
 
     fun remove(id: String) {
         reconcile()
-        val base = plan?.let(::editable) ?: return
+        val base = plan ?: return
         if (id == current || id !in base.waiting) return
         val next = base.remove(id)
-        rewind.clear()
         undo = Undo(id, base, next)
         render(next)
     }
@@ -110,19 +91,52 @@ internal class QueueManager(
         if (plan === edit.after && current == edit.after.current) render(edit.before)
     }
 
-    /** 4、临时回听只改变投影，磁盘保留正常窗口。即使连续回退也不增加时间线容量。 */
-    fun replay(id: String, resume: Boolean): Boolean {
-        val base = plan ?: return false
-        val from = current ?: return false
-        val steps = rewind.steps.value
-        val returning = steps.indexOfFirst { it.returnTo == id }
-        rewind.steps.value = if (returning < 0) steps + RewindStep(id, from, -1) else steps.take(returning)
-        render(base, memory.position(id))
+    /** 4、用户点选时区分上一轮与下一轮的同名作品。系统切歌沿用暂停意图，应用内操作主动播放。 */
+    fun select(id: String) {
+        reconcile()
+        val base = plan
+        if (current == PREVIEW_ID) return
+        if (current == id) {
+            if (memory.finished(player)) player.seekToDefaultPosition()
+            if (player.playbackState == Player.STATE_IDLE) player.prepare()
+            player.play()
+            return
+        }
+        seek(id, back = base != null && id in base.before, resume = true)
+    }
+
+    /** 滑动结束时校验预览目标。普通按钮不携带旧下标，连续切歌直接读取播放器最新位置。 */
+    fun step(back: Boolean, expected: String? = null, resume: Boolean = true) {
+        reconcile()
+        if (current == PREVIEW_ID) return
+        val base = plan
+        val id = if (base != null) {
+            if (back) base.previous(app) else base.waiting.firstOrNull()
+        } else {
+            val slot = if (back) player.previousMediaItemIndex else player.nextMediaItemIndex
+            if (slot in 0 until player.mediaItemCount) player.getMediaItemAt(slot).mediaId else null
+        }
+        if (id == null || id == current || expected != null && expected != id) return
+        seek(id, back, resume)
+    }
+
+    /** 前进复用已有媒体源，后退需要将先前位置重新交给 Media3。每次都从目标自己的断点开始。 */
+    private fun seek(id: String, back: Boolean, resume: Boolean) {
+        val base = plan
+        if (back && base != null) {
+            val target = base.back(id)
+            if (target === base) return
+            render(target, memory.position(id))
+        } else {
+            val slot = (0 until player.mediaItemCount).firstOrNull { player.getMediaItemAt(it).mediaId == id } ?: return
+            player.seekTo(slot, memory.position(id))
+            reconcile()
+        }
         if (resume) {
             if (player.playbackState == Player.STATE_IDLE) player.prepare()
             player.play()
+            fetch()
         }
-        return true
     }
 
     /** 5、单曲模式只改变自然结束行为。随机切换仅重排来源，不打乱手动插入的相对次序。 */
@@ -140,8 +154,7 @@ internal class QueueManager(
     private fun repeatMode(base: QueuePlan) {
         player.repeatMode = when {
             mode == Mode.ONE -> Player.REPEAT_MODE_ONE
-            base.waiting.isEmpty() && base.source.page == null && base.current in base.source.ids &&
-                rewind.steps.value.isEmpty() -> Player.REPEAT_MODE_ALL
+            base.waiting.isEmpty() && base.source.page == null && base.current in base.source.ids -> Player.REPEAT_MODE_ALL
             else -> Player.REPEAT_MODE_OFF
         }
     }
@@ -163,19 +176,11 @@ internal class QueueManager(
         val id = current
         if (id == null) {
             request?.cancel()
-            rewind.clear()
             memory.clearQueue()
             undo = null
             return
         }
         if (id == PREVIEW_ID) return
-        val steps = rewind.steps.value
-        if (steps.lastOrNull()?.path == id) return
-        if (steps.isNotEmpty()) {
-            val keep = steps.indexOfLast { it.returnTo == id }.coerceAtLeast(0)
-            rewind.steps.value = steps.take(keep)
-            if (keep > 0) { render(base); return }
-        }
         val local = player.currentMediaItem?.localConfiguration?.uri?.authority == "offline"
         if (id != base.current && id !in base.waiting || local != (id in base.offline)) {
             // 外部会话整体替换了时间线，不能让旧分页结果覆盖它。
@@ -185,14 +190,13 @@ internal class QueueManager(
             return
         }
         val next = base.advance(id)
-        if (steps.isNotEmpty() || next !== base || player.mediaItemCount != next.paths.size) render(next)
+        if (next !== base || player.mediaItemCount != next.paths.size) render(next)
     }
 
     /** 6、只改动与目标不同的尾部；自然换曲先裁去已播前缀，当前解码器和缓冲不受影响。 */
     private fun render(base: QueuePlan, seek: Long? = null) {
-        val route = rewind.steps.value.asReversed().map { it.path }
-        val ids = (route + base.paths).distinct().take(UPCOMING_LIMIT + 1)
-        val local = base.offline + route.filter(rewind::offline)
+        val ids = base.paths
+        val local = base.offline
         fun item(id: String) = queueItem(id, id in local, if (isDeviceId(id)) app.deviceIndex.value?.get(id) else null)
         fun matches(at: Int): Boolean {
             val existing = player.getMediaItemAt(at)

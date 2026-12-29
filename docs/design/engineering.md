@@ -99,6 +99,8 @@ adb -s "$ANDROID_SERIAL" shell am instrument -w dev.asmrmoon.uitest.test/dev.asm
 
 指定 `-e stage download-actions` 检查历史删除保留文件、图标排序与三种下载删除确认。`-e stage 5` 验证社区消息与评论标签的点击与横滑切换、分页失败重试、设置回写和一次返回。`-e stage comments-focus` 验证铃铛进入讨论后的定位、已读和返回。 `-e stage 6` 验证订阅首次检查、权限、分批入队和 Wi-Fi 续传。`-e stage subscription-row` 核对订阅列表的长路径、类型与编辑入口。
 
+指定 `-e stage queue-window` 核对同曲去重、500 条历史上限及独立的前序位置。依次运行 `queue-dynamic` 和 `queue-resume` 验证千项来源、30 条待播、插队与冷恢复。依次运行 `queue-rewind` 和 `queue-restore` 验证暂停时通过系统控制器跨轮往返、清空历史与重启保持位置。`mini-swipe` 在真实触摸过程中对比封面和按钮的位置，并验证松手前后切歌时机。
+
 通过时输出 `ASMRMOON_UI_OK`。再次执行最后一条命令可重复回归。
 
 1. 从听听进入世界，验证目录部分选中后补齐全选、再次点按清空勾选、退出多选、重复批量收藏以及跨一级页面保留子目录。从「我的收藏」检查视频空结果、显示全部、音频筛选和排序菜单。游客切换到站点收藏时取消登录，应回到本地列表。

@@ -74,15 +74,15 @@ DAO 返回收藏列表的 Flow。写入后观察者收到新列表，重复添�
 
 ## 5. 配置与状态持久化
 
-播放队列、历史和歌单保留原有 JSON 格式。与本地收藏一样，每一项可以是站点逻辑路径或严格校验的本机 ID。文档授权仅存于媒体索引，重新定位不需要改写引用方。读取时逐条检查类型和媒体路径，跳过损坏条目，整条记录无法解析时仅忽略该记录。读取过程不覆盖原始内容。当前曲目缺失时恢复到第一条有效曲目，仍等待用户主动播放。
+播放队列兼容原有 JSON 记录，历史和歌单格式保持不变。与本地收藏一样，每一项可以是站点逻辑路径或严格校验的本机 ID。文档授权仅存于媒体索引，重新定位不需要改写引用方。读取时逐条检查类型和媒体路径，跳过损坏条目，整条记录无法解析时仅忽略该记录。读取过程不覆盖原始内容。当前曲目缺失时恢复到第一条有效曲目，仍等待用户主动播放。
 
 | 持有者 | 持久内容 | 默认值与恢复 |
 | --- | --- | --- |
 | AppPreferences · DataStore | `playback` 中的 `mode`、`speed`、`appearance`、`grid_enabled` | 默认顺序、1 倍速。旧模式 `ALL` 按顺序播放读取，缺失或未知模式时兼容旧 `repeat_one` |
 | 播放缓存时长 | `playback` 中的 `forward_buffer_minutes` | 按整数分钟保存，范围 1–5。旧安装缺少此键或数值无效时读作 3，不覆盖播放模式、速度或断点 |
 | AppPreferences · 下载 | `downloads_wifi`、`downloads_limit`、`downloads_results`、`downloads_retention_days` | 默认允许移动网络、同时下载 2 个文件、关闭结果通知、暂停断点保留 3 天。详见[断点管理](downloads.md#3-断点恢复与空间管理) |
-| PlaybackMemory · SharedPreferences | `paths`、`current`、`position:<path>` | 队列按数组顺序恢复，当前路径必须在队列中，缺省位置为 0 毫秒 |
-| HistoryRepository 和 PlaybackMemory · SharedPreferences | `recent`、`sync` | 最多 500 条，按媒体标识去重，最新在前。本次起播标识和回听路径不落盘。同步默认开启，实际发送另需有效身份与签名 |
+| PlaybackMemory · SharedPreferences | `paths`、`current`、`source`、`window`、`position:<path>` | `window` 内的 `positions` 和 `index` 保存前序、当前位置与待播，包括因回退而暂时超出窗口的条目。沿用各自的离线限制。旧记录缺少位置时从已有时间线恢复，位置与当前路径或离线限制不符时舍弃位置扩展 |
+| HistoryRepository 和 PlaybackMemory · SharedPreferences | `recent`、`sync` | 最多 500 条，按媒体标识去重，最新在前。本次起播标识只存内存，播放队列不依赖这份记录。同步默认开启，实际发送另需有效身份与签名 |
 | AccountRepository · 私有存储 | 设备客户端标识、加密会话 | 客户端标识跨启动复用。令牌需解密并通过身份校验 |
 | 进程内存 | 睡眠定时、临时签名、社区票据 | 重启后重新建立，不从页面恢复参数中读取 |
 

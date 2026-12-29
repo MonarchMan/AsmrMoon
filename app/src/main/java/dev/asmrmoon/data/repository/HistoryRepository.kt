@@ -11,7 +11,7 @@ import org.json.JSONArray
 
 private const val HISTORY_LIMIT = 500
 
-/** 全部历史按实际起播顺序去重。本次播放只在进程内标记，队列与资料库共用同一顺序。 */
+/** 全部历史按实际起播顺序去重。本次播放只在进程内标记，不参与队列前进或后退。 */
 class HistoryRepository internal constructor(saved: String?, private val save: (List<String>) -> Unit) {
     constructor(context: Context) : this(context.getSharedPreferences("queue", Context.MODE_PRIVATE))
 
@@ -25,7 +25,7 @@ class HistoryRepository internal constructor(saved: String?, private val save: (
     val recent = history.asStateFlow()
     private val played = mutableSetOf<String>()
     private val session = MutableStateFlow<List<String>>(emptyList())
-    /** 最新在前，包含当前已起播的作品。展示层排除当前项后再截取队列窗口。 */
+    /** 最新在前，包含当前已起播的作品。暂停恢复和未成功起播的作品不计入。 */
     val sessionRecent = session.asStateFlow()
     private var lastPlaying: String? = null
 
@@ -35,7 +35,7 @@ class HistoryRepository internal constructor(saved: String?, private val save: (
         if (lastPlaying == path) return
         lastPlaying = path
         played.add(path)
-        // 冷启动后第一首可能就是上次历史首项。无需改写磁盘，但必须让队列看到本次起播。
+        // 冷启动后第一首可能就是上次历史首项。无需改写磁盘，仍要记录本次起播。
         val previous = recent.value
         publish(if (previous.firstOrNull() == path) previous else (listOf(path) + (previous - path)).take(HISTORY_LIMIT))
     }

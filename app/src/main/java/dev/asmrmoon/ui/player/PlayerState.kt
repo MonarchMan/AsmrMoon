@@ -7,7 +7,7 @@ import dev.asmrmoon.model.MediaOrigin
 import dev.asmrmoon.model.isDeviceId
 import dev.asmrmoon.model.Options
 import dev.asmrmoon.playback.PlaybackController
-import dev.asmrmoon.playback.previousPlayed
+import dev.asmrmoon.playback.UPCOMING_LIMIT
 import dev.asmrmoon.playback.SleepTimer
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
@@ -15,13 +15,8 @@ import kotlinx.coroutines.flow.*
 internal class PlayerState(private val app: MoonApp, private val scope: CoroutineScope) {
     private val connection = PlaybackController(app)
 
-    val sessionRecent = app.history.sessionRecent
-    /** 历史优先。连续回退到起点时不折返到刚离开的条目，没有历史时沿用原生上一首。 */
-    val playback = combine(connection.state, sessionRecent, app.memory.rewind.steps, app.deviceIndex) {
-            state, recent, steps, device ->
-        val prior = previousPlayed(recent, state.path, steps) { !isDeviceId(it) || device?.get(it)?.unavailable == false }
-        state.copy(previousPlayed = prior, previous = if (steps.isEmpty()) state.previous else -1)
-    }.stateIn(scope, SharingStarted.Eagerly, connection.state.value)
+    /** 队列与上一首能力由播放服务统一提供，实际起播历史只供资料库使用。 */
+    val playback = connection.state
     val openedSources = app.memory.opened.local
     fun localOnly(path: String) = app.memory.localOnly(path)
     internal fun videoRevision(path: String) = app.frames.revision(path)
@@ -84,12 +79,11 @@ internal class PlayerState(private val app: MoonApp, private val scope: Coroutin
     fun move(current: String?, path: String, anchor: String, down: Boolean) =
         connection.move(current, path, anchor, down)
     fun select(path: String) = connection.select(path)
-    fun replay(path: String) = connection.replay(path)
-    fun playlist(queue: List<String>) = app.memory.plan?.paths ?: app.memory.rewind.playlist(queue).drop(playback.value.index.coerceAtLeast(0)).take(30)
-    fun previous() {
-        val state = playback.value
-        if (state.previousPlayed != null) replay(state.previousPlayed) else jump(state.previous)
-    }
+    /** 只保存当前和待播作品，保留服务端的相对顺序。 */
+    fun playlist(queue: List<String>) = app.memory.plan?.paths ?:
+        queue.drop(playback.value.index.coerceAtLeast(0)).take(UPCOMING_LIMIT + 1)
+    fun previous(expected: String? = null) = connection.previous(expected)
+    fun next(expected: String? = null) = connection.next(expected)
     fun remove(path: String) = connection.remove(path)
     /** 仅在主动移除索引成功后调用，刷新发现暂时失效的文件仍保留在队列中。 */
     fun removeDeviceItems(ids: Set<String>) = connection.removeDeviceItems(ids)

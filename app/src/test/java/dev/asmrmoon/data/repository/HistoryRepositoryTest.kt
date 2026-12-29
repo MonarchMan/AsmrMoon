@@ -5,7 +5,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** 用既有 JSON 历史和内存写入回调验证资料库、队列的共同顺序，不依赖设备存储。 */
+/** 用既有 JSON 历史和内存写入回调验证历史去重和本次起播标识，不依赖设备存储。 */
 class HistoryRepositoryTest {
     /** 上次的历史首项再次起播，即使没有磁盘改动也要加入本次播放。 */
     @Test fun restoringDoesNotCountAsPlaying() {

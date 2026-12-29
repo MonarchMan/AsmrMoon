@@ -3,7 +3,7 @@ package dev.asmrmoon.playback
 import org.junit.Assert.*
 import org.junit.Test
 
-/** 直接让排程跨过补给点和轮次，不能只验证界面切出的前 29 项。 */
+/** 直接让排程跨过补给点和轮次，不能只验证界面切出的前 30 项。 */
 class QueuePlanTest {
     private val ids = (1..1000).map { "/music/$it.wav" }
     private fun start(n: Int = 1000, index: Int = 0, random: Boolean = false) =
@@ -17,10 +17,10 @@ class QueuePlanTest {
         var plan = start(index = 740)
         repeat(2000) { i ->
             assertEquals(ids[(740 + i) % ids.size], plan.current)
-            assertTrue(plan.paths.size in 12..30)
+            assertTrue(plan.paths.size in 12..31)
             assertEquals(plan.paths.distinct(), plan.paths)
-            if (i == 18) assertEquals(11, plan.waiting.size)
-            if (i == 19) assertEquals(29, plan.waiting.size)
+            if (i == 19) assertEquals(11, plan.waiting.size)
+            if (i == 20) assertEquals(30, plan.waiting.size)
             plan = plan.advance(plan.waiting.first())
         }
     }
@@ -42,12 +42,12 @@ class QueuePlanTest {
     @Test fun fullManualQueueDoesNotDiscardOrInterrupt() {
         val extra = (1..40).map { "/other/$it.wav" }
         val (p, result) = start().add(extra, false)
-        assertEquals(QueueAddition(29, 11), result)
-        assertEquals(extra.take(29), p.waiting)
+        assertEquals(QueueAddition(30, 10), result)
+        assertEquals(extra.take(30), p.waiting)
         assertEquals(QueueAddition(0, 1), p.add(listOf(extra.last()), false).second)
         assertEquals(0, p.add(listOf(extra.first(), ids.first()), false).second.overflow)
-        assertEquals(ids[1], p.advance(extra[28]).waiting.first())
-        assertEquals(extra.take(29), p.start(ids.last(), QueueSource(ids), true).waiting)
+        assertEquals(ids[1], p.advance(extra[29]).waiting.first())
+        assertEquals(extra.take(30), p.start(ids.last(), QueueSource(ids), true).waiting)
     }
 
     @Test fun fetchedPagesRespectSkippedPathsAndDoNotWrapEarly() {
@@ -59,7 +59,7 @@ class QueuePlanTest {
         p = roundTrip(p).advance(ids[8])
         assertEquals(page, p.source.page)
         p = p.extend(ids.take(80), null)
-        assertEquals(ids.drop(2).filterNot { it == ids[8] }.take(29), p.waiting)
+        assertEquals(ids.drop(2).filterNot { it == ids[8] }.take(30), p.waiting)
         assertFalse(p.needsPage)
     }
 
@@ -88,7 +88,7 @@ class QueuePlanTest {
 
     @Test fun legacyAndCorruptSnapshotsKeepCurrentAndOfflinePolicy() {
         val old = restorePlan(ids, 995, ids.toSet(), null, "broken", "{}")
-        assertEquals(ids.takeLast(5) + ids.take(25), old.paths)
+        assertEquals(ids.takeLast(5) + ids.take(26), old.paths)
         assertEquals(old.paths.toSet(), old.offline)
         assertEquals(old, roundTrip(old))
         val shortened = old.prune(setOf(ids[995], ids[8], ids[200]))!!
@@ -115,5 +115,88 @@ class QueuePlanTest {
         assertFalse(p.source.encode().contains("private query"))
         assertNull(roundTrip(p).source.page)
         assertEquals(p.paths, roundTrip(p).paths)
+    }
+
+    /** 中段起播和快速跨过尚未起播的条目，同样能依次退回。 */
+    @Test fun jumpsPreserveEachPositionAndDisplacedManualTail() {
+        val manual = (1..30).map { "/other/$it.wav" }
+        val initial = start(index = 20).add(manual, true).first
+        assertEquals(ids.take(20), initial.before)
+        var plan = initial.advance(manual[5])
+        assertEquals(manual.take(5), plan.before.takeLast(5))
+        plan = plan.back(ids[20])
+        assertEquals(initial.paths, plan.paths)
+        plan = roundTrip(plan.back(ids[12]))
+        assertEquals(ids[12], plan.current)
+        assertEquals(ids.subList(13, 21) + manual.take(22), plan.waiting)
+        assertEquals(QueueAddition(0, 1), plan.add(listOf("/more.wav"), false).second)
+        plan = plan.advance(ids[20])
+        assertEquals(manual, plan.waiting)
+        assertEquals(manual.toSet(), plan.offline)
+        assertEquals(ids[21], plan.advance(manual.last()).waiting.first())
+    }
+
+    /** 每次都能退回同一条位置，再前进时顺序、离线来源与原轮次一致。 */
+    @Test fun rewindReplaysTheSameRandomPositionsAcrossRounds() {
+        for (count in listOf(2, 3, 5, 25, 120)) {
+            var p = start(count, random = true)
+            val route = mutableListOf(p.current)
+            repeat(27) {
+                p = p.advance(p.waiting.first())
+                route.add(p.current)
+            }
+            val tail = p.waiting
+            for (id in route.dropLast(1).takeLast(20).asReversed()) {
+                p = p.back(id)
+                assertEquals(id, p.current)
+            }
+            p = roundTrip(p)
+            for (id in route.takeLast(20)) {
+                assertEquals(id, p.waiting.first())
+                p = p.advance(id)
+            }
+            assertEquals(tail, p.waiting)
+        }
+    }
+
+    /** 升级前保存的窗口只有手动条目和游标。恢复时不能丢失这批待播，也不能把历史当成来源。 */
+    @Test fun previousFormatWithoutPastPreservesWindow() {
+        val legacy = """{"offset":30,"random":false,"manual":["/X.wav"],"skipped":["/X.wav"]}"""
+        val original = listOf(ids.first(), "/X.wav") + ids.drop(2).take(28)
+        val loaded = restorePlan(original, 0, setOf("/X.wav"), null, QueueSource(ids).encode(), legacy)
+        assertEquals(original, loaded.paths)
+        assertEquals(setOf("/X.wav"), loaded.manual)
+        assertEquals(setOf("/X.wav"), loaded.offline)
+        assertTrue(loaded.before.isEmpty())
+        assertEquals(loaded, roundTrip(loaded))
+    }
+
+    /** 连续插队并后退时使用同一份手动配额，被让位的尾项也能通过冷恢复回到原位。 */
+    @Test fun repeatedManualBatchesStayBoundedAfterBackingUp() {
+        var plan = start()
+        repeat(12) { batch ->
+            val items = (1..30).map { "/batch/$batch-$it.wav" }
+            val expected = 30 - plan.manual.size
+            val (added, result) = plan.add(items, true)
+            assertEquals(expected, result.added)
+            assertEquals(30, added.waiting.size)
+            assertEquals(added.waiting.toSet(), added.manual)
+            plan = added.advance(added.waiting.last())
+            assertEquals(ids[1], plan.waiting.first())
+            plan = roundTrip(plan.back(plan.past.first().id))
+            assertEquals(20, plan.manual.size)
+            assertEquals(30, plan.waiting.size)
+            assertTrue(plan.ahead.size + plan.past.size + 1 <= SAVED_POSITION_LIMIT)
+        }
+    }
+
+    /** 手动插入的离线作品可能来自原目录以外，切换随机或顺序时仍禁止联网。 */
+    @Test fun modeChangeKeepsTheManualTrackOffline() {
+        val path = "/other/local.wav"
+        val current = start().add(listOf(path), true).first.advance(path)
+        val random = current.start(path, current.source, true)
+        val ordered = random.start(path, random.source, false)
+        assertTrue(path in random.offline)
+        assertTrue(path in roundTrip(ordered).offline)
     }
 }

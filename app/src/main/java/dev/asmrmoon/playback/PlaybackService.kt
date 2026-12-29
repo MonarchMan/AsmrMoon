@@ -141,10 +141,9 @@ class PlaybackService : MediaSessionService(), Player.Listener {
         val openApp = PendingIntent.getActivity(
             this, 0, Intent(this, MainActivity::class.java).setAction(MainActivity.SHOW_PLAYER), PendingIntent.FLAG_IMMUTABLE,
         )
-        session = MediaSession.Builder(this, HistorySessionPlayer(player, app)).setSessionActivity(openApp).build()
+        session = MediaSession.Builder(this, QueueSessionPlayer(player, app)).setSessionActivity(openApp).build()
         updateCover()
         scope.launch { observePreview(player, memory, app.http) }
-        scope.launch { app.history.sessionRecent.collect { memory.rewind.retain(it) } }
         scope.launch {
             app.preferences.options.collect {
                 if (player.currentMediaItem?.mediaId != PREVIEW_ID) {
@@ -175,7 +174,9 @@ class PlaybackService : MediaSessionService(), Player.Listener {
         }
         scope.launch {
             // 进程若在索引提交和队列保存之间退出，只校验本次冷恢复的 ID。失效但仍在索引里的文件保留。
-            var restored = (memory.savedQueue().paths + memory.plan?.source?.ids.orEmpty()).distinct().filter(::isDeviceId)
+            val base = memory.plan
+            var restored = (memory.savedQueue().paths + base?.source?.ids.orEmpty() +
+                base?.past.orEmpty().map { it.id } + base?.ahead.orEmpty().map { it.id }).distinct().filter(::isDeviceId)
             app.deviceIndex.collect { index ->
                 if (index != null && restored.isNotEmpty()) {
                     memory.removeDeviceItems(player, restored.filterNotTo(hashSetOf(), index::containsKey))
@@ -411,14 +412,11 @@ class PlaybackService : MediaSessionService(), Player.Listener {
             sample()
             if (player.isPlaying) player.currentMediaItem?.takeUnless { it.mediaId == PREVIEW_ID }?.let { item ->
                 app.history.record(item.mediaId)
-                if (item.mediaId in app.history.sessionRecent.value)
-                    memory.rewind.played(item.mediaId, item.localConfiguration?.uri?.authority == "offline")
             }
             val changed = playlistChanged
             playlistChanged = false
-            if (memory.plan == null && events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION)) memory.rewind.arrived(player)
             memory.manager?.changed()
-            memory.save(player, changed || playlistChanged)
+            memory.save(player, changed)
         }
     }
 
