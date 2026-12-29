@@ -138,6 +138,33 @@ class SiteStateTest {
         assertEquals(true, site.membership.value["/last.mp3"])
     }
 
+    /** 两个导航条目交替成为前台。作者条件与列表同步恢复，分组跨页也只请求当前作者。 */
+    @Test fun enteringAnotherFavoritePageRestoresItsOwnAuthorAndGroup() = runBlocking {
+        val site = state()
+        val author = "作者 #1"
+        page(6, "/album/song.mp3")
+        site.enter(selectedAuthor = author)
+        assertEquals(author, site.await().author)
+        site.enter(selectedAuthor = author)
+        assertFalse(site.list.value.loading)
+
+        page(5, "/other.mp3")
+        site.enter()
+        assertNull(site.list.value.author)
+        assertTrue(site.list.value.entries.isEmpty())
+        assertEquals("/other.mp3", site.await().entries.single().path)
+
+        page(4, "/album/song.mp3", more = true)
+        page(3, "/album")
+        site.enter("/album", author)
+        val restored = site.await()
+        assertEquals(author, restored.author)
+        assertEquals(listOf("/album/song.mp3", "/album"), restored.entries.map { it.path })
+        assertEquals(4, server.requestCount)
+        assertEquals(listOf(author, null, author, author),
+            List(4) { server.takeRequest().requestUrl!!.queryParameter("author") })
+    }
+
     /** 刷新第二页失败时保留原顺序，恢复后用暂存的新第一页，不再重发它。 */
     @Test fun resumePartialRefreshFromItsFailedCursor() = runBlocking {
         val site = state()

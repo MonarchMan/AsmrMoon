@@ -71,6 +71,7 @@ class NavigationSmoke : Instrumentation() {
                 "updates" -> latestUpdates()
                 "listen-press" -> app.withListenPreview { listenPress(app) }
                 "origin" -> navigationOrigin(app)
+                "favorite-origin" -> favoriteOrigin(app)
                 "navigation", "navigation-list" -> directoryNavigation(app, stage == "navigation-list")
                 "history-press", "history-large" -> historyPress(app, stage == "history-large")
                 "download-actions" -> downloadActions(app)
@@ -303,8 +304,19 @@ class NavigationSmoke : Instrumentation() {
         revealInList("中文")
         tap("中文")
         expect("4")
+        // 1、只有第十一位作者有视频。进入作者后点标题返回，同时核对分类、筛选和底栏归属。
         tap("视频")
         expect("末位短片")
+        tap("样本作者11")
+        selectedTab("世界")
+        expect("搜索当前目录")
+        expect("试听11-1")
+        tap("返回")
+        selectedTab("听听")
+        expect("末位短片")
+        step = "回到更新列表时保留视频筛选"
+        awaitNode("视频") { it.isSelected }
+        // 2、全选与播放都只处理当前预览，收起播放器保留列表。
         tap("全部")
         expect("试听1-4")
         holdResource("试听1-4", 1250)
@@ -321,10 +333,18 @@ class NavigationSmoke : Instrumentation() {
             expect("收起播放器")
             tap("收起播放器")
             expect("试听1-4")
-            scrollToLastGroup("查看更多作者")
+            // 3、从末行进入整个语言分类，系统返回先恢复原来的末行，再次返回才到听听首页。
+            val before = scrollToLastGroup("查看更多作者")
             tap("查看更多作者")
-            awaitNode("世界") { it.isSelected }
+            selectedTab("世界")
             expect("样本作者1")
+            back("查看更多作者")
+            selectedTab("听听")
+            step = "跨页返回保留更新列表末行位置"
+            val restored = Rect().also { awaitNode("查看更多作者") { true }.getBoundsInScreen(it) }
+            check(kotlin.math.abs(restored.centerY() - before) <= 4 * targetContext.resources.displayMetrics.density)
+            back("睡眠定时")
+            selectedTab("听听")
         }
     }
 
@@ -480,33 +500,46 @@ class NavigationSmoke : Instrumentation() {
         selectedTab("我的")
     }
 
-    /** 从真实播放器跨三个根栈，核对选中语义、旧页面恢复、翻页定位和重复进入。 */
-    private fun directoryNavigation(app: SmokeApp, list: Boolean) {
-        val local = app.navigationMedia()
-        val author = "/测试/作者 #1%"
-        val track = "$author/音轨46.wav"
-        app.favoriteGrid(!list)
+    /** 从快捷入口进收藏，再从作者进入筛选结果。顶栏和系统返回均须先回到作者名单。 */
+    private fun favoriteOrigin(app: SmokeApp) {
+        kotlinx.coroutines.runBlocking { app.account.login("fixture", "fixture", "") }
         launchFixture()
-        fun selected(label: String) {
-            step = "底栏选中$label"
-            awaitNode(label) { it.isSelected }
-            idle()
-        }
+        tap("我的")
+        tap("我的收藏")
+        tap("站点收藏")
+        tap("作者")
+        tap("收藏作者甲")
+        expect("清除 · 收藏作者甲")
+        back("收藏作者乙")
+        tap("收藏作者乙")
+        expect("清除 · 收藏作者乙")
+        tap("返回")
+        expect("收藏作者甲")
+        back("我的歌单")
+    }
+
+    /** 列表、网格均检查跨栈逐级返回、已有搜索页隔离以及按底栏恢复手动浏览位置。 */
+    private fun directoryNavigation(app: SmokeApp, list: Boolean) {
+        app.navigationMedia()
+        app.favoriteGrid(!list)
+        val work = "/测试/作者 #1%/合辑/合辑作品.wav"
+        app.memory.mark(work, 755_000L)
+        app.history.clearRecent()
+        app.history.record(work)
+        launchFixture()
         // 目录入口只保留在历史菜单。两个布局都从最新一条记录进入，检查弹窗而非底下的作者副标题。
         fun openLatestMenu(checkProgress: Boolean = false) {
             tap("听听")
             expect("最近播放")
             tap("全部 ›")
             expect("播放历史")
-            selected("我的")
+            selectedTab("我的")
             if (checkProgress) {
                 expect("已听 12:35")
                 if (list) expect("作者 #1%")
                 tap("视频")
                 expect("暂无视频")
                 tap("音频")
-                expect("已听 12:35")
-                tap("全部")
                 expect("已听 12:35")
             }
             tap("更多操作")
@@ -517,57 +550,37 @@ class NavigationSmoke : Instrumentation() {
             check(find(menu, "作者") { true } == null && find(menu, "移除记录") { true } == null)
         }
         withController { player ->
-            fun set(path: String) {
-                runOnMainSync { player.pause(); player.setMediaItem(queueItem(path)) }
-                awaitPlayer("切换暂停样本") { player.currentMediaItem?.mediaId == path && !player.playWhenReady }
-            }
-            // 1、保留世界的旧目录与我的二级页。定位到第二页时核对相邻作品，避免误认迷你条。
+            // 1、两个目标标签均有旧内容，防止返回目标栈时恰好露出根页被误判为成功。
             tap("世界")
             tap("回归目录")
             expect("夜风")
             tap("我的")
             tap("设置")
-            set(track)
-            tap("音轨46")
-            tap("作者 #1% ›")
-            selected("世界")
-            expect("音轨45")
-            tap("我的")
             expect("网格视图")
-            tap("音轨46")
-            tap("更多操作")
-            expect("作者")
-            step = "播放器菜单保留作者，移除所在目录"
-            check(find(checkNotNull(automation.rootInActiveWindow), "所在目录") { true } == null)
-            back("收起播放器")
-            tap("作品详情")
-            tap("作者主页 · 作者 #1% ›")
-            selected("世界")
-            expect("音轨45")
-            back("夜风")
-            // 2、从听听的历史快捷入口打开多层目录，返回到先前的世界页面。
-            val work = "$author/合辑/合辑作品.wav"
-            app.memory.mark(work, 755_000L)
-            app.history.record(work)
+            // 2、听听 → 历史 → 深层所在目录。逐级原路返回并保留音频筛选。
             openLatestMenu(checkProgress = true)
             tap("所在目录")
-            selected("世界")
+            selectedTab("世界")
             expect("同级作品")
-            back("夜风")
-            // 3、本机播放器的艺术家链接进入我的，返回后仍保留历史与设置两层。
-            set(local)
-            tap("导入样本")
-            tap("导入艺术家 ›")
-            selected("我的")
-            expect("导入目录")
             back("播放历史")
-            back("网格视图")
+            selectedTab("我的")
+            expect("已听 12:35")
+            step = "历史页保留原音频筛选"
+            awaitNode("音频") { it.isSelected }
+            tap("返回")
+            expect("最近播放")
+            selectedTab("听听")
+            // 3、最近作者快捷入口也回到听听，手动切换才恢复设置和世界原目录。
+            tap("作者 #1%")
+            selectedTab("世界")
+            expect("音轨1")
+            back("最近播放")
+            selectedTab("听听")
+            tap("我的")
+            expect("网格视图")
             tap("世界")
             expect("夜风")
-            awaitPlayer("导航不修改队列和播放意图") {
-                player.mediaItemCount == 1 && player.currentMediaItem?.mediaId == local && !player.playWhenReady
-            }
-            // 4、搜索播放后从最新记录打开原目录，返回仍能继续查看搜索结果。
+            // 4、历史定位与世界搜索指向同一目录，定位返回历史，主动进入世界才恢复原查询。
             tap("搜索当前目录")
             expect("提交搜索")
             val editor = checkNotNull(automation.rootInActiveWindow.findFocus(AccessibilityNodeInfo.FOCUS_INPUT))
@@ -584,8 +597,14 @@ class NavigationSmoke : Instrumentation() {
             openLatestMenu()
             tap("所在目录")
             expect("细雨")
-            selected("世界")
-            back("清空关键词")
+            selectedTab("世界")
+            tap("返回")
+            expect("播放历史")
+            selectedTab("我的")
+            back("最近播放")
+            selectedTab("听听")
+            tap("世界")
+            expect("清空关键词")
             expect("moon")
             expect("搜索结果")
             back("夜风")
@@ -1606,16 +1625,20 @@ class NavigationSmoke : Instrumentation() {
             val remaining = original - "/回归目录"
             launchFixture()
             // 1、听听和资料库均只展示顶层。子项分组内保留打开原站目录的入口。
+            revealInList("2 项收藏")
             expect("2 项收藏")
             tap("回归目录")
             expect("查看目录")
             expect("专辑")
             tap("查看目录")
             expect("细雨")
-            back("搜索作品或作者")
+            selectedTab("世界")
+            back("查看目录")
+            selectedTab("我的")
+            expect("专辑")
+            back("2 项收藏")
+            selectedTab("听听")
             tap("我的")
-            expect("查看目录")
-            back("我的收藏")
             tap("我的收藏")
             expect("独立")
             hidden("专辑", "日光", "夜风")

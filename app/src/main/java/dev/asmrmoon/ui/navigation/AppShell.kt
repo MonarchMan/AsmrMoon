@@ -1,6 +1,5 @@
 package dev.asmrmoon.ui.navigation
 
-import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
@@ -131,8 +130,17 @@ internal class Shell(val vm: MoonViewModel, val nav: NavHostController, val play
     }
     fun mine(route: String) = ui.navigation.open(NavigationTarget.Mine(route), this)
     fun ancestor(path: String) {
-        val route = if (home == 1 && path == "/") "root" else "folder/" + Uri.encode(path)
-        if (!nav.popBackStack(route, false)) folder(MediaEntry(path, MediaType.FOLDER))
+        // 面包屑只回溯本段真实父目录。标签、搜索、播放器入口及无关目录都是边界。
+        val directories = nav.pages().map { entry ->
+            if (entry.savedStateHandle.get<Boolean>(NavigationCoordinator.FILTERED) == true) null
+            else when (entry.destination.route) {
+                "root" -> "/".takeIf { home == 1 }
+                "folder/{path}" -> entry.arguments?.getString("path")
+                else -> null
+            }
+        }
+        val keep = ancestorDepth(directories, path)
+        if (keep != null) nav.retainPages(keep) else folder(MediaEntry(path, MediaType.FOLDER))
     }
     /** 1、入口优先使用原来源，通用入口读取偏好。2、按画出的爱心决定操作，添加到站点才确认。 */
     fun favorite(entry: MediaEntry, saved: Boolean, target: FavoriteDestination?) {

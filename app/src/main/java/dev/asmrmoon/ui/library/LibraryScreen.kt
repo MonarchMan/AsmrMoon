@@ -16,7 +16,10 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.compose.currentStateAsState
 import dev.asmrmoon.model.MediaEntry
 import dev.asmrmoon.model.isDeviceId
 import dev.asmrmoon.ui.components.Label
@@ -51,6 +54,9 @@ import kotlinx.coroutines.launch
 /** 标题、排序和系统返回跟随已停稳的一页。每个来源拥有独立列表，横滑只移动正文。 */
 private class LibraryPane(val ordering: Boolean, val header: @Composable () -> Unit,
     val body: @Composable () -> Unit)
+
+/** 只有从作者行进入作品才增加一层返回。接口允许作者名为空，不能只用名字判断来源。 */
+private enum class FavoriteView { WORKS, AUTHORS, AUTHOR_WORKS }
 
 /** 用外壳实际分配的宽度分列，横屏开孔和分屏都会缩小这个宽度。 */
 @Composable
@@ -123,32 +129,49 @@ private fun libraryPane(shell: Shell, type: String, favorites: List<MediaEntry>,
     val vm = shell.vm
     val user by vm.account.username.collectAsStateWithLifecycle()
     val online = type == "site"
-    val site = if (online) vm.library.site.list.collectAsStateWithLifecycle().value else remember { SiteList() }
     val removing = if (online) vm.library.site.removing else emptySet()
     var confirm by remember { mutableStateOf(false) }
     val cloud = online && user != null
-    var path by rememberSaveable(if (online) vm.library.site.author else null) { mutableStateOf(initialGroup) }
-    var authors by rememberSaveable(cloud) { mutableStateOf(false) }
+    // 作者选择属于当前导航条目。站点快照由多个条目复用，筛选切换期间不展示别页的作品。
+    var view by rememberSaveable { mutableStateOf(FavoriteView.WORKS) }
+    var author by rememberSaveable { mutableStateOf<String?>(null) }
+    val authors = view == FavoriteView.AUTHORS
+    val fromAuthor = view == FavoriteView.AUTHOR_WORKS
+    val snapshot = if (online) vm.library.site.list.collectAsStateWithLifecycle().value else remember { SiteList() }
+    val site = if (snapshot.author == author) snapshot else SiteList(loading = true)
+    var mainPath by rememberSaveable { mutableStateOf(initialGroup) }
+    var authorPath by rememberSaveable(author, fromAuthor) { mutableStateOf<String?>(null) }
+    val path = if (fromAuthor) authorPath else mainPath
+    fun changePath(value: String?) {
+        if (fromAuthor) authorPath = value else mainPath = value
+    }
+    fun showAuthors(show: Boolean) {
+        author = null
+        view = if (show) FavoriteView.AUTHORS else FavoriteView.WORKS
+    }
     var media by rememberSaveable { mutableStateOf(LibraryMedia.ALL) }
     fun select(value: LibraryMedia) { media = value }
     val unfiltered = media == LibraryMedia.ALL
-    var ordering by remember(cloud, authors, vm.library.site.author, media) { mutableStateOf(false) }
+    var ordering by remember(cloud, view, author, media) { mutableStateOf(false) }
     var people by remember(user) { mutableStateOf<List<FavoriteAuthor>?>(null) }
     var loadingPeople by remember { mutableStateOf(false) }
     var peopleError by remember { mutableStateOf<String?>(null) }
     var updatePeople by remember { mutableIntStateOf(0) }
-    // 从后台恢复本地标签时，站点作者页等到真正切入才发起首次请求。
-    var peopleStarted by remember(user) { mutableStateOf(false) }
-    val deferPeople = !peopleStarted && !active
-    LaunchedEffect(cloud, user, active) {
-        if (active && cloud) vm.library.site.enter(path)
+    // 路由进出动画可能同时展示两页。只有已停稳的前台条目能接管站点请求。
+    val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
+    val visible = active && lifecycle == Lifecycle.State.RESUMED
+    LaunchedEffect(cloud, user, visible, view, author) {
+        if (visible && cloud && !authors) vm.library.site.enter(path, author)
     }
-    LaunchedEffect(user, authors, updatePeople, deferPeople) {
-        if (!authors || !cloud || deferPeople) return@LaunchedEffect
-        peopleStarted = true
+    var loadedPeople by remember(user) { mutableIntStateOf(-1) }
+    LaunchedEffect(user, authors, updatePeople, visible) {
+        if (!authors || !cloud || !visible || loadedPeople == updatePeople) return@LaunchedEffect
         loadingPeople = true
         peopleError = null
-        try { people = vm.catalog.authors() }
+        try {
+            people = vm.catalog.authors()
+            loadedPeople = updatePeople
+        }
         catch (e: Exception) { if (e is CancellationException) throw e; peopleError = describe(e) }
         finally { loadingPeople = false }
     }
@@ -170,24 +193,24 @@ private fun libraryPane(shell: Shell, type: String, favorites: List<MediaEntry>,
     val tree = remember(source, type) { if (type == "history") null else ResourceHierarchy(source) }
     fun showGroup(folder: MediaEntry?) {
         focus.clearFocus()
-        path = folder?.path
+        changePath(folder?.path)
     }
     val resolved = tree?.groupFor(path)
     // 2、切换筛选或搜索不丢失原层级。真实移除父目录或最后一个子项后才修正路径。
-    LaunchedEffect(path, resolved?.path, active, removing, cloud, site.cursor, site.loading, site.error) {
-        if (!active || removing.isNotEmpty()) return@LaunchedEffect
+    LaunchedEffect(path, resolved?.path, visible, view, removing, cloud, site.cursor, site.loading, site.error) {
+        if (!visible || authors || removing.isNotEmpty()) return@LaunchedEffect
         if (path != null && path != resolved?.path && (!online || cloud && !site.loading && site.error == null)) {
             // 恢复导航栈时可能只有首屏。尚未加载的分组不能被当作用户已取消的收藏。
             if (online && site.cursor != null) {
                 vm.library.site.load(group = path)
                 return@LaunchedEffect
             }
-            path = resolved?.path
+            changePath(resolved?.path)
         }
     }
     val grouped = tree != null && !authors && unfiltered && keyword.isBlank() && !ordering
     val folder = resolved.takeIf { grouped }
-    val canOrder = media.canOrderSite(cloud, authors, vm.library.site.author) && folder == null
+    val canOrder = media.canOrderSite(cloud, authors, author) && !fromAuthor && folder == null
     // 3、搜索、媒体筛选和站点拖动排序始终从完整快照取数。播放则只交付屏幕上的同级条目。
     val rows = remember(source, media, keyword, grouped, folder) {
         if (grouped) checkNotNull(tree).childrenOf(folder?.path) else media.applyTo(source, keyword)
@@ -197,7 +220,6 @@ private fun libraryPane(shell: Shell, type: String, favorites: List<MediaEntry>,
         confirmButton = { TextButton({ vm.library.clearRecent(); confirm = false }) { Text("清空") } },
         dismissButton = { TextButton({ confirm = false }) { Text("取消") } })
     val columns = if (ordering || authors) 1 else columnsFor(shell, width)
-    val author = vm.library.site.author
     val selection = when {
         authors -> "authors"
         online -> "site/$ordering/$media/${author?.length}/$author/${folder?.path}"
@@ -225,16 +247,17 @@ private fun libraryPane(shell: Shell, type: String, favorites: List<MediaEntry>,
             opacity.animateTo(1f, tween(160))
         }
     }
-    // 4、标题和系统返回共用路径。听听快捷入口打开的首个分组返回「我的」原页面。
+    // 4、先退出排序或组内层级，再回到作者名单。快捷入口打开的首个分组交给外壳回到来源页。
     val nested = folder != null && (online || folder.path != initialGroup)
     fun back() {
         when {
             ordering -> ordering = false
             nested -> showGroup(tree?.parentOf(checkNotNull(folder).path))
+            fromAuthor -> showAuthors(true)
             else -> shell.back()
         }
     }
-    androidx.activity.compose.BackHandler(active && (ordering || nested)) { back() }
+    androidx.activity.compose.BackHandler(active && (ordering || nested || fromAuthor)) { back() }
     LaunchedEffect(list, active) { if (active) shell.ui.scrollToTop.collect { list.animateScrollToItem(0) } }
     val section = when {
         type == "history" -> LibrarySection.HISTORY
@@ -276,10 +299,12 @@ private fun libraryPane(shell: Shell, type: String, favorites: List<MediaEntry>,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     if (cloud) Row(verticalAlignment = Alignment.CenterVertically) {
-                        SegmentedPicker(listOf("作品", "作者"), if (authors) 1 else 0) { authors = it == 1 }
-                        if (!authors && vm.library.site.author != null)
-                            TextButton({ vm.library.site.filter(null) }) {
-                                Text("清除 · ${vm.library.site.author}", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        SegmentedPicker(listOf("作品", "作者"), if (authors) 1 else 0) {
+                            if (authors != (it == 1)) showAuthors(it == 1)
+                        }
+                        if (fromAuthor)
+                            TextButton({ showAuthors(false) }) {
+                                Text("清除 · ${author.orEmpty().ifBlank { "未知作者" }}", maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                     }
                     if (ordering) Label(if (site.error != null) "顺序待确认，请下拉重试" else
@@ -294,8 +319,8 @@ private fun libraryPane(shell: Shell, type: String, favorites: List<MediaEntry>,
             if (cloud && authors) {
                 items(people.orEmpty()) { person ->
                     TextButton({
-                        vm.library.site.filter(person.author)
-                        authors = false
+                        author = person.author
+                        view = FavoriteView.AUTHOR_WORKS
                     }, Modifier.fillMaxWidth().heightIn(min = 56.dp)) {
                         Text(person.author.orEmpty().ifBlank { "未知作者" }, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Label("${person.count} 个作品")

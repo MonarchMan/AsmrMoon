@@ -246,6 +246,7 @@ class SmokeApp : MoonApp() {
                         throw IOException("第二页临时失败")
                     """{"items":[{"id":"b","read":true,"kind":"mention"}]}"""
                 }
+                "/api/favorite/authors" -> """[{"author":"收藏作者甲","count":3},{"author":"收藏作者乙","count":1}]"""
                 "/api/favorite/list" -> favoriteGroups?.page(url.queryParameter("cursor"))
                     ?: """{"content":[{"id":101,"path":"/a.mp4","type":2},{"id":102,"path":"/b.mp3","type":3},{"id":103,"path":"/c.mp4","type":2}],"has_more":false}"""
                 "/api/favorite/remove" -> {

@@ -45,6 +45,6 @@ internal class FavoriteRead(
             val original = base.entries.associateBy { it.path }
             for (item in current.entries) if (item.path in rows && item != original[item.path]) rows[item.path] = item
         }
-        return SiteList(rows.values.toList(), cursor, pages = pages)
+        return SiteList(rows.values.toList(), cursor, pages = pages, author = base.author)
     }
 }

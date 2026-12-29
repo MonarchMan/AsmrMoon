@@ -1,8 +1,6 @@
 package dev.asmrmoon.ui.library
 
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
-import androidx.compose.runtime.setValue
 import dev.asmrmoon.data.cache.MINUTE
 import dev.asmrmoon.data.remote.SiteError
 import dev.asmrmoon.data.repository.SiteFavoriteRepository
@@ -16,6 +14,8 @@ data class SiteList(
     val loading: Boolean = false, val error: String? = null,
     val paging: Boolean = false,
     val pages: Int = 0,
+    // 作品与其查询条件一起发布。不同收藏页面交替展示时，旧筛选的结果不能冒充新页面。
+    val author: String? = null,
 ) {
     /** 详情打开后可能翻页或刷新。只接受与当前站点路径顺序一致的快照，允许封面等元数据更新。 */
     internal fun canReorder(visible: List<MediaEntry>, author: String?) =
@@ -83,8 +83,7 @@ class SiteState(private val scope: CoroutineScope, private val library: SiteFavo
     val list = MutableStateFlow(SiteList())
     val action = MutableStateFlow<SiteAction?>(null)
     val notice = MutableStateFlow<String?>(null)
-    var author by androidx.compose.runtime.mutableStateOf<String?>(null)
-        private set
+    val author get() = list.value.author
     private var saved = 0L
     fun expire() {
         saved = 0L
@@ -101,16 +100,18 @@ class SiteState(private val scope: CoroutineScope, private val library: SiteFavo
         record(entry.path, true)
         expire()
     }
-    fun enter(group: String? = null) {
-        if (!list.value.loading && System.currentTimeMillis() - saved !in 0 until 5 * MINUTE) load(true, group)
+    /** 只复用同一作者范围的快照。恢复页面时，按该页面保存的分组加载至所需深度。 */
+    fun enter(group: String? = null, selectedAuthor: String? = null) {
+        if (author != selectedAuthor) filter(selectedAuthor, group)
+        else if (!list.value.loading && System.currentTimeMillis() - saved !in 0 until 5 * MINUTE) load(true, group)
     }
-    fun filter(name: String?) {
+    fun filter(name: String?, group: String? = null) {
         listing?.cancel()
         retry = null
         generation++
-        list.value = SiteList()
-        author = name
-        load(true)
+        saved = 0L
+        list.value = SiteList(author = name)
+        load(true, group)
     }
     /** 拖动、无障碍操作和详情移动在提交前统一核验用户看到的顺序。 */
     fun move(item: MediaEntry, step: Int, visible: List<MediaEntry>) {
@@ -171,7 +172,6 @@ class SiteState(private val scope: CoroutineScope, private val library: SiteFavo
         checked.clear()
         membership.value = emptyMap()
         saved = 0
-        author = null
         listing?.cancel()
         editing?.cancel()
         action.value = null

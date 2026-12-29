@@ -11,6 +11,15 @@ import org.junit.Test
 
 /** 目标的归属只由逻辑身份决定，查询结果和离线缓存不会改变上级。 */
 class NavigationCoordinatorTest {
+    /** 面包屑不穿过搜索、跨区页面或仅同名前缀的另一个作者。 */
+    @Test fun breadcrumbStopsAtVisitBoundary() {
+        val visits = listOf("/", "/中文", null, "/中文/作者", "/中文/作者/合辑")
+        assertEquals(4, ancestorDepth(visits, "/中文/作者"))
+        assertNull(ancestorDepth(visits, "/"))
+        assertNull(ancestorDepth(listOf("/", "/a", "/ab/曲目"), "/a"))
+        assertEquals(1, ancestorDepth(listOf("/", "/a", "/a/b"), "/"))
+    }
+
     /** 跨区访问改变高亮，控制器及根页归属保持不变。 */
     @Test fun nestedVisitsAndManualTabChoicesAreIndependent() {
         val trail = listOf("root", "updates/{category}", "library/{type}", "folder/{path}")

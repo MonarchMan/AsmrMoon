@@ -60,6 +60,18 @@ internal fun selectTab(home: Int, trail: List<Int>, index: Int): TabSelection {
     return if (source >= 0) TabSelection(home, source + 1) else TabSelection(index, own)
 }
 
+/** 逐级核对完整路径段。空值表示其他页面或带筛选的目录，不允许跨界弹栈。 */
+internal fun ancestorDepth(directories: List<String?>, target: String): Int? {
+    var child: String? = null
+    for (i in directories.indices.reversed()) {
+        val path = directories[i] ?: return null
+        if (child != null && !child.startsWith(path.trimEnd('/') + "/")) return null
+        if (path == target) return i + 1
+        child = path
+    }
+    return null
+}
+
 /** 只读当前控制器的实际页面，排除导航图节点。 */
 internal fun NavHostController.pages(): List<NavBackStackEntry> =
     navigatorProvider.getNavigator(ComposeNavigator::class.java).backStack.value
