@@ -11,6 +11,19 @@ import org.junit.Test
 
 /** 目标的归属只由逻辑身份决定，查询结果和离线缓存不会改变上级。 */
 class NavigationCoordinatorTest {
+    /** 跨区访问改变高亮，控制器及根页归属保持不变。 */
+    @Test fun nestedVisitsAndManualTabChoicesAreIndependent() {
+        val trail = listOf("root", "updates/{category}", "library/{type}", "folder/{path}")
+            .map { pageTab(it, 0) }
+        assertEquals(listOf(0, 0, 2, 1), trail)
+        assertEquals(TabSelection(0, 2), selectTab(0, trail, 0))
+        assertEquals(TabSelection(0, 3), selectTab(0, trail, 2))
+        assertEquals(TabSelection(1, 2, reset = true), selectTab(0, trail, 1))
+        assertEquals(TabSelection(1, 2), selectTab(0, trail.dropLast(1), 1))
+        assertEquals(TabSelection(1, 1, scroll = true), selectTab(1, listOf(1), 1))
+        assertEquals(TabSelection(1, 1), selectTab(1, listOf(1, 1, 2, 1), 1))
+    }
+
     @Test fun directParentAndAuthorAreDifferentForNestedTracks() {
         val file = MediaEntry("/分类/作者 #1%/子目录/曲目.m4a", MediaType.AUDIO)
         val parent = directoryTarget(file) as NavigationTarget.World

@@ -70,6 +70,7 @@ class NavigationSmoke : Instrumentation() {
                 "listen-preview" -> app.withListenPreview(::listenPreview)
                 "updates" -> latestUpdates()
                 "listen-press" -> app.withListenPreview { listenPress(app) }
+                "origin" -> navigationOrigin(app)
                 "navigation", "navigation-list" -> directoryNavigation(app, stage == "navigation-list")
                 "history-press", "history-large" -> historyPress(app, stage == "history-large")
                 "download-actions" -> downloadActions(app)
@@ -440,6 +441,43 @@ class NavigationSmoke : Instrumentation() {
         val deadline = SystemClock.uptimeMillis() + inspectSeconds * 1000L
         while (SystemClock.uptimeMillis() < deadline && !done.exists()) SystemClock.sleep(250)
         done.delete()
+    }
+
+    /** 同名标题不代表底栏归属。只认选中的无障碍节点，等待切换动画结束。 */
+    private fun selectedTab(label: String) {
+        step = "底栏选中$label"
+        awaitNode(label) { it.isSelected }
+        idle()
+    }
+
+    /** 同一历史页来自两个不同入口。验证系统返回、标题返回和主动切换各自独立。 */
+    private fun navigationOrigin(app: SmokeApp) {
+        app.history.record("/测试/作者 #1%/合辑/来源样本.wav")
+        launchFixture()
+        // 1、从我的进入历史，标题返回仍在我的。先留一个可区分的设置页。
+        tap("我的")
+        tap("播放历史")
+        expect("来源样本")
+        selectedTab("我的")
+        tap("返回")
+        expect("我的歌单")
+        selectedTab("我的")
+        tap("设置")
+        expect("网格视图")
+        // 2、从听听访问同一个目的地，返回只恢复听听，不能经过我的或设置。
+        tap("听听")
+        expect("最近播放")
+        tap("全部 ›")
+        expect("来源样本")
+        expect("播放历史")
+        selectedTab("我的")
+        back("最近播放")
+        selectedTab("听听")
+        // 3、主动切换才恢复原先的设置页。普通切换本身不加入返回路径。
+        tap("我的")
+        expect("网格视图")
+        back("我的歌单")
+        selectedTab("我的")
     }
 
     /** 从真实播放器跨三个根栈，核对选中语义、旧页面恢复、翻页定位和重复进入。 */

@@ -1,9 +1,6 @@
 package dev.asmrmoon.ui.navigation
 
 import android.net.Uri
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
 import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.ComposeNavigator
@@ -12,12 +9,12 @@ import dev.asmrmoon.model.MediaOrigin
 import dev.asmrmoon.model.MediaType
 import dev.asmrmoon.model.isDeviceId
 
-/** 目标决定根栈。文件下载到本机后仍使用站点路径，只有导入媒体使用设备 ID。 */
+/** 目标决定底栏归属，发起页持有访问路径。文件下载到本机后仍使用站点路径，只有导入媒体使用设备 ID。 */
 internal sealed class NavigationTarget(val tab: Int, val locate: String? = null) {
     abstract val route: String
 
     class World(val path: String, file: String? = null) : NavigationTarget(1, file) {
-        override val route get() = if (path == "/") "root" else "folder/" + Uri.encode(path)
+        override val route get() = "folder/" + Uri.encode(path)
     }
 
     class Device(val folder: String?, file: String? = null) : NavigationTarget(2, file) {
@@ -42,12 +39,44 @@ internal fun directoryTarget(item: MediaEntry, author: MediaEntry? = null): Navi
     return NavigationTarget.World(target, item.path.takeIf { !folder && target == parent })
 }
 
-/** 一次请求只交付到对应的根栈，定位标记只属于最终落到的那个页面。 */
-internal class NavigationCoordinator {
-    var pending by mutableStateOf<NavigationTarget?>(null)
-        private set
+/** 仅根页随控制器变化。子页面的归属由路由决定，进程恢复与预测返回无需单独同步高亮值。 */
+internal fun pageTab(route: String?, home: Int): Int = when (route?.substringBefore('/')) {
+    null, "root" -> home
+    "updates" -> 0
+    "folder", "attachments", "tags", "tag" -> 1
+    else -> 2
+}
 
-    fun open(target: NavigationTarget, ui: ShellState) {
+/** 手动选择底栏时保留到 keep 条目。只有明确复点才让目标常驻栈回根。 */
+internal data class TabSelection(val host: Int, val keep: Int, val reset: Boolean = false, val scroll: Boolean = false)
+
+/** 1、复点高亮标签回根或回顶。2、点本链的来源退到最近匹配项。3、切到无关标签时结束临时访问。 */
+internal fun selectTab(home: Int, trail: List<Int>, index: Int): TabSelection {
+    val own = trail.indexOfFirst { it != home }.takeIf { it >= 0 } ?: trail.size
+    if (trail.lastOrNull() == index) return if (index == home && trail.size == 1)
+        TabSelection(home, 1, scroll = true)
+    else TabSelection(index, if (index == home) 1 else own, reset = index != home)
+    val source = trail.indexOfLast { it == index }
+    return if (source >= 0) TabSelection(home, source + 1) else TabSelection(index, own)
+}
+
+/** 只读当前控制器的实际页面，排除导航图节点。 */
+internal fun NavHostController.pages(): List<NavBackStackEntry> =
+    navigatorProvider.getNavigator(ComposeNavigator::class.java).backStack.value
+
+/** 按条目数量退出，不能按路由模板查找，同一路由可以来自不同的访问链。 */
+internal fun NavHostController.retainPages(count: Int) {
+    repeat((pages().size - count.coerceAtLeast(1)).coerceAtLeast(0)) {
+        if (!popBackStack()) return
+    }
+}
+
+/** 站内链接始终由当前 NavHost 承接。导航条目同时是系统返回和顶部返回的唯一事实来源。 */
+internal class NavigationCoordinator {
+    fun open(target: NavigationTarget, shell: Shell) {
+        val nav = shell.nav
+        val entry = nav.currentBackStackEntry ?: return
+        val ui = shell.ui
         ui.actions = null
         ui.panel = null
         ui.expanded = false
@@ -56,39 +85,20 @@ internal class NavigationCoordinator {
         ui.discussion = null
         ui.inbox = false
         ui.community = false
-        pending = target
-    }
-
-    fun cancel() { pending = null }
-
-    /** 同模板的两个目录具有相同 destination ID，复用时必须再核对解码后的实际参数。 */
-    private fun NavigationTarget.matches(entry: NavBackStackEntry): Boolean = when (this) {
-        is NavigationTarget.World -> path == "/" && entry.destination.route == "root" ||
-            entry.destination.route == "folder/{path}" && entry.arguments?.getString("path") == path
-        is NavigationTarget.Device -> if (folder == null) entry.destination.route == "device"
-            else entry.destination.route == "device/{folder}" && entry.arguments?.getString("folder") == folder
-        is NavigationTarget.Mine -> false
-    }
-
-    /** 1、等待选中标签的 NavHost 挂载。2、复用准确路径。3、将定位交给最终条目。
-     * 搜索和普通目录是不同浏览状态，从搜索结果看原目录时保留搜索页供返回。
-     */
-    fun deliver(target: NavigationTarget, nav: NavHostController, entry: NavBackStackEntry) {
-        if (target !== pending || entry !== nav.currentBackStackEntry) return
-        val route = target.route
-        val existing = if (target is NavigationTarget.Mine) {
-            try { nav.getBackStackEntry(route) } catch (_: IllegalArgumentException) { null }
-        } else nav.navigatorProvider.getNavigator(ComposeNavigator::class.java).backStack.value.lastOrNull { target.matches(it) }
-        val filtered = existing?.savedStateHandle?.get<Boolean>(FILTERED) == true
-        when {
-            target !is NavigationTarget.Mine && (filtered || entry.savedStateHandle.get<Boolean>(FILTERED) == true) ->
-                nav.navigate(if (route == "root") "folder/" + Uri.encode("/") else route)
-            existing == null -> nav.navigate(route)
-            existing !== entry -> nav.popBackStack(route, false)
+        // 1、仅复用栈顶实际相同的页面。关键词和筛选保留在原条目，定位需要另开完整目录。
+        val same = when (target) {
+            is NavigationTarget.World -> target.path == "/" && shell.home == 1 && entry.destination.route == "root" ||
+                entry.destination.route == "folder/{path}" && entry.arguments?.getString("path") == target.path
+            is NavigationTarget.Device -> if (target.folder == null) entry.destination.route == "device"
+                else entry.destination.route == "device/{folder}" && entry.arguments?.getString("folder") == target.folder
+            is NavigationTarget.Mine -> try { nav.getBackStackEntry(target.route) === entry }
+                catch (_: IllegalArgumentException) { false }
         }
-        val arrived = nav.currentBackStackEntry
-        if (arrived != null && target.matches(arrived)) arrived.savedStateHandle[LOCATE] = target.locate
-        pending = null
+        if (!same || target !is NavigationTarget.Mine && entry.savedStateHandle.get<Boolean>(FILTERED) == true) {
+            nav.navigate(target.route)
+        }
+        // 2、定位只交给本次实际落到的目录，不改变其他标签的目录和搜索快照。
+        if (target !is NavigationTarget.Mine) nav.currentBackStackEntry?.savedStateHandle?.set(LOCATE, target.locate)
     }
 
     companion object {

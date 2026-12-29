@@ -105,7 +105,7 @@ internal fun resolveMedia(path: String, device: Map<String, MediaEntry>?, savedK
 }
 
 internal class Shell(val vm: MoonViewModel, val nav: NavHostController, val playback: PlaybackState,
-                     val liked: Set<String>, val ui: ShellState, private val world: Boolean,
+                     val liked: Set<String>, val ui: ShellState, val home: Int,
                      val device: Map<String, MediaEntry>?) {
     /** 列表与播放界面始终读取同一版可见元数据。 */
     fun resolve(path: String) = resolveMedia(path, device)
@@ -123,15 +123,15 @@ internal class Shell(val vm: MoonViewModel, val nav: NavHostController, val play
         if (lock == null || (lock.reason == "password" && entry.path in vm.unlocked.value)) proceed()
         else ui.accessRequest = AccessRequest(entry, proceed)
     }
-    /** 所有资源入口先检查权限，确认可进入后再关闭覆盖层和切换根栈。 */
+    /** 所有资源入口先检查权限，确认可进入后再交给当前访问路径。 */
     fun folder(entry: MediaEntry) = locate(entry)
     fun locate(entry: MediaEntry, author: MediaEntry? = null) = access(author ?: entry) {
         val target = directoryTarget(entry, author) ?: return@access unavailable(entry)
-        ui.navigation.open(target, ui)
+        ui.navigation.open(target, this)
     }
-    fun mine(route: String) = ui.navigation.open(NavigationTarget.Mine(route), ui)
+    fun mine(route: String) = ui.navigation.open(NavigationTarget.Mine(route), this)
     fun ancestor(path: String) {
-        val route = if (world && path == "/") "root" else "folder/" + Uri.encode(path)
+        val route = if (home == 1 && path == "/") "root" else "folder/" + Uri.encode(path)
         if (!nav.popBackStack(route, false)) folder(MediaEntry(path, MediaType.FOLDER))
     }
     /** 1、入口优先使用原来源，通用入口读取偏好。2、按画出的爱心决定操作，添加到站点才确认。 */
@@ -264,7 +264,6 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, inboxRequest: B
     val inbox = if (ui.inbox || ui.community) username?.let { user -> remember(user) { InboxSession(user) } } else null
     LaunchedEffect(inboxRequest, authBusy, username) {
         if (inboxRequest && !authBusy) {
-            ui.navigation.cancel()
             tab = 2
             ui.share = null
             ui.expanded = false
@@ -288,27 +287,26 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, inboxRequest: B
     }
     val entry by key(nav) { nav.currentBackStackEntryAsState() }
     val root = entry?.destination?.route == "root"
+    // tab 只选常驻控制器与状态容器，高亮独立跟随其栈顶页面。
+    val selected = pageTab(entry?.destination?.route, tab)
     val focus = LocalFocusManager.current
     val holder = rememberSaveableStateHolder()
     val liked = remember(favorites) { favorites.mapTo(hashSetOf()) { it.path } }
     val shell = remember(vm, nav, playback, liked, ui, device) {
-        Shell(vm, nav, playback, liked, ui, world = tab == 1, device = device)
+        Shell(vm, nav, playback, liked, ui, home = tab, device = device)
     }
     val latest by rememberUpdatedState(shell)
     val latestFavorites by rememberUpdatedState(favoriteSnapshot)
     fun switch(index: Int) {
         focus.clearFocus()
-        if (tab != index) {
+        val selection = selectTab(tab, nav.pages().map { pageTab(it.destination.route, tab) }, index)
+        if (selection.scroll) { ui.scrollToTop.tryEmit(Unit); return }
+        nav.retainPages(selection.keep)
+        if (selection.reset) controllers[selection.host].retainPages(1)
+        if (tab != selection.host) {
             switched = true
-            tab = index
-        } else if (!root) nav.popBackStack("root", false) else ui.scrollToTop.tryEmit(Unit)
-    }
-    // 根栈第一次展示时可能尚未创建目的地，不能借用发起方的控制器。
-    val destination = ui.navigation.pending
-    LaunchedEffect(destination, tab, entry) {
-        val target = destination ?: return@LaunchedEffect
-        if (tab != target.tab) switch(target.tab)
-        else entry?.let { ui.navigation.deliver(target, nav, it) }
+            tab = selection.host
+        }
     }
     LaunchedEffect(vm) { vm.downloadNotices.collect { ui.message(it) } }
     LaunchedEffect(vm) { vm.device.messages.collect { ui.message(it) } }
@@ -324,8 +322,7 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, inboxRequest: B
             vm.link.compareAndSet(request, null)
             return@LaunchedEffect
         }
-        ui.navigation.cancel()
-        if (request.share == null && tab != 1) { switch(1); return@LaunchedEffect }
+        if (request.share == null && tab != 1) { tab = 1; return@LaunchedEffect }
         vm.link.compareAndSet(request, null)
         ui.actions = null
         ui.share = request.share
@@ -352,7 +349,6 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, inboxRequest: B
         ui.accessRequest = null
         if (username == null) {
             if (signedIn) {
-                ui.navigation.cancel()
                 ui.expanded = false
                 ui.panel = null
                 ui.libraryPanel = null
@@ -537,7 +533,7 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, inboxRequest: B
                         Column(Modifier.fillMaxWidth().navigationSurface()
                             .windowInsetsPadding(contentInsets.only(WindowInsetsSides.Bottom)),
                             horizontalAlignment = Alignment.CenterHorizontally) {
-                            PlaybackNavigation(shell, current?.takeUnless { ui.searchFocused }, tab, short, ::switch)
+                            PlaybackNavigation(shell, current?.takeUnless { ui.searchFocused }, selected, short, ::switch)
                         }
                     }
                 }
