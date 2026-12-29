@@ -39,6 +39,7 @@ import dev.asmrmoon.data.repository.text
 import dev.asmrmoon.ui.components.ChoiceMenu
 import dev.asmrmoon.ui.components.FormDialog
 import dev.asmrmoon.ui.components.FullPage
+import dev.asmrmoon.ui.components.MoonTabs
 import dev.asmrmoon.ui.components.NameText
 import dev.asmrmoon.ui.components.RefreshArea
 import dev.asmrmoon.ui.components.RetryHint
@@ -236,7 +237,7 @@ internal fun Community(shell: Shell, session: InboxSession, visible: Boolean,
                 }, onDismiss = { menu = false }, dividerBefore = Feed.RECENT, select = ::select)
         }
     }) {
-        if (!typing) CommunityTabs(pager, settings, canSwitch, unread) {
+        if (!typing) MoonTabs(pager, "我的评论", "消息通知", selected = !settings, enabled = canSwitch, unread = unread) {
             select(if (it == 0) Feed.MINE else Feed.NOTICES)
         }
         val feedBody: @Composable () -> Unit = {

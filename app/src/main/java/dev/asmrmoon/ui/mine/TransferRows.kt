@@ -110,8 +110,7 @@ internal fun TransferChild(task: Transfer, row: TransferFile, queue: List<MediaE
             if (complete) 1f else current?.fraction(), running,
             if (complete) "" else progressText(current, running),
             row.error ?: current?.message?.takeIf { status == "queued" && waiting == null }, action) {
-            if (complete) Icon(Icons.Rounded.Check, null, Modifier.padding(12.dp), tint = colors.primary)
-            else Controls(shell, task.id, status, row.path, current?.held != false, row.priority > 0)
+            if (!complete) Controls(shell, task.id, status, row.path, current?.held != false, row.priority > 0)
         }
     }
 }
@@ -156,6 +155,11 @@ private fun TransferLine(shell: Shell, entry: MediaEntry?, title: String, status
         Row(Modifier.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
             DownloadArt(shell, entry)
             Spacer(Modifier.width(10.dp))
+            // 完成和复用只表示文件已就绪，勾紧贴相对路径，不占用右侧操作列。
+            if (complete) {
+                Icon(Icons.Rounded.Check, null, Modifier.size(16.dp), tint = colors.primary)
+                Spacer(Modifier.width(4.dp))
+            }
             NameText(title, Modifier.weight(1f))
             if (open != null) Icon(if (open) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null)
             controls()

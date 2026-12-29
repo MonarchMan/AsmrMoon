@@ -109,7 +109,7 @@ private fun UpdatesContent(shell: Shell, category: UpdateCategory, model: Update
                         }
                     }
                     if (preview?.moreAuthors == true && !selecting) item("moreAuthors") {
-                        TextButton({ shell.folder(MediaEntry(category.path, MediaType.FOLDER)) },
+                        MoonIconLabel({ shell.folder(MediaEntry(category.path, MediaType.FOLDER)) },
                             Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                             Text("查看更多作者")
                             Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, Modifier.size(18.dp))

@@ -6,7 +6,6 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
@@ -51,6 +50,7 @@ import dev.asmrmoon.ui.components.ActionItem
 import dev.asmrmoon.ui.components.MoonMenu
 import dev.asmrmoon.ui.components.NameText
 import dev.asmrmoon.ui.components.artworkPress
+import dev.asmrmoon.ui.components.iconPress
 import dev.asmrmoon.ui.components.pressClick
 import dev.asmrmoon.ui.components.rememberPress
 import dev.asmrmoon.ui.components.textAction
@@ -179,10 +179,13 @@ internal fun CommentAvatar(pic: String?, name: String, size: Dp, fontSize: TextU
     }
 }
 
-/** 短评由系统上下各扩展 10 dp。紧邻可点击的全文时把补足的 20 dp 全放在按钮下方。 */
-private fun Modifier.commentAction(inset: Dp, enabled: Boolean = true, click: () -> Unit) =
-    clip(CircleShape).clickable(enabled = enabled, role = Role.Button, onClick = click)
-        .padding(bottom = inset).sizeIn(minWidth = 48.dp, minHeight = 28.dp)
+/** 短评由系统上下各扩展 10 dp。紧邻全文时把 20 dp 补在下方，额外留白不参与缩放。 */
+@Composable
+private fun Modifier.commentAction(inset: Dp, enabled: Boolean = true, click: () -> Unit): Modifier {
+    val press = rememberPress()
+    return pressClick(press, enabled, role = Role.Button, onClick = click)
+        .padding(bottom = inset).iconPress(press).sizeIn(minWidth = 48.dp, minHeight = 28.dp)
+}
 
 /** 日期后优先放整楼开关。放不下时将开关移到日期正下方，最窄时操作组独占一行。 */
 @OptIn(ExperimentalLayoutApi::class)

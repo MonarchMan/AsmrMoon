@@ -14,6 +14,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
+import dev.asmrmoon.ui.components.MoonIconButton
 import dev.asmrmoon.ui.theme.colors
 import kotlinx.coroutines.delay
 
@@ -45,7 +46,7 @@ internal fun TopNotice(host: SnackbarHostState, modifier: Modifier) {
                 Icon(Icons.Rounded.Info, null, Modifier.size(19.dp))
                 Text(notice.visuals.message, Modifier.weight(1f, fill = false).padding(10.dp),
                     style = MaterialTheme.typography.bodyMedium)
-                IconButton(notice::dismiss) { Icon(Icons.Rounded.Close, "关闭提示", Modifier.size(18.dp)) }
+                MoonIconButton(notice::dismiss) { Icon(Icons.Rounded.Close, "关闭提示", Modifier.size(18.dp)) }
             }
         }
     }

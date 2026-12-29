@@ -1,4 +1,4 @@
-package dev.asmrmoon.ui.community
+package dev.asmrmoon.ui.components
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
@@ -27,17 +27,16 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.lerp
-import dev.asmrmoon.ui.components.rememberPress
-import dev.asmrmoon.ui.components.textPress
 import dev.asmrmoon.ui.theme.colors
 
-/** 两侧等宽，整格可点。社区设置不占用主标签，返回任一标签时恢复指示线。 */
+/** 横滑双标签。两侧等宽，整格可点。右侧允许独立角标，查看其他内容时可取消选中。 */
 @Composable
-internal fun CommunityTabs(pager: PagerState, settings: Boolean, enabled: Boolean, unread: Int?, select: (Int) -> Unit) {
+internal fun MoonTabs(pager: PagerState, first: String, second: String, selected: Boolean = true,
+    enabled: Boolean = true, unread: Int? = null, select: (Int) -> Unit) {
     val tint = colors.primary
     val widths = remember { List(2) { mutableIntStateOf(0) } }
     Row(Modifier.fillMaxWidth().selectableGroup().drawBehind {
-        if (settings) return@drawBehind
+        if (!selected) return@drawBehind
         // 仅绘制阶段读取偏移。指示线跟随手指，往返拖动或取消时不另启计时动画。
         val position = (pager.currentPage + pager.currentPageOffsetFraction).coerceIn(0f, 1f)
         val slot = if (layoutDirection == LayoutDirection.Ltr) position else 1f - position
@@ -49,11 +48,11 @@ internal fun CommunityTabs(pager: PagerState, settings: Boolean, enabled: Boolea
         drawRoundRect(tint, Offset(center - width / 2, size.height - height),
             Size(width, height), CornerRadius(height / 2))
     }, verticalAlignment = Alignment.CenterVertically) {
-        listOf("我的评论", "消息通知").forEachIndexed { index, label ->
-            val chosen = !settings && pager.currentPage == index
+        listOf(first, second).forEachIndexed { index, label ->
+            val chosen = selected && pager.currentPage == index
             val source = rememberPress()
             val color by animateColorAsState(if (chosen) tint else colors.onSurfaceVariant,
-                tween(160), label = "社区标签颜色")
+                tween(160), label = "分页标签颜色")
             Box(Modifier.weight(1f).selectable(chosen, interactionSource = source, indication = null,
                 enabled = enabled, role = Role.Tab) { select(index) }
                 .heightIn(min = 48.dp).padding(horizontal = 4.dp, vertical = 10.dp).textPress(source),

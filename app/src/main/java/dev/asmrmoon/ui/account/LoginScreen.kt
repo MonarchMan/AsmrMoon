@@ -43,6 +43,7 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.asmrmoon.R
 import dev.asmrmoon.ui.components.Glyph
+import dev.asmrmoon.ui.components.MoonIconLabel
 import dev.asmrmoon.ui.components.RefreshArea
 import dev.asmrmoon.ui.components.isShortLandscape
 import dev.asmrmoon.ui.navigation.Shell
@@ -205,7 +206,7 @@ internal fun LoginScreen(shell: Shell, site: Boolean) {
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password,
                         imeAction = if (twoStep) ImeAction.Next else ImeAction.Done),
                     onKeyboardAction = { if (twoStep) codeFocus.requestFocus() else submit() })
-                TextButton({
+                MoonIconLabel({
                     twoStep = !twoStep
                     otp = ""
                     clearError()

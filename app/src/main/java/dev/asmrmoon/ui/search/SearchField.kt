@@ -1,8 +1,10 @@
 package dev.asmrmoon.ui.search
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import dev.asmrmoon.ui.theme.colors
 import androidx.compose.foundation.text.KeyboardActions
@@ -12,6 +14,7 @@ import androidx.compose.material.icons.automirrored.rounded.Backspace
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -24,6 +27,7 @@ import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.unit.dp
 import dev.asmrmoon.model.SearchKind
 import dev.asmrmoon.ui.components.Glyph
+import dev.asmrmoon.ui.components.MoonIconButton
 import dev.asmrmoon.ui.components.SegmentedPicker
 import dev.asmrmoon.ui.components.isShortLandscape
 
@@ -49,10 +53,14 @@ internal fun SearchField(
             },
             trailingIcon = {
                 // 横屏编辑时复用提交键的原位置，给窄窗口保留输入宽度和光标空间。
-                FilledIconButton(onClick = submit, enabled = compactEditing || field.text.isNotBlank(),
-                    modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)) {
-                    if (compactEditing) Icon(Icons.Rounded.KeyboardHide, "收起键盘，保留搜索", Modifier.size(22.dp))
-                    else Icon(Icons.Rounded.Search, "提交搜索", Modifier.size(20.dp))
+                val enabled = compactEditing || field.text.isNotBlank()
+                val plate = if (enabled) colors.primary else colors.onSurface.copy(alpha = .12f)
+                MoonIconButton(submit, enabled = enabled,
+                    contentColor = if (enabled) colors.onPrimary else colors.onSurface) {
+                    Box(Modifier.size(40.dp).background(plate, CircleShape), contentAlignment = Alignment.Center) {
+                        if (compactEditing) Icon(Icons.Rounded.KeyboardHide, "收起键盘，保留搜索", Modifier.size(22.dp))
+                        else Icon(Icons.Rounded.Search, "提交搜索", Modifier.size(20.dp))
+                    }
                 }
             },
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),

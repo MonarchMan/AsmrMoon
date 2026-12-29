@@ -63,11 +63,19 @@ internal fun resourceOpen(entry: MediaEntry, shell: Shell, rows: List<MediaEntry
     }
 }
 
+/** 下载标识靠近路径，不另起一行。先分配图标宽度，过长文字仍由原控件处理。 */
+@Composable
+internal fun DownloadLabel(downloaded: Boolean, content: @Composable () -> Unit) {
+    if (!downloaded) content()
+    else Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        Icon(Icons.Rounded.DownloadDone, "已下载", Modifier.size(16.dp), tint = colors.primary)
+        Box(Modifier.weight(1f, fill = false)) { content() }
+    }
+}
+
 /** 列表和网格共用访问提示，标签过长时沿用长按查看全文的交互。 */
 @Composable
 internal fun ResourceMeta(entry: MediaEntry, shell: Shell, previewOnHold: Boolean = true) {
-    val offline by shell.vm.offline.collectAsStateWithLifecycle()
-    if (entry.path in offline) Icon(Icons.Rounded.DownloadDone, "已下载", Modifier.size(16.dp), tint = colors.primary)
     if (entry.unavailable) Text("资源已失效", style = MaterialTheme.typography.labelMedium, color = colors.error)
     entry.restriction?.let { lock ->
         val unlocked by shell.vm.unlocked.collectAsStateWithLifecycle()
@@ -112,11 +120,15 @@ internal fun TrackRow(entry: MediaEntry, shell: Shell, source: List<MediaEntry>,
         } else MoonArt(entry, Modifier.size(coverSize), author?.path == entry.path)
         Column(Modifier.weight(1f).padding(horizontal = 12.dp, vertical = 6.dp)) {
             val previewOnHold = selection != null || select == null
-            NameText(entry.title, fontWeight = FontWeight.Medium, previewOnHold = previewOnHold,
-                color = if (active) colors.primary else colors.onSurface)
+            val offline by shell.vm.offline.collectAsStateWithLifecycle()
+            val downloaded = !preview && entry.path in offline
             val description = groups?.label(entry) ?: subtitle ?: if (folder || !showAuthor) null else author?.name ?: entry.name.substringAfterLast('.').uppercase()
+            DownloadLabel(downloaded && (subtitleContent != null || description.isNullOrBlank())) {
+                NameText(entry.title, fontWeight = FontWeight.Medium, previewOnHold = previewOnHold,
+                    color = if (active) colors.primary else colors.onSurface)
+            }
             if (subtitleContent != null) subtitleContent(entry)
-            else if (!description.isNullOrBlank()) {
+            else if (!description.isNullOrBlank()) DownloadLabel(downloaded) {
                 if (!folder && selection == null && showAuthor && author != null && author.path != entry.path) {
                     val press = rememberPress(entry.path)
                     NameText(description, Modifier.resourceTarget(entry.path, null, select, { shell.locate(entry, author) }, press)

@@ -18,13 +18,13 @@ fun SiteConfirmation(action: SiteAction, site: SiteState, username: String?) {
                 Text(action.item.name)
                 if (action.error != null) Text(action.error, color = MaterialTheme.colorScheme.error)
                 else if (action.saved == null || action.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-                else Text(if (action.add) "加入${target}？" else "从${target}移除？")
+                else Text("加入${target}？")
             }
         },
         confirmButton = {
             if (action.saved != null || action.error != null)
                 Button(enabled = !action.busy, onClick = site::confirm) {
-                    Text(when { action.saved == null -> "重新检查"; action.add -> "加入收藏"; else -> "移除" })
+                    Text(if (action.saved == null) "重新检查" else "加入收藏")
                 }
         },
         dismissButton = { TextButton(enabled = !action.busy, onClick = site::dismiss) { Text("取消") } })

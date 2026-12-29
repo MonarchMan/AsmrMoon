@@ -39,7 +39,7 @@ internal fun FavoriteButton(shell: Shell, item: MediaEntry, knownSite: Boolean =
     CompositionLocalProvider(LocalContentColor provides if (saved) roseTint else LocalContentColor.current) {
         Glyph(if (saved) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
             if (saved) "取消收藏" else "收藏") {
-            shell.favorite(item, knownSite, target)
+            shell.favorite(item, saved, target)
         }
     }
 }

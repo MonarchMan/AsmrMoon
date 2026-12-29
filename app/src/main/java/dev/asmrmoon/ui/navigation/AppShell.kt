@@ -134,14 +134,14 @@ internal class Shell(val vm: MoonViewModel, val nav: NavHostController, val play
         val route = if (world && path == "/") "root" else "folder/" + Uri.encode(path)
         if (!nav.popBackStack(route, false)) folder(MediaEntry(path, MediaType.FOLDER))
     }
-    /** 1、收藏入口优先使用原来源，通用入口读取偏好。2、站点写入沿用账号确认流程。 */
-    fun favorite(entry: MediaEntry, knownSite: Boolean, target: FavoriteDestination?) {
+    /** 1、入口优先使用原来源，通用入口读取偏好。2、按画出的爱心决定操作，添加到站点才确认。 */
+    fun favorite(entry: MediaEntry, saved: Boolean, target: FavoriteDestination?) {
         val local = entry.path in liked
-        if (entry.origin == MediaOrigin.DEVICE) return vm.library.favorite(entry, !local)
+        if (entry.origin == MediaOrigin.DEVICE) return vm.library.favorite(entry, !saved)
         when (val destination = target ?: vm.settings.destination.value) {
-            FavoriteDestination.LOCAL -> vm.library.favorite(entry, !local)
+            FavoriteDestination.LOCAL -> vm.library.favorite(entry, !saved)
             else -> if (vm.account.username.value == null) { ui.detail = null; account() }
-                else vm.library.site.inspect(entry, knownSite,
+                else vm.library.site.toggle(entry, saved,
                     local.takeIf { destination == FavoriteDestination.BOTH })
         }
     }
@@ -655,8 +655,9 @@ private fun OverlayContent(page: Overlay, shell: Shell, username: String?, activ
         is Overlay.Detail -> {
             val (item, rows, section, localOnly) = page.source
             val site by vm.library.site.list.collectAsStateWithLifecycle()
-            // 取消收藏后详情仍打开。只有当前站点列表中的路径可跳过状态复核。
-            val knownSite = page.source.cloud && remember(site.entries, item.path) {
+            // 取消收藏后详情仍打开，请求期间爱心为空心，失败后恢复。
+            val removing = vm.library.site.removing
+            val knownSite = page.source.cloud && item.path !in removing && remember(site.entries, item.path) {
                 site.entries.any { it.path == item.path }
             }
             fun close() { ui.detail = null }
@@ -664,9 +665,8 @@ private fun OverlayContent(page: Overlay, shell: Shell, username: String?, activ
                 close()
                 if (localOnly) shell.local(item, rows) else shell.start(item, rows,
                     single = section == LibrarySection.HISTORY, page = page.source.page)
-            }, { close(); if (username == null) shell.account() else vm.library.site.inspect(item, knownSite) },
-                { close(); ui.discussion = item.path },
-                if (section == LibrarySection.SITE_UNFILTERED && site.canReorder(rows, vm.library.site.author)) ({ step ->
+            }, { close(); ui.discussion = item.path },
+                if (removing.isEmpty() && section == LibrarySection.SITE_UNFILTERED && site.canReorder(rows, vm.library.site.author)) ({ step ->
                     close(); vm.library.site.move(item, step, rows)
                 }) else null, rows.firstOrNull() != item,
                 rows.lastOrNull() != item && !(site.cursor != null && rows.getOrNull(rows.lastIndex - 1) == item), localOnly,

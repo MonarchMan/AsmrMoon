@@ -1,7 +1,6 @@
 package dev.asmrmoon.ui.components
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
@@ -11,7 +10,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -63,12 +61,14 @@ internal fun ResourceMenu(shell: Shell, item: MediaEntry, rows: List<MediaEntry>
             MenuPlacement.BUTTON -> Glyph(Icons.Rounded.MoreVert,
                 "更多操作", action = open)
             // 48 dp 触控区会覆盖小格的部分封面，按住这里也应选中，短按仍开菜单。
-            MenuPlacement.CORNER -> Box(Modifier.size(48.dp).clip(CircleShape)
-                .then(if (onSelect != null) Modifier.selectionClick(item.path, onSelect, open, Role.Button)
-                    else Modifier.clickable(role = Role.Button, onClick = open))
-                .padding(4.dp), contentAlignment = Alignment.TopEnd) {
-                Icon(Icons.Rounded.MoreVert, "更多操作", Modifier.size(24.dp)
-                    .background(colors.surface.copy(alpha = .9f), CircleShape).padding(2.dp), tint = colors.onSurface)
+            MenuPlacement.CORNER -> {
+                val press = rememberPress(item.path)
+                val touch = if (onSelect != null) Modifier.selectionClick(item.path, onSelect, open, Role.Button, press)
+                    else Modifier.pressClick(press, role = Role.Button, onClick = open)
+                Box(Modifier.size(48.dp).then(touch).padding(4.dp), contentAlignment = Alignment.TopEnd) {
+                    Icon(Icons.Rounded.MoreVert, "更多操作", Modifier.size(24.dp).iconPress(press)
+                        .background(colors.surface.copy(alpha = .9f), CircleShape).padding(2.dp), tint = colors.onSurface)
+                }
             }
             MenuPlacement.LONG_PRESS -> Unit
         }
@@ -115,7 +115,7 @@ internal fun ResourceMenu(shell: Shell, item: MediaEntry, rows: List<MediaEntry>
                 val label = if (liked) "取消${target?.title ?: "收藏"}" else "收藏"
                 ActionItem(if (liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, label) {
                     close()
-                    shell.favorite(item, cloud, target)
+                    shell.favorite(item, liked, target)
                 }
             }
             // 失效但仍在索引中的文档才有原件可重新定位。已主动移除的记录只允许清理。

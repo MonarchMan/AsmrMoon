@@ -28,7 +28,7 @@ import kotlinx.coroutines.*
 @Composable
 internal fun InboxBell(shell: Shell) {
     val count by shell.vm.inbox.count.collectAsStateWithLifecycle()
-    IconButton({ shell.ui.inbox = true }) {
+    MoonIconButton({ shell.ui.inbox = true }) {
         BadgedBox(badge = {
             count?.takeIf { it > 0 }?.let { Badge { Text(if (it > 99) "99+" else it.toString()) } }
         }) { Icon(Icons.Rounded.NotificationsNone, "消息通知") }

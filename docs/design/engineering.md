@@ -99,7 +99,7 @@ adb -s "$ANDROID_SERIAL" shell am instrument -w dev.asmrmoon.uitest.test/dev.asm
 
 指定 `-e stage download-actions` 检查历史删除保留文件、图标排序与三种下载删除确认。`-e stage 5` 验证社区消息与评论标签的点击与横滑切换、分页失败重试、设置回写和一次返回。`-e stage comments-focus` 验证铃铛进入讨论后的定位、已读和返回。 `-e stage 6` 验证订阅首次检查、权限、分批入队和 Wi-Fi 续传。`-e stage subscription-row` 核对订阅列表的长路径、类型与编辑入口。
 
-指定 `-e stage queue-window` 核对同曲去重、500 条历史上限及独立的前序位置。依次运行 `queue-dynamic` 和 `queue-resume` 验证千项来源、30 条待播、插队与冷恢复。依次运行 `queue-rewind` 和 `queue-restore` 验证暂停时通过系统控制器跨轮往返、清空历史与重启保持位置。`mini-swipe` 在真实触摸过程中对比封面和按钮的位置，并验证松手前后切歌时机。
+指定 `-e stage queue-window` 核对同曲去重、500 条历史上限及独立的前序位置。依次运行 `queue-dynamic` 和 `queue-resume` 验证千项来源、30 条待播、插队与冷恢复。依次运行 `queue-rewind` 和 `queue-restore` 验证暂停时通过系统控制器跨轮往返、清空历史与重启保持位置。`mini-swipe` 双向拖过整个内容区，按住 1.2 秒比对当前媒体、封面与控制键位置，再分别检验拉回取消和松手仅切一首。
 
 通过时输出 `ASMRMOON_UI_OK`。再次执行最后一条命令可重复回归。
 
@@ -133,7 +133,8 @@ adb -s "$ANDROID_SERIAL" shell am instrument -w -e stage 2 dev.asmrmoon.uitest.t
 | theme-system、theme-night、theme-day | 从跟随系统开始依次执行，每次新进程核对上次保存的选项，再切到下一项，最后恢复跟随系统。配合冷启动录制检查月夜首屏没有晨光过渡帧 |
 | listen-press | 竖屏下按住截断标题、头像和封面，核对全名浮层、图外采样点与图内反馈，横滑取消后不导航或取流 |
 | listen-preview | 横滑到第 15 位作者和第 15 条最近播放，核对收藏归组后仅预览 10 项 |
-| favorites | 本地和站点收藏跨层浏览、听听预览、列表和网格返回、跨层筛选、跨页分组下拉刷新、移除父目录后的子项恢复及详情爱心来源隔离 |
+| download-mark | 在暂停的目录中检查已完成和已复用作品的勾位于路径左侧，按住下载设置图标时比较图标与热区边缘的像素 |
+| favorites | 双标签横滑、单项取消免确认、本地和站点收藏跨层浏览、听听预览、列表和网格返回、跨层筛选、跨页分组下拉刷新、移除父目录后的子项恢复及详情爱心来源隔离 |
 | favorite-recovery | 排序期间断网，原游标下拉重试，进入长列表末尾分组并返回，核对标题纵向偏移在 4 dp 以内 |
 | offline-update | 播放 400 秒静音 HLS 时发布新版，清理闲置空间后跳至 350 秒，检查停止、回收、重开和同队列切歌回切 |
 | offline-repair | 删除 HLS 尾片和截断 WAV，核对离线拒播、在线回退、损坏标记、页面重下与修复后离线播放 |

@@ -35,10 +35,12 @@ import dev.asmrmoon.model.MediaType
 import dev.asmrmoon.model.title
 import dev.asmrmoon.ui.components.Cover
 import dev.asmrmoon.ui.components.FavoriteButton
+import dev.asmrmoon.ui.components.favoriteChecked
 import dev.asmrmoon.ui.components.FullPage
 import dev.asmrmoon.ui.components.Label
 import dev.asmrmoon.ui.components.MenuRow
 import dev.asmrmoon.ui.components.MoonArt
+import dev.asmrmoon.ui.components.MoonIconButton
 import dev.asmrmoon.ui.components.RefreshArea
 import dev.asmrmoon.ui.components.RetryHint
 import dev.asmrmoon.ui.components.describe
@@ -59,7 +61,7 @@ internal fun useSplitDetail(width: Dp, height: Dp): Boolean =
 @Composable
 internal fun Details(
     item: MediaEntry, shell: Shell, close: () -> Unit, open: (MediaEntry) -> Unit,
-    play: () -> Unit, favorite: () -> Unit, comments: () -> Unit,
+    play: () -> Unit, comments: () -> Unit,
     move: ((Int) -> Unit)?, above: Boolean, below: Boolean, localOnly: Boolean,
     favoriteTarget: FavoriteDestination?, knownSite: Boolean,
 ) {
@@ -82,7 +84,12 @@ internal fun Details(
                     Text(if (folder) "查看作品" else "播放")
                 }
                 if (device) return@DetailContent
-                MenuRow(Icons.Rounded.BookmarkBorder, "管理站点收藏", onClick = favorite)
+                // 此行只操作站点，与顶栏爱心跟随的来源相互独立。
+                val saved = favoriteChecked(shell, item, knownSite, FavoriteDestination.SITE)
+                MenuRow(if (saved) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
+                    if (saved) "取消站点收藏" else "加入站点收藏") {
+                    shell.favorite(item, saved, FavoriteDestination.SITE)
+                }
                 if (move != null) FlowRow {
                     TextButton({ move(-1) }, enabled = above) { Text("上移收藏") }
                     TextButton({ move(1) }, enabled = below) { Text("下移收藏") }
@@ -240,7 +247,7 @@ private fun DetailCover(item: MediaEntry, modifier: Modifier, load: DetailLoad, 
                     CircularProgressIndicator(Modifier.size(52.dp).padding(14.dp)
                         .semantics { contentDescription = "正在加载作品资料" },
                         color = Color.White, strokeWidth = 2.dp)
-                } else IconButton(retry, Modifier.size(52.dp).semantics {
+                } else MoonIconButton(retry, Modifier.size(52.dp).semantics {
                     stateDescription = load.error.orEmpty()
                 }) {
                     Icon(Icons.Rounded.Refresh, "重试作品资料", Modifier.size(26.dp), tint = Color.White)

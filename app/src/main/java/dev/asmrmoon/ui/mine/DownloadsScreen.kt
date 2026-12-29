@@ -212,7 +212,7 @@ private fun DownloadsContent(shell: Shell, folder: String, columns: Int, backSta
                         Label("已选 ${selected.size}", Modifier.weight(1f))
                         DeleteSelectedDownloads(selected.isNotEmpty()) { deleting = selected.mapNotNull(files::get) }
                     } else {
-                        TextButton(onClick = { shell.local(available.first(), available) }, enabled = available.isNotEmpty()) {
+                        MoonIconLabel(onClick = { shell.local(available.first(), available) }, enabled = available.isNotEmpty()) {
                             Icon(Icons.Rounded.PlayArrow, null); Text("全部播放")
                         }
                         Spacer(Modifier.weight(1f))

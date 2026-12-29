@@ -26,6 +26,7 @@ import dev.asmrmoon.model.MediaEntry
 import dev.asmrmoon.model.MediaType
 import dev.asmrmoon.ui.components.BackChevron
 import dev.asmrmoon.ui.components.FormDialog
+import dev.asmrmoon.ui.components.MoonIconButton
 import dev.asmrmoon.ui.components.ResourceSelection
 import dev.asmrmoon.ui.components.isShortLandscape
 import dev.asmrmoon.ui.navigation.Shell
@@ -180,7 +181,8 @@ internal fun BatchFrame(shell: Shell, firstSelection: String?, rows: List<MediaE
 @Composable
 private fun RowScope.BatchButton(icon: ImageVector, label: String, enabled: Boolean, action: () -> Unit) {
     val short = isShortLandscape()
-    TextButton(action, Modifier.weight(1f).heightIn(min = if (short) 48.dp else 56.dp), enabled = enabled, contentPadding = PaddingValues(0.dp)) {
+    MoonIconButton(action, Modifier.weight(1f).heightIn(min = if (short) 48.dp else 56.dp), enabled = enabled,
+        contentColor = if (enabled) colors.primary else colors.onSurface) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
             itemVerticalAlignment = Alignment.CenterVertically, maxItemsInEachRow = if (short) 2 else 1) {
             Icon(icon, null)

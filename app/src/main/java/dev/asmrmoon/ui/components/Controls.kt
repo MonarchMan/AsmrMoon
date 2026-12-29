@@ -1,11 +1,6 @@
 package dev.asmrmoon.ui.components
 
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -23,14 +18,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.asmrmoon.ui.theme.colors
 
+/** 纯图标入口共用按钮交互，保留各处的读屏标签与启用条件。 */
 @Composable
 internal fun Glyph(icon: ImageVector, label: String, enabled: Boolean = true, action: () -> Unit) {
-    val source = remember { MutableInteractionSource() }
-    val pressed by source.collectIsPressedAsState()
-    val scale by animateFloatAsState(if (pressed) .88f else 1f, tween(if (pressed) 65 else 150), label = "图标按压")
-    IconButton(onClick = action, enabled = enabled, interactionSource = source) {
-        Icon(icon, label, Modifier.graphicsLayer { scaleX = scale; scaleY = scale })
-    }
+    MoonIconButton(action, enabled = enabled) { Icon(icon, label) }
 }
 
 @Composable

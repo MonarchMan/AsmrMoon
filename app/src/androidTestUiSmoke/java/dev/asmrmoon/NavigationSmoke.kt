@@ -73,6 +73,7 @@ class NavigationSmoke : Instrumentation() {
                 "navigation", "navigation-list" -> directoryNavigation(app, stage == "navigation-list")
                 "history-press", "history-large" -> historyPress(app, stage == "history-large")
                 "download-actions" -> downloadActions(app)
+                "download-mark" -> downloadMark(app)
                 "download-recovery" -> {
                     step = "验证域名解析失败后断点续传和暂停保护"
                     app.verifyDownloadRecovery()
@@ -716,13 +717,20 @@ class NavigationSmoke : Instrumentation() {
             fun bounds(label: String) = Rect().also { rect ->
                 awaitNode(label) { it.isClickable }.getBoundsInScreen(rect)
             }
-            fun swipe(from: Int, to: Int, ratio: Float) {
+            fun swipe(from: Int, to: Int, ratio: Float, pullBack: Boolean = false) {
                 step = "迷你条从 $from 拖至 $to"
                 val label = paths[from].substringAfterLast('/').substringBeforeLast('.')
                 val area = bounds(label)
                 val button = bounds("播放队列")
-                val start = if (ratio < 0) area.left + area.width() * 4 / 5 else area.left + area.width() / 5
-                val delta = (area.width() * ratio).toInt()
+                val longDrag = kotlin.math.abs(ratio) > 1f
+                val start = when {
+                    longDrag && ratio < 0 -> button.centerX()
+                    longDrag -> area.left + (12 * dp).toInt()
+                    ratio < 0 -> area.left + area.width() * 4 / 5
+                    else -> area.left + area.width() / 5
+                }
+                val delta = (area.width() * ratio).toInt().coerceIn(area.left - start, button.centerX() - start)
+                var position = 0
                 val down = SystemClock.uptimeMillis()
                 fun send(action: Int, dx: Int) {
                     val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action,
@@ -734,28 +742,42 @@ class NavigationSmoke : Instrumentation() {
                 send(MotionEvent.ACTION_DOWN, 0)
                 try {
                     for (i in 1..12) {
-                        send(MotionEvent.ACTION_MOVE, delta * i / 12)
+                        position = delta * i / 12
+                        send(MotionEvent.ACTION_MOVE, position)
                         SystemClock.sleep(18)
                     }
-                    SystemClock.sleep(160)
+                    SystemClock.sleep(if (longDrag) 1200 else 160)
                     runOnMainSync { check(player.currentMediaItem?.mediaId == paths[from]) }
                     check(button == bounds("播放队列"))
                     if (ratio > .4f) {
-                        // 晨曦从左边进入，午后的落日封面移动到手指附近。在中轴取上下两处颜色，确认渐变图已移过半栏。
+                        // 普通拖动按指尖位置取样。超长拖动后原封面仍露在右侧，不能被相邻页完全替换。
                         val image = checkNotNull(automation.takeScreenshot())
                         try {
-                            val x = area.left + delta + (10 * dp).toInt()
+                            val x = area.left + minOf(delta, (area.width() * .8f).toInt()) + (10 * dp).toInt()
                             val y = area.centerY()
                             val top = image.getPixel(x, y - (12 * dp).toInt())
                             val bottom = image.getPixel(x, y + (12 * dp).toInt())
                             check(kotlin.math.abs(android.graphics.Color.red(top) - android.graphics.Color.red(bottom)) > 20)
                         } finally { image.recycle() }
                     }
-                } finally { send(MotionEvent.ACTION_UP, delta) }
+                    if (pullBack) {
+                        for (i in 11 downTo 0) {
+                            position = delta * i / 12
+                            send(MotionEvent.ACTION_MOVE, position)
+                            SystemClock.sleep(16)
+                        }
+                        SystemClock.sleep(160)
+                        runOnMainSync { check(player.currentMediaItem?.mediaId == paths[from]) }
+                    }
+                } finally { send(MotionEvent.ACTION_UP, position) }
                 SystemClock.sleep(460)
                 awaitPlayer("从 $from 松手后应停在 $to") { player.currentMediaItem?.mediaId == paths[to] }
             }
             swipe(1, 1, .16f)
+            swipe(1, 1, 1.15f, pullBack = true)
+            swipe(1, 1, -1.15f, pullBack = true)
+            swipe(1, 0, 1.15f)
+            swipe(0, 1, -1.15f)
             swipe(1, 0, .53f)
             swipe(0, 1, -.53f)
             swipe(1, 2, -.53f)
@@ -793,6 +815,60 @@ class NavigationSmoke : Instrumentation() {
                 }
             }
         }
+    }
+
+    /** 只在独立包临时建立暂停目录。核对两种已就绪状态的勾与路径同行，按住设置图标时外部不变色。 */
+    private fun downloadMark(app: SmokeApp) {
+        launchFixture()
+        tap("我的")
+        val dao = app.library.offline()
+        val now = System.currentTimeMillis()
+        val task = dev.asmrmoon.data.local.entity.Transfer("test-checkmark", "/静音样本",
+            dev.asmrmoon.model.MediaType.FOLDER, app.account.username.value, now, status = "paused", pausedAt = now)
+        val lines = listOf("短.wav", "多层/相对路径/一条很长很长的作品名称.wav", "继续.wav")
+        val files = listOf("done", "reused", "queued").mapIndexed { i, status ->
+            dev.asmrmoon.data.local.entity.TransferFile(task.id, task.path + "/" + lines[i], null, null, status)
+        }
+        val dp = targetContext.resources.displayMetrics.density
+        fun rect(label: String, button: Boolean = false) = Rect().also { area ->
+            awaitNode(label) { !button || it.isClickable }.getBoundsInScreen(area)
+        }
+        fun pixels(area: Rect): IntArray {
+            check(automation.rootInActiveWindow?.packageName?.toString() == targetContext.packageName)
+            val image = checkNotNull(automation.takeScreenshot())
+            return try {
+                IntArray(area.width() * area.height()).also {
+                    image.getPixels(it, 0, area.width(), area.left, area.top, area.width(), area.height())
+                }
+            } finally { image.recycle() }
+        }
+        try {
+            kotlinx.coroutines.runBlocking { dao.finish(task.id); dao.enqueue(listOf(task), files) }
+            expect("本地下载")
+            tap("本地下载")
+            expect("静音样本")
+            tap("静音样本")
+            expect(lines.first())
+            val unfinished = rect(lines.last())
+            for (label in lines.take(2)) {
+                step = "相对路径左侧为勾预留 20 dp"
+                val done = rect(label)
+                check(kotlin.math.abs(done.left - unfinished.left - 20 * dp) <= 2)
+                val mark = pixels(Rect(unfinished.left, done.top, done.left, done.bottom))
+                check(mark.toSet().size > 5)
+            }
+            step = "下载设置按压时图形缩放、外侧 18 dp 处无波纹"
+            val button = rect("下载设置与空间", true)
+            val center = Rect(button).apply { inset((12 * dp).toInt(), (12 * dp).toInt()) }
+            val side = Rect(button.centerX() - (4 * dp).toInt(), button.centerY() - (19 * dp).toInt(),
+                button.centerX() + (4 * dp).toInt(), button.centerY() - (17 * dp).toInt())
+            val icon = pixels(center)
+            val edge = pixels(side)
+            holdListen(button.centerX(), button.centerY()) {
+                check(!icon.contentEquals(pixels(center)))
+                check(edge.contentEquals(pixels(side)))
+            }
+        } finally { kotlinx.coroutines.runBlocking { dao.finish(task.id) } }
     }
 
     /** 同一文件同时存在于历史与下载时，只有本地下载页能发起文件删除。 */
@@ -1375,17 +1451,22 @@ class NavigationSmoke : Instrumentation() {
     /** 从正文中部滑动，避免触发系统边缘返回。两边都核对真实可见内容及标签语义。 */
     private fun swipeCommunity(inbox: Boolean) {
         step = if (inbox) "向左滑到消息" else "向右滑回我的评论"
+        swipeTab(inbox, if (inbox) "消息通知" else "我的评论")
+        expect(if (inbox) "全部已读" else "搜索我的评论")
+    }
+
+    /** 社区与收藏使用同一套标签手势，检查手势结束后的选中语义。 */
+    private fun swipeTab(forward: Boolean, target: String) {
         val root = checkNotNull(automation.rootInActiveWindow)
         check(root.packageName == targetContext.packageName)
         val bounds = android.graphics.Rect()
         root.getBoundsInScreen(bounds)
-        val offset = bounds.width() / 3 * if (inbox) 1 else -1
+        val offset = bounds.width() / 3 * if (forward) 1 else -1
         val y = bounds.centerY()
         val command = automation.executeShellCommand(
             "input swipe ${bounds.centerX() + offset} $y ${bounds.centerX() - offset} $y 310")
         android.os.ParcelFileDescriptor.AutoCloseInputStream(command).use { it.readBytes() }
-        awaitNode(if (inbox) "消息通知" else "我的评论") { it.isSelected }
-        expect(if (inbox) "全部已读" else "搜索我的评论")
+        awaitNode(target) { it.isSelected }
     }
 
     /** 仅在隔离包操作模拟账号，校验分页请求次数、切换标签后的开关和排序参数。 */
@@ -1440,7 +1521,7 @@ class NavigationSmoke : Instrumentation() {
             expect("c")
             tap("更多操作")
             tap("详情")
-            expect("管理站点收藏")
+            expect("取消站点收藏")
             step = "筛选后不允许移动隐藏的收藏"
             val root = checkNotNull(automation.rootInActiveWindow)
             check(find(root, "下移收藏") { true } == null && app.reorderBody.isEmpty())
@@ -1502,9 +1583,11 @@ class NavigationSmoke : Instrumentation() {
             hidden("专辑", "日光", "夜风")
             tap("回归目录")
             expect("日光")
-            tap("站点收藏")
+            step = "左滑进入站点收藏"
+            swipeTab(true, "站点收藏")
             expect("加载更多")
-            tap("本地收藏")
+            step = "右滑回到本地收藏原分组"
+            swipeTab(false, "本地收藏")
             expect("查看目录")
             tap("专辑")
             expect("夜风", "本地列表进入专辑")
@@ -1572,10 +1655,12 @@ class NavigationSmoke : Instrumentation() {
             expect("2 项收藏")
             tap("更多操作")
             tap("取消站点收藏")
-            tap("移除")
             expect("专辑")
             expect("日光")
-            check(app.removedSitePaths == listOf("/回归目录") && app.siteFavoritePaths() == remaining)
+            hidden("从站点收藏移除？", "已从站点收藏移除")
+            awaitPlayer("站点父目录只移除一次") {
+                app.removedSitePaths == listOf("/回归目录") && app.siteFavoritePaths() == remaining
+            }
             check(app.reorderBody.isEmpty() && app.localFavoritePaths().intersect(original) == remaining)
             // 4、同一作品在两侧都存在。由详情移除站点收藏后，留在详情并同步爱心，保留本地记录。
             tap("专辑")
@@ -1584,13 +1669,12 @@ class NavigationSmoke : Instrumentation() {
             tap("详情")
             expect("作品详情")
             check(detailHeart("取消收藏").performAction(AccessibilityNodeInfo.ACTION_CLICK))
-            expect("从站点收藏移除？")
-            expect("夜风.mp3")
-            tap("移除")
+            expect("加入站点收藏", "取消后留在详情，立即更新站点操作")
+            hidden("从站点收藏移除？", "已从站点收藏移除")
             detailHeart("收藏")
             step = "详情爱心只移除当前站点作品"
             val track = "/回归目录/专辑/夜风.mp3"
-            check(app.removedSitePaths == listOf("/回归目录", track))
+            awaitPlayer("详情取消不重复请求") { app.removedSitePaths == listOf("/回归目录", track) }
             check(app.siteFavoritePaths() == remaining - track && app.localFavoritePaths().intersect(original) == remaining)
         } finally {
             app.clearFavoriteGroups()

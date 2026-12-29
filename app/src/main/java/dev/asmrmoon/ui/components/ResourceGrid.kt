@@ -150,14 +150,17 @@ internal fun LazyListScope.resources(
 ) {
     if (columns == 1) {
         itemsIndexed(rows, key = { _, row -> row.path }) { index, row ->
-            TrackRow(row, shell, rows, rowModifier.directoryHighlight(row.path == highlight), subtitle(row), cloud, showAuthor, groupIndex = index.takeIf { grouped },
+            val motion = if (cloud) Modifier.animateItem() else Modifier
+            TrackRow(row, shell, rows, rowModifier.then(motion).directoryHighlight(row.path == highlight), subtitle(row), cloud, showAuthor, groupIndex = index.takeIf { grouped },
                 selection = selection, select = onSelect?.let { start -> { start(row) } }, groups = groups,
                 subtitleContent = subtitleContent)
         }
         return
     }
     items((rows.size + columns - 1) / columns, key = { rows[it * columns].path }) { line ->
-        Row(rowModifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        val offline by shell.vm.offline.collectAsStateWithLifecycle()
+        val motion = if (cloud) Modifier.animateItem() else Modifier
+        Row(rowModifier.then(motion).fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             repeat(columns) { column ->
                 val entry = rows.getOrNull(line * columns + column)
                 if (entry == null) Spacer(Modifier.weight(1f)) else {
@@ -190,12 +193,18 @@ internal fun LazyListScope.resources(
                                     placement = if (author) MenuPlacement.LONG_PRESS else MenuPlacement.CORNER)
                             }
                         }
-                        NameText(entry.title, Modifier.fillMaxWidth().padding(top = 5.dp), fontSize = 13.sp, lineHeight = 18.sp,
-                            previewOnHold = selection != null || select == null,
-                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                            color = if (active) colors.primary else colors.onSurface)
+                        val caption = if (subtitleContent == null)
+                            (groups?.label(entry) ?: subtitle(entry))?.takeIf { it.isNotBlank() } else null
+                        val downloaded = entry.path in offline
+                        Spacer(Modifier.height(5.dp))
+                        DownloadLabel(downloaded && caption == null) {
+                            NameText(entry.title, fontSize = 13.sp, lineHeight = 18.sp,
+                                previewOnHold = selection != null || select == null,
+                                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                color = if (active) colors.primary else colors.onSurface)
+                        }
                         if (subtitleContent != null) subtitleContent(entry)
-                        else (groups?.label(entry) ?: subtitle(entry))?.takeIf { it.isNotBlank() }?.let { Label(it) }
+                        else if (caption != null) DownloadLabel(downloaded) { Label(caption) }
                         ResourceMeta(entry, shell, previewOnHold = selection != null || select == null)
                     }
                 }

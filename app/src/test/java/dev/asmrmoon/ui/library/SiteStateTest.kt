@@ -26,6 +26,79 @@ class SiteStateTest {
     private suspend fun SiteState.await() = withTimeout(4_000) { list.first { !it.loading } }
     @After fun close() = server.shutdown()
 
+    /** 单项取消就地更新，不弹窗、不提示成功。请求中连续点击不能变成反向添加。 */
+    @Test fun directRemovalOnlySendsOneRequestForRepeatedTaps() = runBlocking {
+        val site = state()
+        page(7, "/song.mp3")
+        site.load()
+        val row = site.await().entries.single()
+        server.enqueue(MockResponse().setBody("""{"code":200}"""))
+        site.toggle(row, liked = true)
+        assertNull(site.action.value)
+        assertTrue(row.path in site.removing)
+        assertEquals(false, site.membership.value[row.path])
+        site.toggle(row, liked = false)
+        site.toggle(row, liked = true)
+        withTimeout(4000) { site.list.first { it.entries.isEmpty() } }
+        assertNull(site.action.value)
+        assertNull(site.notice.value)
+        assertTrue(site.removing.isEmpty())
+        assertEquals(2, server.requestCount)
+        assertEquals(listOf("/api/favorite/list", "/api/favorite/remove"),
+            List(2) { server.takeRequest().requestUrl?.encodedPath })
+    }
+
+    /** 站点拒绝移除时仍保留原目录、爱心和本地收藏，并给出非阻塞提示。 */
+    @Test fun failedRemovalRestoresHeartAndLeavesBothSourcesUntouched() = runBlocking {
+        var localWrites = 0
+        val site = SiteState(this, SiteFavoriteRepository(api)) { _, _ -> localWrites++ }
+        page(9, "/album")
+        site.load()
+        val before = site.await()
+        val folder = before.entries.single()
+        server.enqueue(MockResponse().setBody("""{"code":403}"""))
+        site.toggle(folder, liked = true, localSaved = true)
+        assertTrue(folder.path in site.removing)
+        withTimeout(4000) { site.notice.first { it != null } }
+        assertNull(site.action.value)
+        assertTrue(site.removing.isEmpty())
+        assertEquals(before, site.list.value)
+        assertEquals(true, site.membership.value[folder.path])
+        assertEquals(0, localWrites)
+    }
+
+    /** 点击时为空心，之后站点查询返回已收藏，也只能补齐本地收藏。 */
+    @Test fun newerSiteStatusNeverTurnsAnAddIntoRemoval() = runBlocking {
+        val writes = mutableListOf<Boolean>()
+        val site = SiteState(this, SiteFavoriteRepository(api)) { _, value -> writes.add(value) }
+        val item = dev.asmrmoon.model.MediaEntry("/a.mp3", dev.asmrmoon.model.MediaType.AUDIO)
+        server.enqueue(MockResponse().setBody("""{"code":200,"data":{"favorited":["/a.mp3"]}}"""))
+        site.toggle(item, liked = false, localSaved = false)
+        withTimeout(4000) { site.action.first { it?.saved == true } }
+        assertTrue(writes.isEmpty())
+        page(1, item.path)
+        site.confirm()
+        withTimeout(4000) { site.list.first { it.pages == 1 } }
+        assertEquals(listOf(true), writes)
+        assertEquals(listOf("/api/favorite/status", "/api/favorite/list"),
+            List(2) { server.takeRequest().requestUrl?.encodedPath })
+    }
+
+    /** 删除分页边界上的作品需从第一页重新取游标，下一页沿用新边界。 */
+    @Test fun removingTheCursorRefreshesBeforePagingAgain() = runBlocking {
+        val site = state()
+        page(7, "/song.mp3", more = true)
+        site.load()
+        val row = site.await().entries.single()
+        server.enqueue(MockResponse().setBody("""{"code":200}"""))
+        page(5, "/new.mp3", more = true)
+        site.toggle(row, liked = true)
+        withTimeout(4000) { site.list.first { it.cursor == 5L } }
+        assertEquals("/new.mp3", site.list.value.entries.single().path)
+        assertEquals(false, site.membership.value[row.path])
+        assertNull(site.notice.value)
+    }
+
     @Test fun refreshFollowsNewCursorsUntilTheOldGroupIsAvailable() = runBlocking {
         val site = state()
         page(1, "/album/song.mp3", true)

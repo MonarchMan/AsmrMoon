@@ -1,6 +1,7 @@
 package dev.asmrmoon.ui.library
 
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.setValue
 import dev.asmrmoon.data.cache.MINUTE
 import dev.asmrmoon.data.remote.SiteError
@@ -22,12 +23,9 @@ data class SiteList(
             entries.size == visible.size && entries.indices.all { entries[it].path == visible[it].path })
 }
 
+/** 只有添加站点收藏需要确认。saved 为空时仍在检查或等待用户重试。 */
 data class SiteAction(val item: MediaEntry, val saved: Boolean? = null,
-    val busy: Boolean = false, val error: String? = null, val localSaved: Boolean? = null,
-    val desired: Boolean? = null) {
-    /** 两处都已收藏才执行移除，部分收藏则补齐另一处。 */
-    val add get() = desired ?: !(saved == true && localSaved != false)
-}
+    val busy: Boolean = false, val error: String? = null, val localSaved: Boolean? = null)
 
 class SiteState(private val scope: CoroutineScope, private val library: SiteFavoriteRepository,
     private val setLocal: suspend (MediaEntry, Boolean) -> Unit) {
@@ -38,9 +36,13 @@ class SiteState(private val scope: CoroutineScope, private val library: SiteFavo
     private var revision = 0L
     private val pending = linkedSetOf<String>()
     private var lookup: Job? = null
+    // 服务器确认前保留真实顺序。列表和详情共用这份临时遮蔽，成功后只移除指定路径。
+    private val removals = mutableStateMapOf<String, Job>()
+    internal val removing get() = removals.toMap().keys
 
     /** 1、合并同一帧出现的行。2、只回填发起请求后未被用户操作过的状态。 */
     fun observe(path: String) {
+        if (path in removals) return
         if (System.currentTimeMillis() - (checked[path]?.time ?: 0L) in 0 until 5 * MINUTE) return
         pending.add(path)
         if (lookup?.isActive == true) return
@@ -66,7 +68,7 @@ class SiteState(private val scope: CoroutineScope, private val library: SiteFavo
         val now = Check(System.currentTimeMillis(), start)
         val next = membership.value.toMutableMap()
         for ((path, value) in values) {
-            if ((checked[path]?.revision ?: 0) > start) continue
+            if (path in removals || (checked[path]?.revision ?: 0) > start) continue
             checked.remove(path)
             checked[path] = now
             next[path] = value
@@ -93,6 +95,7 @@ class SiteState(private val scope: CoroutineScope, private val library: SiteFavo
     internal suspend fun savedPaths(paths: List<String>) = library.savedPaths(paths)
     internal suspend fun ensureFavorite(entry: MediaEntry, exists: Boolean, stillOwner: () -> Boolean) {
         if (!stillOwner()) throw SiteError(401)
+        if (entry.path in removals) throw SiteError(409)
         if (!exists) library.change(entry, true, stillOwner)
         if (!stillOwner()) throw SiteError(401)
         record(entry.path, true)
@@ -112,7 +115,7 @@ class SiteState(private val scope: CoroutineScope, private val library: SiteFavo
     /** 拖动、无障碍操作和详情移动在提交前统一核验用户看到的顺序。 */
     fun move(item: MediaEntry, step: Int, visible: List<MediaEntry>) {
         val before = list.value
-        if (!before.canReorder(visible, author)) return
+        if (removals.isNotEmpty() || !before.canReorder(visible, author)) return
         val i = before.entries.indexOfFirst { it.path == item.path }
         if (i < 0 || step == 0 || i + step !in before.entries.indices) return
         if (before.cursor != null && i + step == before.entries.lastIndex) {
@@ -159,6 +162,9 @@ class SiteState(private val scope: CoroutineScope, private val library: SiteFavo
 
     fun reset() {
         generation++
+        val jobs = removals.toMap().values
+        removals.clear()
+        jobs.forEach { it.cancel() }
         retry = null
         lookup?.cancel()
         pending.clear()
@@ -209,11 +215,51 @@ class SiteState(private val scope: CoroutineScope, private val library: SiteFavo
         }
     }
 
-    fun inspect(item: MediaEntry, knownSaved: Boolean, localSaved: Boolean? = null, desired: Boolean? = null) {
+    /** 按用户点下时的心形和菜单语义执行。后台状态查询晚到不能反转此次操作。 */
+    fun toggle(item: MediaEntry, liked: Boolean, localSaved: Boolean? = null) {
+        if (item.path in removals || action.value != null) return
+        // 两处都收藏时才能同时取消。部分收藏只补齐缺失的一侧。
+        if (liked && localSaved != false) remove(item, localSaved == true) else inspect(item, localSaved)
+    }
+
+    /** 1、同路径只发一次请求。仅更改可见状态，失败时原列表及分组可直接恢复。 */
+    private fun remove(item: MediaEntry, alsoLocal: Boolean) {
+        val path = item.path
+        record(path, false)
+        val job = scope.launch(start = CoroutineStart.LAZY) {
+            var removed = false
+            try {
+                library.change(item, false)
+                ensureActive()
+                removed = true
+                // 2、提交到最新列表，保留并行撤销其他作品的结果。旧游标指向此项时重读原深度。
+                listing?.cancel()
+                retry = null
+                val old = list.value
+                list.value = old.copy(entries = old.entries.filterNot { it.path == path },
+                    loading = false, paging = false)
+                if (old.loading || old.cursor != null && path == old.entries.lastOrNull()?.path) load(true)
+                if (alsoLocal) setLocal(item, false)
+            } catch (e: Exception) {
+                ensureActive()
+                notice.value = if (removed) "站点已取消收藏，本地移除失败" else "取消收藏失败，" + describe(e)
+            } finally {
+                // 3、账号切换已清除旧任务，不能让迟到响应覆盖新账号的爱心状态。
+                if (removals[path] === coroutineContext.job) {
+                    removals.remove(path)
+                    record(path, !removed)
+                }
+            }
+        }
+        removals[path] = job
+        job.start()
+    }
+
+    /** 添加前复查是否已收藏，重试同样只补缺失的来源。 */
+    private fun inspect(item: MediaEntry, localSaved: Boolean?) {
         editing?.cancel()
-        val initial = SiteAction(item, if (knownSaved) true else null, localSaved = localSaved, desired = desired)
+        val initial = SiteAction(item, localSaved = localSaved)
         action.value = initial
-        if (knownSaved) return
         editing = scope.launch {
             try {
                 val saved = library.contains(item.path)
@@ -236,37 +282,26 @@ class SiteState(private val scope: CoroutineScope, private val library: SiteFavo
     fun confirm() {
         val current = action.value ?: return
         if (current.busy) return
-        val saved = current.saved ?: return inspect(current.item, false, current.localSaved, current.desired)
+        val saved = current.saved ?: return inspect(current.item, current.localSaved)
         action.value = current.copy(busy = true)
         editing = scope.launch {
             try {
                 // 先确认站点写入，再更新本地。重试保留同一目标，避免部分成功后反向操作。
-                if (saved != current.add) library.change(current.item, current.add)
+                if (!saved) library.change(current.item, true)
                 ensureActive()
-                record(current.item.path, current.add)
-                if (current.localSaved != null && current.localSaved != current.add) setLocal(current.item, current.add)
+                record(current.item.path, true)
+                if (current.localSaved == false) setLocal(current.item, true)
                 ensureActive()
                 action.value = null
                 val target = if (current.localSaved == null) "站点收藏" else "本地和站点收藏"
-                notice.value = if (current.add) "已加入$target" else "已从${target}移除"
-                if (current.add) {
-                    listing?.cancel()
-                    list.value = list.value.copy(loading = false)
-                    expire()
-                    load(true)
-                }
-                if (!current.add) {
-                    listing?.cancel()
-                    retry = null
-                    val old = list.value
-                    list.value = old.copy(entries = old.entries.filterNot { it.path == current.item.path },
-                        loading = false, paging = false)
-                    // 末项可能就是下一页游标，不能用已删除项继续翻页。
-                    if (old.cursor != null && current.item.path == old.entries.lastOrNull()?.path) load(true)
-                }
+                notice.value = "已加入$target"
+                listing?.cancel()
+                list.value = list.value.copy(loading = false)
+                expire()
+                load(true)
             } catch (e: Exception) {
                 ensureActive()
-                action.value = current.copy(saved = null, desired = current.add, error = describe(e))
+                action.value = current.copy(saved = null, error = describe(e))
             }
         }
     }

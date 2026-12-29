@@ -2,13 +2,15 @@ package dev.asmrmoon.ui.player
 
 import android.os.SystemClock
 import androidx.compose.animation.core.*
-import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitTouchSlopOrCancellation
+import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
@@ -28,12 +30,14 @@ import dev.asmrmoon.ui.components.*
 import dev.asmrmoon.ui.navigation.Shell
 import kotlinx.coroutines.*
 import kotlin.math.abs
+import kotlin.math.sign
 import kotlin.math.tanh
 
 /** 距离、宽度和速度统一使用 dp 和 dp/s。回拉或原地抖动均不触发快速切歌。 */
-internal fun commitMiniSwipe(distance: Float, width: Float, velocity: Float): Boolean =
-    width > 0f && (abs(distance) / width >= .30f ||
-        (abs(distance) >= 18f && abs(velocity) >= 700f && distance * velocity > 0f))
+internal fun commitMiniSwipe(distance: Float, width: Float, velocity: Float): Boolean {
+    if (width <= 0f || abs(velocity) >= 700f && distance * velocity < 0f) return false
+    return abs(distance) / width >= .30f || (abs(distance) >= 18f && abs(velocity) >= 700f)
+}
 
 /** 1、手势以开始时的相邻作品为准，实际位移只作用于内容区，播放服务在松手后才接收切换。 */
 internal class MiniCarousel(val previous: MediaEntry?, val next: MediaEntry?, private val measured: MutableFloatState) {
@@ -47,11 +51,23 @@ internal class MiniCarousel(val previous: MediaEntry?, val next: MediaEntry?, pr
 
     fun neighbor(x: Float) = if (x < 0f) next else previous
 
+    /** 新一轮按下时立即撤销尚未提交的切歌，不等第二次拖动越过触摸阈值。 */
+    fun press(scope: CoroutineScope, player: PlayerState) {
+        if (settling?.isActive == true && !submitted) finish(scope, false, player)
+    }
+
+    /** 按住时保留当前一页。常用距离与手指等速，超过六成宽后连续减速，只有松手动画可以整页滑出。 */
     fun drag(x: Float, density: Float) {
         if (submitted) return
         settling?.cancel()
-        offset = if (neighbor(x) != null) x.coerceIn(-width, width)
-            else 12f * density * tanh(x / (72f * density))
+        val free = width * .6f
+        val stretch = width * .2f
+        offset = when {
+            width <= 0f -> 0f
+            neighbor(x) == null -> 12f * density * tanh(x / (72f * density))
+            abs(x) <= free -> x
+            else -> sign(x) * (free + stretch * tanh((abs(x) - free) / stretch))
+        }
     }
 
     /** 2、松手只提交预览过的路径。控制器回传前保持最后一帧，队列变化或页面销毁时撤销动画。 */
@@ -104,27 +120,34 @@ internal fun Modifier.miniGesture(carousel: MiniCarousel, shell: Shell): Modifie
         }
     }.pointerInput(carousel) {
         val tracker = VelocityTracker()
-        var lastSample = 0L
-        var distance = Offset.Zero
-        var horizontal: Boolean? = null
-        detectDragGestures(onDragStart = {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false)
+            carousel.press(scope, player)
+            // 1、越过阈值前让按钮正常接收点击。方向只锁定一次，位移从按下处计算。
+            val start = awaitTouchSlopOrCancellation(down.id) { change, _ -> change.consume() }
+                ?: return@awaitEachGesture
+            var distance = start.position - down.position
+            val horizontal = abs(distance.x) > abs(distance.y)
             tracker.resetTracking()
-            horizontal = null
-            distance = Offset.Zero
-        }, onDragCancel = { carousel.finish(scope, false, player) }, onDragEnd = {
-            if (horizontal == true) {
-                val velocity = if (SystemClock.uptimeMillis() - lastSample > 80) 0f else tracker.calculateVelocity().x
-                carousel.finish(scope, commitMiniSwipe(distance.x / density, carousel.width / density, velocity / density), player)
-            } else if (distance.y < -36.dp.toPx()) shell.ui.expanded = true
-        }) { change, delta ->
-            if (horizontal == null && delta != Offset.Zero) horizontal = abs(delta.x) > abs(delta.y)
-            change.consume()
-            distance += delta
-            if (horizontal == true) {
-                lastSample = change.uptimeMillis
-                tracker.addPosition(lastSample, change.position)
-                carousel.drag(distance.x, density)
+            tracker.addPosition(down.uptimeMillis, down.position)
+            var lastSample = start.uptimeMillis
+            tracker.addPosition(lastSample, start.position)
+            if (horizontal) carousel.drag(distance.x, density)
+            val released = drag(start.id) { change ->
+                distance += change.position - change.previousPosition
+                change.consume()
+                if (horizontal) {
+                    lastSample = change.uptimeMillis
+                    tracker.addPosition(lastSample, change.position)
+                    carousel.drag(distance.x, density)
+                }
             }
+            // 2、只在正常抬手时看最终距离与速度。长按停住后忽略旧速度，系统取消时一律回弹。
+            if (horizontal) {
+                val velocity = if (SystemClock.uptimeMillis() - lastSample > 80) 0f else tracker.calculateVelocity().x
+                val commit = released && commitMiniSwipe(distance.x / density, carousel.width / density, velocity / density)
+                carousel.finish(scope, commit, player)
+            } else if (released && distance.y < -36.dp.toPx()) shell.ui.expanded = true
         }
     }
 }
