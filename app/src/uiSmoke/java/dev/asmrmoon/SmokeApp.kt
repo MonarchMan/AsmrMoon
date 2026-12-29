@@ -281,6 +281,11 @@ class SmokeApp : MoonApp() {
                     when (path) {
                         hlsSample.path -> hlsSample.metadata()
                         retryPath -> retryMetadata()
+                        // 详情首屏放不下评论入口，返回时才可区分保持阅读位置与重建回顶。
+                        "/测试/作者 #1%/音轨46.wav" -> JSONObject()
+                            .put("raw_url", "https://asmrmoon.com/sample.wav")
+                            .put("readme", (1..18).joinToString("\n") { "独立详情的阅读位置样本 $it" })
+                            .toString()
                         else -> """{"raw_url":"https://asmrmoon.com/sample.${path.substringAfterLast('.')}"}"""
                     }
                 }

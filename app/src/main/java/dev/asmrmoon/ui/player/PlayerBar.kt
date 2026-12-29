@@ -70,6 +70,7 @@ import dev.asmrmoon.ui.components.iconAction
 import dev.asmrmoon.ui.components.textAction
 import dev.asmrmoon.ui.navigation.Panel
 import dev.asmrmoon.ui.navigation.Shell
+import dev.asmrmoon.ui.navigation.dismissPlayer
 import dev.asmrmoon.ui.theme.colors
 import dev.asmrmoon.ui.theme.miniSurface
 import dev.asmrmoon.util.clock
@@ -281,7 +282,7 @@ internal fun FullPlayer(shell: Shell, item: MediaEntry, progress: State<Float>, 
     val activity = androidx.activity.compose.LocalActivity.current as dev.asmrmoon.MoonActivity
     var loading by remember(state.path) { mutableStateOf(false) }
     LaunchedEffect(state.loading) { if (state.loading) delay(300); loading = state.loading }
-    fun close() { shell.ui.expanded = false }
+    fun close() = shell.ui.dismissPlayer()
 
     val density = LocalDensity.current.density
     fun settle(velocity: Float) {

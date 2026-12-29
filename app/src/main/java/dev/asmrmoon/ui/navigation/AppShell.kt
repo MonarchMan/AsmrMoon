@@ -27,6 +27,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -131,7 +132,7 @@ internal class Shell(val vm: MoonViewModel, val nav: NavHostController, val play
     fun ancestor(path: String) {
         // 面包屑只回溯本段真实父目录。标签、搜索、播放器入口及无关目录都是边界。
         val directories = nav.pages().map { entry ->
-            if (entry.savedStateHandle.get<Boolean>(NavigationCoordinator.FILTERED) == true) null
+            if (entry.hasReturnLayers() || entry.savedStateHandle.get<Boolean>(NavigationCoordinator.FILTERED) == true) null
             else when (entry.destination.route) {
                 "root" -> "/".takeIf { home == 1 }
                 "folder/{path}" -> entry.arguments?.getString("path")
@@ -162,14 +163,14 @@ internal class Shell(val vm: MoonViewModel, val nav: NavHostController, val play
         ui.thumbnail = entry
         vm.player.play(entry, if (single) listOf(entry) else rows.filter { it.restriction == null || (it.restriction.reason == "password" && it.path in vm.unlocked.value) },
             fromStart = fromStart, single = single, page = page)
-        ui.expanded = true
+        ui.presentPlayer()
     }
     /** 本地入口仅构建离线队列，失效后也不自动消耗流量。 */
     fun local(entry: MediaEntry, rows: List<MediaEntry>) {
         if (playback.controller == null) { ui.message("正在连接播放服务"); return }
         ui.thumbnail = entry
         vm.player.play(entry, rows, localOnly = true)
-        ui.expanded = true
+        ui.presentPlayer()
     }
     fun toggle() {
         val p = playback.controller ?: return
@@ -185,7 +186,8 @@ internal class Shell(val vm: MoonViewModel, val nav: NavHostController, val play
     }
 }
 
-internal class ShellState(val playerTabs: PagerState, val selectPlayerTab: (Int) -> Unit, val message: (String) -> Unit) {
+internal class ShellState(val playerTabs: PagerState, expandedState: MutableState<Boolean>,
+    val selectPlayerTab: (Int) -> Unit, val message: (String) -> Unit) {
     val navigation = NavigationCoordinator()
     var accessRequest by mutableStateOf<AccessRequest?>(null)
     var relinkRequest by mutableStateOf<MediaEntry?>(null)
@@ -194,7 +196,8 @@ internal class ShellState(val playerTabs: PagerState, val selectPlayerTab: (Int)
     var searchFocused by mutableStateOf(false)
     var selectingResources by mutableStateOf(false)
     var videoBounds by mutableStateOf<android.graphics.Rect?>(null)
-    var expanded by mutableStateOf(false)
+    var expanded by expandedState
+    var playerSource by mutableStateOf<ContentSource?>(null)
     var thumbnail by mutableStateOf<MediaEntry?>(null)
     var panel by mutableStateOf<Panel?>(null)
     var detail by mutableStateOf<DetailSource?>(null)
@@ -238,7 +241,9 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, inboxRequest: B
     val notices = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val playerTabs = rememberPagerState(initialPage = 1) { 2 }
-    val ui = remember { ShellState(playerTabs, { page -> scope.launch { playerTabs.animateScrollToPage(page) } }) { scope.launch {
+    // 展开与重建读取同一个状态。消费通知后不能从异步保存的旧值再次展开播放器。
+    val expandedState = rememberSaveable { mutableStateOf(false) }
+    val ui = remember { ShellState(playerTabs, expandedState, { page -> scope.launch { playerTabs.animateScrollToPage(page) } }) { scope.launch {
         if (notices.currentSnackbarData?.visuals?.message != it) {
             notices.currentSnackbarData?.dismiss()
             notices.showSnackbar(it)
@@ -256,15 +261,17 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, inboxRequest: B
     val audioOnly = preferAudio && (!live.videoReady || live.audioAvailable)
     val playback = rememberVideoPresentation(vm.player, live, current, username,
         visible = full && !audioOnly && playerTabs.currentPage == 1 && !authBusy)
-    var restoreFull by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(playback.controller, expandRequest) {
-        if (playback.controller != null) {
-            if (playback.path != null && (expandRequest || restoreFull)) ui.expanded = true
-            if (expandRequest) consumed()
+        if (playback.controller != null && expandRequest) {
+            if (playback.path != null && ui.share == null) ui.presentPlayer()
+            consumed()
         }
     }
-    LaunchedEffect(ui.expanded, playback.controller) {
-        if (playback.controller != null) restoreFull = ui.expanded
+    LaunchedEffect(playback.controller, playback.path, playback.queue.isEmpty()) {
+        // 清空队列时恢复被通知覆盖的内容，后续新队列不能自行重开旧播放器。
+        if (playback.controller != null && playback.path == null && playback.queue.isEmpty() && ui.expanded) {
+            ui.dismissPlayer()
+        }
     }
     // 仅首次启动选择外部入口的默认上级。热启动收到同一请求时，保留实际浏览中的控制器。
     var tab by rememberSaveable {
@@ -369,6 +376,7 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, inboxRequest: B
     var signedIn by remember { mutableStateOf(username != null) }
     LaunchedEffect(username) {
         ui.accessRequest = null
+        ui.playerSource = null
         if (username == null) {
             if (signedIn) {
                 ui.expanded = false
@@ -399,12 +407,11 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, inboxRequest: B
     val playerOpen = playerMotion.animateFloat({
         if (targetState) tween(320, easing = LinearOutSlowInEasing) else tween(260, easing = FastOutLinearInEasing)
     }, label = "播放器展开") { if (it) 1f else 0f }
-    // 社区与独立消息页共用同一层。打开评论或详情时保留原页，返回时只移走上层。
+    // 社区、详情、讨论各自保留内容。打开讨论时详情仍拥有原请求和滚动容器。
     val community = inbox?.let { if (ui.community) Overlay.Community(it) else Overlay.Inbox(it) }
-    val foreground = ui.share?.let(Overlay::Share)
-        ?: ui.discussion?.let(Overlay::Discussion)
-        ?: ui.detail?.let(Overlay::Detail)
-    val overlay = foreground ?: community
+    val detail = ui.detail?.let(Overlay::Detail)
+    val foreground = ui.share?.let(Overlay::Share) ?: ui.discussion?.let(Overlay::Discussion)
+    val overlay = foreground ?: detail ?: community
     val activity = androidx.activity.compose.LocalActivity.current as dev.asmrmoon.MoonActivity
     val pip by activity.smallWindow
     val visibleVideo = full && playerTabs.currentPage == 1 && ui.actions == null && overlay == null && ui.panel == null && playback.videoReady && !audioOnly
@@ -414,15 +421,30 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, inboxRequest: B
         if (!pip) activity.prepareTaskPreview(current?.title?.takeIf { visibleVideo })
     }
     LaunchedEffect(full, videoItem, audioOnly) { if (!full || !videoItem || audioOnly) ui.fullscreenVideo = false }
-    val communityPages = updateTransition<Overlay?>(community, label = "社区页面")
+    // 通知只改变层级，保持下层的 Compose 实例，收起时仍在原段落和回复位置。
+    val source = ui.playerSource
+    val underCommunity = source?.session?.takeIf { it.user == username }?.let {
+        if (source.community) Overlay.Community(it) else Overlay.Inbox(it)
+    }
+    val underDetail = source?.detail?.let(Overlay::Detail)
+    val underDiscussion = source?.discussion?.let(Overlay::Discussion)
+    val communityPages = updateTransition<Overlay?>(community ?: underCommunity, label = "社区页面")
     val communityDepth by communityPages.animateFloat({ tween(PageMillis, easing = LinearOutSlowInEasing) },
         label = "社区景深") { if (it == null) 0f else 1f }
-    val pages = updateTransition<Overlay?>(foreground, label = "全屏页面")
+    val details = updateTransition<Overlay?>(detail ?: underDetail, label = "独立详情")
+    val detailDepth by details.animateFloat({ tween(PageMillis, easing = LinearOutSlowInEasing) },
+        label = "详情景深") { if (it == null) 0f else 1f }
+    val pages = updateTransition<Overlay?>(foreground ?: underDiscussion, label = "全屏页面")
     val topDepth by pages.animateFloat({ tween(PageMillis, easing = LinearOutSlowInEasing) },
         label = "全屏景深") { if (it == null) 0f else 1f }
-    val depth = maxOf(topDepth, communityDepth)
-    val pageVisible = foreground != null || pages.currentState != null
-    val communityVisible = community != null || communityPages.currentState != null
+    val topVisible = foreground != null || pages.currentState != null && underDiscussion == null
+    val detailVisible = detail != null || details.currentState != null && underDetail == null
+    val pageVisible = topVisible || detailVisible
+    val communityVisible = community != null || communityPages.currentState != null && underCommunity == null
+    val activeTop = if (topVisible) topDepth else 0f
+    val activeDetail = if (detailVisible) detailDepth else 0f
+    val activeCommunity = if (communityVisible) communityDepth else 0f
+    val depth = maxOf(activeTop, activeDetail, activeCommunity)
     // NavHost 使用独立的返回分发器。详情可见或正在退场时，禁止下层目录消费同一次手势。
     val browsing = !full && !playerMotion.currentState && !pageVisible && !communityVisible &&
         ui.actions == null && ui.panel == null
@@ -432,26 +454,34 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, inboxRequest: B
     }
     val browseBack = rememberNavigationEventDispatcherOwner(enabled = browsing)
     BackHandler(browsing && tab != 0 && root) { switch(0) }
-    BackHandler((!full && playerMotion.currentState || foreground == null && pageVisible ||
+    BackHandler((!full && playerMotion.currentState || foreground == null && topVisible || detail == null && detailVisible ||
         community == null && communityVisible) && ui.panel == null) { }
     val playerBack = remember { mutableFloatStateOf(0f) }
     val communityBack = remember { Animatable(0f) }
     val overlayBack = remember { Animatable(0f) }
+    val detailBack = remember { Animatable(0f) }
     val detailDrag = remember { mutableFloatStateOf(0f) }
     val manualBack = androidx.compose.animation.core.animateFloatAsState(detailDrag.floatValue,
         if (detailDrag.floatValue == 0f) tween(150) else androidx.compose.animation.core.snap(), label = "详情返回")
-    LaunchedEffect(foreground, pageVisible) {
-        if (foreground != null || !pageVisible) {
+    LaunchedEffect(detail, detailVisible) {
+        if (detail != null || !detailVisible) {
             detailDrag.floatValue = 0f
-            overlayBack.snapTo(0f)
+            detailBack.snapTo(0f)
         }
     }
+    LaunchedEffect(topVisible) { if (!topVisible) overlayBack.snapTo(0f) }
     LaunchedEffect(communityVisible) { if (!communityVisible) communityBack.snapTo(0f) }
+    // 手势中只降低紧邻上层的遮挡，避免返回讨论时提前露出详情下方的列表。
+    fun detailProgress() = maxOf(detailBack.value, manualBack.value)
+    fun pageCover() = maxOf(detailDepth * (1f - detailProgress()), topDepth * (1f - overlayBack.value))
     val playerGesture = remember { Animatable(0f) }
     val openness = remember(playerOpen) { derivedStateOf { playerOpen.value * (1f - playerGesture.value) } }
     val playerDepth = remember(openness) { derivedStateOf { openness.value * (1f - playerBack.floatValue) } }
+    // 底页、通知来源、播放器、当前前景由下而上排列。被覆盖的页面不开放触摸或读屏操作。
+    fun Modifier.underPlayer(covered: Boolean) = if (!covered) this else zIndex(-2f)
+        .clearAndSetSemantics { }.pageDepth(hideWhenCovered = true, shrink = false) { playerDepth.value }
     val cover = remember(path, playerDepth) { CoverMotion { playerDepth.value } }
-        .takeIf { current?.kind == MediaType.AUDIO && playerTabs.currentPage == 1 && !pip }
+        .takeIf { current?.kind == MediaType.AUDIO && playerTabs.currentPage == 1 && !pip && source == null }
     val window = LocalWindowInfo.current.containerSize
     val wide = window.width > window.height
     val short = isShortLandscape()
@@ -479,8 +509,8 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, inboxRequest: B
     val pageInsets = if (wide || theatre || pip) Modifier else Modifier.windowInsetsPadding(portraitInsets)
     Box(Modifier.fillMaxSize().background(backdrop).clipToBounds()) {
         CompositionLocalProvider(LocalContentColor provides colors.onBackground, LocalCoverMotion provides cover) {
-            Box(Modifier.fillMaxSize().pageDepth(hideWhenCovered = true) {
-                maxOf(communityDepth * (1f - communityBack.value), topDepth * (1f - maxOf(overlayBack.value, manualBack.value)))
+            Box(Modifier.fillMaxSize().zIndex(-3f).pageDepth(hideWhenCovered = true) {
+                maxOf(communityDepth * (1f - communityBack.value), pageCover())
             }.then(if (pageVisible || communityVisible) Modifier.clearAndSetSemantics { } else Modifier)) {
                 Column(Modifier.fillMaxSize().pageDepth(hideWhenCovered = true, shrink = false) { playerDepth.value }
                     .onPlaced { cover?.miniRoot = it }
@@ -570,6 +600,12 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, inboxRequest: B
                         }
                     }
                 }
+            }
+            Box(Modifier.fillMaxSize().zIndex(-1f).pageDepth(hideWhenCovered = true) {
+                if (!full && !playerMotion.currentState) 0f else maxOf(
+                    activeCommunity * (1f - communityBack.value),
+                    activeDetail * (1f - detailProgress()), activeTop * (1f - overlayBack.value))
+            }.then(if (pageVisible || communityVisible) Modifier.clearAndSetSemantics { } else Modifier)) {
                 playerMotion.AnimatedVisibility(visible = { it }, enter = EnterTransition.None, exit = ExitTransition.None) {
                     if (current != null) PlayerTheme {
                         FullPlayer(shell, current, openness, playerBack, audioOnly, theatre || pip,
@@ -580,7 +616,7 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, inboxRequest: B
                     }
                 }
                 if (current != null && cover != null) MovingDisc(current, cover)
-                LayerBackHandler(full && !pageVisible && !communityVisible && !theatre && !pip && ui.panel == null && ui.actions == null, playerGesture) { ui.expanded = false }
+                LayerBackHandler(full && !pageVisible && !communityVisible && !theatre && !pip && ui.panel == null && ui.actions == null, playerGesture, ui::dismissPlayer)
 
                 ui.panel?.let { panel ->
                     if (full) PlayerTheme { PlayerSheet(shell, panel) } else PlayerSheet(shell, panel)
@@ -591,22 +627,28 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, inboxRequest: B
                 ui.community = false
                 ui.inbox = false
             }
-            if (communityVisible) Box(Modifier.fillMaxSize().pageDepth(hideWhenCovered = true) {
-                topDepth * (1f - maxOf(overlayBack.value, manualBack.value))
-            }.then(if (pageVisible) Modifier.clearAndSetSemantics { } else Modifier)) {
+            if (communityVisible || underCommunity != null) Box(Modifier.fillMaxSize().underPlayer(!communityVisible)
+                .pageDepth(hideWhenCovered = true, progress = ::pageCover)
+                .then(if (pageVisible) Modifier.clearAndSetSemantics { } else Modifier)) {
                 communityPages.OverlayLayer(shell, username, community.takeUnless { pageVisible }, pageInsets,
                     contentInsets, detailDrag) { communityBack.value }
             }
+            LayerBackHandler(detail != null && !topVisible && ui.actions == null, detailBack) { ui.detail = null }
+            if (detailVisible || underDetail != null) Box(Modifier.fillMaxSize().underPlayer(!detailVisible).pageDepth(hideWhenCovered = true) {
+                topDepth * (1f - overlayBack.value)
+            }.then(if (topVisible) Modifier.clearAndSetSemantics { } else Modifier)) {
+                details.OverlayLayer(shell, username, detail.takeUnless { topVisible }, pageInsets,
+                    contentInsets, detailDrag, ::detailProgress)
+            }
             LayerBackHandler(foreground != null && ui.actions == null, overlayBack) {
                 when (foreground) {
-                    is Overlay.Detail -> ui.detail = null
                     is Overlay.Share -> ui.share = null
                     is Overlay.Discussion -> ui.discussion = null
                     else -> Unit
                 }
             }
-            pages.OverlayLayer(shell, username, foreground, pageInsets, contentInsets, detailDrag) {
-                maxOf(overlayBack.value, manualBack.value)
+            Box(Modifier.underPlayer(!topVisible && underDiscussion != null)) {
+                pages.OverlayLayer(shell, username, foreground, pageInsets, contentInsets, detailDrag) { overlayBack.value }
             }
             val videoPlayer = playback.controller
             if ((theatre || pip) && videoPlayer != null) {
@@ -652,6 +694,10 @@ private fun Transition<Overlay?>.OverlayLayer(shell: Shell, username: String?, c
                 .windowInsetsPadding(contentInsets).imePadding()
                 .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } }) {
                 OverlayContent(page, shell, username, active = page == current)
+                // 透明或正在退场的页面仍可命中手指，额外挡住露出区域里的次级操作。
+                if (page != current) Spacer(Modifier.matchParentSize().pointerInput(Unit) {
+                    awaitPointerEventScope { while (true) awaitPointerEvent() }
+                })
             }
         }
     }

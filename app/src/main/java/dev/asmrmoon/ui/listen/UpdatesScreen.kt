@@ -8,6 +8,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
@@ -34,8 +35,9 @@ internal fun UpdatesScreen(shell: Shell, category: UpdateCategory) {
     val user by shell.vm.account.username.collectAsStateWithLifecycle()
     val busy by shell.vm.account.authBusy.collectAsStateWithLifecycle()
     val model = shell.vm.updates.page(category, user)
-    key(model) {
-        LaunchedEffect(busy) { if (!busy) model.request() }
+    // 页面恢复使用稳定的分类和账号，不把进程内对象的哈希当作保存键。
+    key(category.name, user, model.epoch) {
+        LaunchedEffect(model, busy) { if (!busy) model.request() }
         UpdatesContent(shell, category, model, busy)
     }
 }
@@ -47,12 +49,16 @@ private fun UpdatesContent(shell: Shell, category: UpdateCategory, model: Update
     val loading = busy || model.loading
     val scope = rememberCoroutineScope()
     val unlocked by shell.vm.unlocked.collectAsStateWithLifecycle()
-    var first by remember(day?.date, model.filter) { mutableStateOf<String?>(null) }
+    var filter by rememberSaveable { mutableIntStateOf(model.filter) }
+    // 系统恢复的筛选也要同步给分类缓存，避免重新进入时沿用视频位置却展示全部作品。
+    SideEffect { model.filter = filter }
+    var first by remember(day?.date, filter) { mutableStateOf<String?>(null) }
     val selecting = first != null
-    val preview = day?.previews?.get(model.filter)
+    val preview = day?.previews?.get(filter)
     val rows = preview?.tracks.orEmpty()
     // 日期栏收起后第一可见项会发生变化。多选使用独立位置，退出时复原浏览列表。
-    val browse = remember(day?.date) { LazyListState(model.index, model.offset) }
+    // 加载占位页与当天列表分开保存，避免首帧没有数据时覆盖滚动锚点。更新日改变时回顶。
+    val browse = key(day?.date?.toEpochDay()) { rememberLazyListState(model.index, model.offset) }
     val list = if (!selecting) browse else remember(browse) {
         LazyListState(browse.firstVisibleItemIndex, browse.firstVisibleItemScrollOffset)
     }
@@ -82,13 +88,11 @@ private fun UpdatesContent(shell: Shell, category: UpdateCategory, model: Update
                 LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = 20.dp)) {
                     item("date") {
                         // 恢复时必须首帧即可测量。零高度进场会让 LazyColumn 跳过日期并锚定首位作者。
-                        if (!selecting) {
-                            UpdateHeading(model)
-                        }
+                        if (!selecting) UpdateHeading(day?.date, filter) { filter = it }
                     }
                     model.error?.let { item("error") { RetryHint(it) } }
                     if (rows.isEmpty() && !loading && model.error == null) item("empty") {
-                        Label(when (model.filter) {
+                        Label(when (filter) {
                             1 -> "当天没有更新音频"
                             2 -> "当天没有更新视频"
                             else -> "暂无更新"
@@ -130,12 +134,11 @@ internal fun updateDateLabel(date: LocalDate, today: LocalDate): String = when (
 
 /** 日期仅作说明。宽横屏把筛选并入标题行，日期始终放在行尾。 */
 @Composable
-private fun UpdateHeading(model: UpdatePage) {
-    val date = model.day?.date
+private fun UpdateHeading(date: LocalDate?, filter: Int, select: (Int) -> Unit) {
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val inline = isShortLandscape() && maxWidth >= 480.dp * LocalDensity.current.fontScale
         val picker: @Composable () -> Unit = {
-            SegmentedPicker(listOf("全部", "音频", "视频"), model.filter) { model.filter = it }
+            SegmentedPicker(listOf("全部", "音频", "视频"), filter, onSelect = select)
         }
         Column {
             Row(Modifier.fillMaxWidth().heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {

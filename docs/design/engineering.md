@@ -95,6 +95,22 @@ adb -s "$ANDROID_SERIAL" shell am instrument -w dev.asmrmoon.uitest.test/dev.asm
 
 可在 `am instrument -w` 后加入 `-e stage local-migration` 单独验证 v6 到 v7。测试按已发布的 v6 快照创建临时库，通过 Room 迁移并核对原六张表，再写入本机文件和目录，重开数据库检查关联。
 
+导航变更对照[导航与返回验收矩阵](navigation-checklist.md)选择用例。以下阶段均运行在无网络权限的独立验收包中，使用 `-e stage` 指定单个名称。
+
+| 阶段名 | 核验内容 |
+| --- | --- |
+| `origin`、`navigation-tabs` | 历史的不同入口、底栏主动选来源、切换无关入口和复点回根 |
+| `updates`、`navigation-recreate` | 最近更新、作者、查看更多作者、横竖屏和 Activity 重建后的筛选与滚动位置 |
+| `navigation-predictive` | 在听听 → 历史 → 目录中推进返回至 50%，取消后检查原条目，再次推进并提交，只返回历史 |
+| `navigation-player`、`navigation-detail` | 播放器页签、切歌失效、导入目录，长详情进入讨论后核对评论入口的屏幕位置 |
+| `navigation-overlay` | 通过播放器进作者目录再选根目录，连续两次转发播放通知后退回原阅读位置，队列仍暂停 |
+| `navigation-video` | 静音分享预览退出后恢复队列与断点，展开播放器、全屏视频、切换比例与倍速并逐层关闭 |
+| `navigation-tags`、`favorite-origin` | 标签全集与直达的不同路径、收藏作者名单及筛选 |
+| `navigation-login`、`navigation-downloads` | 登录取消与成功后回原分组、下载设置两种来源 |
+| `navigation-cold`、`navigation-external` | 冷启动资源链接、热启动目录与文件链接、消息通知 |
+
+预测返回用例向实际宿主的返回分发器注入进度，检查前后页面的生命周期与条目身份。系统边缘识别需在正常包另做手势验证。Activity 重建与系统回收进程分开记录。
+
 指定 `-e stage download-recovery` 验证默认网络仍连通时的域名解析故障、待发布文件首次读长、断点追加和暂停保护。指定 `-e stage navigation` 或 `-e stage navigation-list` 分别验证网格和列表中的历史菜单、目录跳转、搜索返回与单条删除。指定 `-e stage history-press` 或 `-e stage history-large` 验证晨光常规字号和月夜 1.6 倍字号下的历史副标题、标签内外按压反馈与作者跳转。
 
 指定 `-e stage download-actions` 检查历史删除保留文件、图标排序与三种下载删除确认。`-e stage 5` 验证社区消息与评论标签的点击与横滑切换、分页失败重试、设置回写和一次返回。`-e stage comments-focus` 验证铃铛进入讨论后的定位、已读和返回。 `-e stage 6` 验证订阅首次检查、权限、分批入队和 Wi-Fi 续传。`-e stage subscription-row` 核对订阅列表的长路径、类型与编辑入口。

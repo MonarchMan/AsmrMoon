@@ -32,6 +32,7 @@ class NavigationSmoke : Instrumentation() {
     private var step = "验证测试环境"
     private var stage: String? = null
     private var inspectSeconds = 0
+    @Volatile private var moon = java.lang.ref.WeakReference<MoonActivity>(null)
 
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
@@ -43,6 +44,7 @@ class NavigationSmoke : Instrumentation() {
     /** 仅指定场景使用隔离的大字号，不改手机系统字号。 */
     override fun callActivityOnCreate(activity: Activity, icicle: Bundle?) {
         super.callActivityOnCreate(activity, icicle)
+        if (activity is MoonActivity) moon = java.lang.ref.WeakReference(activity)
         if (stage in setOf("comments-large", "history-large") && activity is MoonActivity) activity.largeCommentText()
     }
 
@@ -71,9 +73,21 @@ class NavigationSmoke : Instrumentation() {
                 "updates" -> latestUpdates()
                 "listen-press" -> app.withListenPreview { listenPress(app) }
                 "origin" -> navigationOrigin(app)
+                "navigation-predictive" -> predictiveNavigation(app)
+                "navigation-tabs" -> manualTabs(app)
+                "navigation-recreate" -> recreateNavigation()
                 "navigation-external", "navigation-cold" -> externalNavigation(app, stage == "navigation-cold")
                 "navigation-player" -> playerNavigation(app)
                 "navigation-detail" -> detailNavigation(app)
+                "navigation-overlay" -> overlayNavigation(app)
+                "navigation-video" -> {
+                    kotlinx.coroutines.runBlocking {
+                        app.account.restore()
+                        if (app.account.username.value != null) app.account.logout()
+                    }
+                    launchFixture()
+                    exerciseShare()
+                }
                 "navigation-tags" -> tagNavigation(app)
                 "navigation-login" -> loginNavigation(app)
                 "navigation-downloads" -> downloadNavigation()
@@ -515,6 +529,112 @@ class NavigationSmoke : Instrumentation() {
         selectedTab("听听")
     }
 
+    /** 只旋转独立宿主。重建目录页后仍沿原链回到最近更新，不能因根控制器恢复而丢失筛选。 */
+    private fun recreateNavigation() {
+        launchFixture()
+        revealInList("中文")
+        tap("中文")
+        tap("视频")
+        tap("样本作者11")
+        selectedTab("世界")
+        expect("搜索当前目录")
+        val host = checkNotNull(moon.get())
+        var original = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        runOnMainSync {
+            original = host.requestedOrientation
+            host.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+        }
+        try {
+            awaitPlayer("目录切换横屏后保留路径") {
+                host.resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+            }
+            selectedTab("世界")
+            expect("搜索当前目录")
+        } finally {
+            runOnMainSync { host.requestedOrientation = original }
+        }
+        awaitPlayer("目录恢复竖屏") {
+            host.resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT
+        }
+        idle()
+        runOnMainSync { host.recreate() }
+        awaitPlayer("等待重建后的导航宿主接管窗口") {
+            moon.get()?.let { it !== host && it.hasWindowFocus() } == true
+        }
+        expect("搜索当前目录")
+        selectedTab("世界")
+        back("末位短片")
+        selectedTab("视频")
+        selectedTab("听听")
+        back("睡眠定时")
+    }
+
+    /** 连续跨越两种归属。系统预览的上一页必须正好是点进来的历史，不能只检查最终标题。 */
+    private fun predictiveNavigation(app: SmokeApp) {
+        app.history.clearRecent()
+        app.history.record("/测试/作者 #1%/合辑/合辑作品.wav")
+        launchFixture()
+        tap("全部 ›")
+        tap("音频")
+        tap("更多操作")
+        tap("所在目录")
+        expect("同级作品")
+        selectedTab("世界")
+        verifyPredictiveNavigation(checkNotNull(moon.get()), verifyCurrent = {
+            expect("同级作品")
+            selectedTab("世界")
+        }, verifyPrevious = {
+            expect("播放历史")
+            selectedTab("我的")
+            selectedTab("音频")
+        }, markStep = { step = it })
+        back("最近播放")
+        selectedTab("听听")
+    }
+
+    /** 点击当前访问链中的来源、无关标签、已高亮标签，分别复原页面、结束临时访问和返回根页。 */
+    private fun manualTabs(app: SmokeApp) {
+        app.history.clearRecent()
+        app.history.record("/测试/作者 #1%/合辑/合辑作品.wav")
+        launchFixture()
+        tap("世界")
+        tap("回归目录")
+        expect("夜风")
+        tap("我的")
+        tap("设置")
+        tap("听听")
+        tap("全部 ›")
+        tap("更多操作")
+        tap("所在目录")
+        expect("同级作品")
+        tap("我的")
+        expect("播放历史")
+        tap("听听")
+        expect("最近播放")
+        tap("作者 #1%")
+        expect("音轨1")
+        tap("我的")
+        expect("网格视图")
+        tap("听听")
+        expect("最近播放")
+        tap("世界")
+        expect("夜风")
+        tap("听听")
+        tap("全部 ›")
+        expect("播放历史")
+        // 已选中的 Role.Tab 可能不向无障碍框架暴露重复点击动作，用真实触摸验证复点回根。
+        step = "复点当前高亮的我的入口"
+        val selected = Rect()
+        awaitNode("我的") { it.isSelected }.getBoundsInScreen(selected)
+        check(automation.rootInActiveWindow?.packageName?.toString() == targetContext.packageName)
+        val tap = automation.executeShellCommand("input tap ${selected.centerX()} ${selected.centerY()}")
+        android.os.ParcelFileDescriptor.AutoCloseInputStream(tap).use { it.readBytes() }
+        idle()
+        expect("我的歌单")
+        back("最近播放")
+        selectedTab("听听")
+    }
+
     /** 同一历史页来自两个不同入口。验证系统返回、标题返回和主动切换各自独立。 */
     private fun navigationOrigin(app: SmokeApp) {
         app.history.record("/测试/作者 #1%/合辑/来源样本.wav")
@@ -584,6 +704,74 @@ class NavigationSmoke : Instrumentation() {
         back("搜索作品或作者")
     }
 
+    /** 从世界根页进入播放与目录，选择路径中的根目录不能跨过播放器。播放通知收起后仍回原详情。 */
+    private fun overlayNavigation(app: SmokeApp) {
+        val track = "/测试/作者 #1%/音轨46.wav"
+        app.history.clearRecent()
+        app.history.record(track)
+        launchFixture()
+        withController { player ->
+            runOnMainSync { player.pause(); player.setMediaItem(queueItem(track)) }
+            awaitPlayer("准备暂停的播放通知样本") { player.currentMediaItem?.mediaId == track }
+            tap("世界")
+            expect("搜索作品或作者")
+            tap("音轨46")
+            tap("作者 #1% ›")
+            expect("音轨45")
+            tap("路径层级")
+            tap("根目录")
+            expect("搜索作品或作者", "路径不能跨过播放层")
+            back("音轨45")
+            back("收起播放器")
+            back("搜索作品或作者")
+            tap("听听")
+            tap("全部 ›")
+            tap("更多操作")
+            tap("详情")
+            expect("作者主页 · 作者 #1% ›")
+            expect("独立详情的阅读位置样本 1")
+            revealInList("评论区")
+            val origin = Rect()
+            awaitNode("评论区") { true }.getBoundsInScreen(origin)
+            repeat(2) { openPlayerNotification() }
+            back("评论区")
+            val restored = Rect()
+            awaitNode("评论区") { true }.getBoundsInScreen(restored)
+            step = "收起通知播放器后恢复原详情阅读位置"
+            check(kotlin.math.abs(origin.top - restored.top) <= 2)
+            tap("评论区")
+            tap("热门")
+            selectedTab("热门")
+            openPlayerNotification()
+            tap("收起播放器")
+            selectedTab("热门")
+            back("评论区")
+            back("播放历史")
+            selectedTab("我的")
+            awaitPlayer("重复播放通知不改变媒体或暂停意图") {
+                player.currentMediaItem?.mediaId == track && !player.playWhenReady
+            }
+        }
+    }
+
+    /** 重复通知前后画面相同，必须等系统真正转发到原宿主，再核对播放器是否可见。 */
+    private fun openPlayerNotification() {
+        val host = checkNotNull(moon.get())
+        var received = false
+        val listener = androidx.core.util.Consumer<Intent> { if (it.action == MainActivity.SHOW_PLAYER) received = true }
+        runOnMainSync { host.addOnNewIntentListener(listener) }
+        try {
+            targetContext.startActivity(Intent(targetContext, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                .setAction(MainActivity.SHOW_PLAYER))
+            awaitPlayer("等待播放通知到达原宿主") { received && host.hasWindowFocus() }
+            waitForIdleSync()
+            expect("收起播放器", "播放通知应显示在详情上方")
+        } finally {
+            runOnMainSync { host.removeOnNewIntentListener(listener) }
+        }
+    }
+
     /** 从历史中的独立详情进入作者、评论后均先回详情，离开播放器期间切歌不再弹出旧播放器。 */
     private fun detailNavigation(app: SmokeApp) {
         app.history.clearRecent()
@@ -597,10 +785,19 @@ class NavigationSmoke : Instrumentation() {
         tap("作者主页 · 作者 #1% ›")
         expect("音轨45")
         back("作者主页 · 作者 #1% ›")
+        expect("独立详情的阅读位置样本 1")
         revealInList("评论区")
+        step = "确认详情已滚过作者入口"
+        check(find(checkNotNull(automation.rootInActiveWindow), "作者主页 · 作者 #1% ›") { true } == null)
+        val before = Rect()
+        awaitNode("评论区") { true }.getBoundsInScreen(before)
         tap("评论区")
         expect("最新")
         back("作品详情")
+        step = "评论返回后详情保持滚动位置"
+        val after = Rect()
+        awaitNode("评论区") { true }.getBoundsInScreen(after)
+        check(kotlin.math.abs(before.top - after.top) <= 2)
         back("播放历史")
         selectedTab("我的")
         withController { player ->
