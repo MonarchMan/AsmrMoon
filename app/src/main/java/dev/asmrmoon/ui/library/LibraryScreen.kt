@@ -20,6 +20,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.compose.currentStateAsState
+import androidx.navigation.compose.currentBackStackEntryAsState
 import dev.asmrmoon.model.MediaEntry
 import dev.asmrmoon.model.isDeviceId
 import dev.asmrmoon.ui.components.Label
@@ -58,6 +59,9 @@ private class LibraryPane(val ordering: Boolean, val header: @Composable () -> U
 /** 只有从作者行进入作品才增加一层返回。接口允许作者名为空，不能只用名字判断来源。 */
 private enum class FavoriteView { WORKS, AUTHORS, AUTHOR_WORKS }
 
+/** 只记录登录后的目标标签，不传递用户身份或凭据。 */
+internal const val SITE_AFTER_LOGIN = "siteFavoritesAfterLogin"
+
 /** 用外壳实际分配的宽度分列，横屏开孔和分屏都会缩小这个宽度。 */
 @Composable
 internal fun LibraryScreen(shell: Shell, type: String, favorites: List<MediaEntry>?, initialGroup: String? = null) {
@@ -93,15 +97,24 @@ private fun FavoritePages(shell: Shell, type: String, favorites: List<MediaEntry
     val scope = rememberCoroutineScope()
     val focus = LocalFocusManager.current
     val user by shell.vm.account.username.collectAsStateWithLifecycle()
+    val owner = LocalLifecycleOwner.current
+    val currentEntry by shell.nav.currentBackStackEntryAsState()
+    // 1、返回动画中多个收藏页可同时存在。只消费当前条目的结果，后续旋转或切换账号不会再跳转。
+    LaunchedEffect(currentEntry, user) {
+        val entry = currentEntry ?: return@LaunchedEffect
+        if (entry === owner && user != null && entry.savedStateHandle.remove<Boolean>(SITE_AFTER_LOGIN) == true) {
+            pager.requestScrollToPage(1)
+        }
+    }
     val active = pager.settledPage
     val local = libraryPane(shell, "local", favorites, width, active == 0, initialGroup)
     val site = key(user) { libraryPane(shell, "site", emptyList(), width, active == 1) }
     val current = if (active == 0) local else site
-    // 不根据登录状态的初次恢复主动导航。只有完成一次横滑才检查游客身份。
+    // 2、游客横滑先恢复原标签再去登录，取消登录无需再次导航。
     LaunchedEffect(pager) {
         snapshotFlow { pager.settledPage }.drop(1).collect { page ->
             focus.clearFocus()
-            if (page == 1 && shell.vm.account.username.value == null) {
+            if (page == 1 && shell.nav.currentBackStackEntry === owner && shell.vm.account.username.value == null) {
                 pager.requestScrollToPage(0)
                 shell.account(true)
             }

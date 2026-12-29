@@ -27,10 +27,12 @@ import kotlinx.coroutines.CancellationException
 
 private const val TAB_REQUEST = "downloadTabRequest"
 
-/** 设置与本地下载同属「我的」。复用栈内的下载首页，避免从下载设置返回时反复压栈。 */
+/** 从下载首页进入设置时只退一步，其他入口保留设置和来源页。不要跨过中间条目复用更早的下载页。 */
 internal fun Shell.showDownloadTab(tasks: Boolean) {
-    if (!nav.popBackStack("downloads", inclusive = false)) nav.navigate("downloads") { launchSingleTop = true }
-    nav.currentBackStackEntry?.savedStateHandle?.set(TAB_REQUEST, if (tasks) 1 else 0)
+    if (nav.currentDestination?.route != "downloadSettings") return
+    if (nav.previousBackStackEntry?.destination?.route == "downloads") back() else mine("downloads")
+    nav.currentBackStackEntry?.takeIf { it.destination.route == "downloads" }
+        ?.savedStateHandle?.set(TAB_REQUEST, if (tasks) 1 else 0)
 }
 
 /** 目录只显示直接子项，音频与视频筛选可跨层检索。进入子目录时保留上级滚动位置。 */

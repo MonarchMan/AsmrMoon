@@ -266,7 +266,14 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, inboxRequest: B
     LaunchedEffect(ui.expanded, playback.controller) {
         if (playback.controller != null) restoreFull = ui.expanded
     }
-    var tab by rememberSaveable { mutableIntStateOf(0) }
+    // 仅首次启动选择外部入口的默认上级。热启动收到同一请求时，保留实际浏览中的控制器。
+    var tab by rememberSaveable {
+        mutableIntStateOf(when {
+            inboxRequest -> 2
+            vm.link.value?.item != null -> 1
+            else -> 0
+        })
+    }
     // 消息页被讨论或详情覆盖时保留状态。关闭消息页或切换账号即释放原会话。
     val inbox = if (ui.inbox || ui.community) username?.let { user ->
         remember(user) { ui.session?.takeIf { it.user == user } ?: InboxSession(user) }
@@ -274,16 +281,18 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, inboxRequest: B
     SideEffect { ui.session = inbox }
     LaunchedEffect(inboxRequest, authBusy, username) {
         if (inboxRequest && !authBusy) {
-            tab = 2
-            ui.share = null
-            ui.expanded = false
-            ui.panel = null
-            ui.detail = null
-            ui.discussion = null
-            // 从系统提醒再次进入时有新消息，主动刷新。普通返回不触发这个分支。
-            inbox?.pages?.refresh()
-            if (ui.community) inbox?.requestInbox = true else ui.inbox = username != null
             if (username == null) ui.message("请先登录后查看消息")
+            else {
+                ui.share = null
+                ui.actions = null
+                ui.panel = null
+                ui.detail = null
+                ui.discussion = null
+                ui.fullscreenVideo = false
+                // 从系统提醒再次进入时有新消息，主动刷新。普通返回不触发这个分支。
+                inbox?.pages?.refresh()
+                if (ui.community) inbox?.requestInbox = true else ui.inbox = true
+            }
             consumed()
         }
     }
@@ -337,23 +346,22 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, inboxRequest: B
             vm.link.compareAndSet(request, null)
             return@LaunchedEffect
         }
-        if (request.share == null && tab != 1) { tab = 1; return@LaunchedEffect }
-        vm.link.compareAndSet(request, null)
+        if (!vm.link.compareAndSet(request, null)) return@LaunchedEffect
+        focus.clearFocus()
         ui.actions = null
         ui.share = request.share
-        ui.expanded = false
-        ui.detail = null
+        ui.fullscreenVideo = false
         ui.panel = null
         ui.accessRequest = null
-        ui.discussion = null
-        ui.inbox = false
-        ui.community = false
         if (item == null) return@LaunchedEffect
-        // 直接进入指定讨论，不额外打开目录或详情。退出后回到原来的世界导航栈。
+        // 讨论和详情复用原底页，目录沿用普通站内访问。关闭公开分享仍由分享会话恢复队列。
         if (request.commentId != null) {
             ui.openComments(item.path, request.commentId)
         } else if (item.kind == MediaType.FOLDER) shell.folder(item)
-        else shell.details(item, listOf(item))
+        else {
+            ui.discussion = null
+            shell.details(item, listOf(item))
+        }
     }
     val error by vm.library.site.notice.collectAsStateWithLifecycle()
     LaunchedEffect(error) { error?.let { ui.message(it); vm.library.site.notice.value = null } }
@@ -365,7 +373,14 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, inboxRequest: B
             if (signedIn) {
                 ui.expanded = false
                 ui.panel = null
-                controllers.forEach { it.popBackStack("root", false) }
+                // 退出账号同时清除根条目暂存的详情和消息会话，不能在下次登录后自动恢复。
+                ui.actions = null
+                ui.share = null
+                ui.session = null
+                controllers.forEach {
+                    it.retainPages(1)
+                    it.currentBackStackEntry?.forgetLayers()
+                }
                 tab = 2
                 ui.discussion = null
                 vm.account.authNotice.value?.message?.let(ui.message)

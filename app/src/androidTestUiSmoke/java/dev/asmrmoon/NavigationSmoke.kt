@@ -71,9 +71,12 @@ class NavigationSmoke : Instrumentation() {
                 "updates" -> latestUpdates()
                 "listen-press" -> app.withListenPreview { listenPress(app) }
                 "origin" -> navigationOrigin(app)
+                "navigation-external", "navigation-cold" -> externalNavigation(app, stage == "navigation-cold")
                 "navigation-player" -> playerNavigation(app)
                 "navigation-detail" -> detailNavigation(app)
                 "navigation-tags" -> tagNavigation(app)
+                "navigation-login" -> loginNavigation(app)
+                "navigation-downloads" -> downloadNavigation()
                 "favorite-origin" -> favoriteOrigin(app)
                 "navigation", "navigation-list" -> directoryNavigation(app, stage == "navigation-list")
                 "history-press", "history-large" -> historyPress(app, stage == "history-large")
@@ -471,6 +474,45 @@ class NavigationSmoke : Instrumentation() {
         step = "底栏选中$label"
         awaitNode(label) { it.isSelected }
         idle()
+    }
+
+    /** 只向独立包发送明确的 Activity 请求。冷启动有对应的默认根，热启动必须保留上一页。 */
+    private fun externalNavigation(app: SmokeApp, cold: Boolean) {
+        fun open(url: String? = null) {
+            val intent = Intent(targetContext, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            if (url == null) intent.action = MainActivity.SHOW_INBOX
+            else { intent.action = Intent.ACTION_VIEW; intent.data = url.toUri() }
+            targetContext.startActivity(intent)
+            idle()
+        }
+        val directory = "https://asmrmoon.com/%E5%9B%9E%E5%BD%92%E7%9B%AE%E5%BD%95"
+        if (cold) {
+            open(directory)
+            expect("细雨")
+            back("搜索作品或作者")
+            selectedTab("世界")
+            return
+        }
+        kotlinx.coroutines.runBlocking { app.account.login("fixture", "fixture", "") }
+        launchFixture()
+        tap("我的")
+        tap("设置")
+        expect("网格视图")
+        open(directory)
+        expect("细雨")
+        selectedTab("世界")
+        back("网格视图")
+        selectedTab("我的")
+        open("$directory/track.wav")
+        expect("作品详情")
+        back("网格视图")
+        tap("听听")
+        expect("睡眠定时")
+        open()
+        expect("系统通知")
+        back("睡眠定时")
+        selectedTab("听听")
     }
 
     /** 同一历史页来自两个不同入口。验证系统返回、标题返回和主动切换各自独立。 */
@@ -2085,6 +2127,81 @@ class NavigationSmoke : Instrumentation() {
         back("睡眠定时")
         awaitNode("睡眠定时") { it.contentDescription?.toString() == "睡眠定时" }
         exerciseShare()
+    }
+
+    /** 听听直达的收藏分组是唯一路由。登录只能选择原页面的标签，不得新开第二个收藏页。 */
+    private fun loginNavigation(app: SmokeApp) {
+        step = "准备隔离的游客收藏分组"
+        kotlinx.coroutines.runBlocking {
+            app.account.restore()
+            if (app.account.username.value != null) app.account.logout()
+        }
+        app.seedFavoriteGroups()
+        try {
+            launchFixture()
+            revealInList("2 项收藏")
+            tap("回归目录")
+            expect("查看目录")
+            // 1、取消登录后保持原有标签和分组，不重新唤起登录。
+            tap("站点收藏")
+            expect("登录后继续查看站点收藏")
+            back("专辑")
+            selectedTab("本地收藏")
+            expect("查看目录")
+            // 2、仅在独立无网络权限的包内模拟登录。返回站点页时应能加载专属的第二页入口。
+            tap("站点收藏")
+            expect("登录后继续查看站点收藏")
+            step = "模拟登录成功并回传收藏标签"
+            kotlinx.coroutines.runBlocking { app.account.login("fixture", "fixture", "") }
+            selectedTab("站点收藏")
+            expect("加载更多")
+            // 3、主动改回本地后不再消费登录结果。退出子分组后只需再返回一次即回听听。
+            tap("本地收藏")
+            selectedTab("本地收藏")
+            expect("查看目录")
+            tap("专辑")
+            expect("夜风")
+            back("日光")
+            back("2 项收藏")
+            selectedTab("听听")
+        } finally {
+            app.clearFavoriteGroups()
+            kotlinx.coroutines.runBlocking { if (app.account.username.value != null) app.account.logout() }
+        }
+    }
+
+    /** 设置入口保留来路，下载页自身打开设置则复用紧邻的下载页，避免两个页面循环压栈。 */
+    private fun downloadNavigation() {
+        launchFixture()
+        tap("我的")
+        // 1、普通设置下的「已下载」新开下载页，返回依次经过下载设置、普通设置和我的。
+        tap("设置")
+        expect("网格视图")
+        revealInList("下载设置与空间")
+        tap("下载设置与空间")
+        expect("同时下载数量")
+        revealInList("已下载")
+        tap("已下载")
+        expect("搜索本地下载")
+        selectedTab("已下载")
+        back("存储空间")
+        back("数据与存储")
+        back("我的歌单")
+        // 2、从下载页进入「进行中」，先验证标签确实切换，再确认一步就能返回我的。
+        tap("本地下载")
+        // 隔离库没有排队任务，默认已选中的标签没有重复点击动作。
+        selectedTab("已下载")
+        expect("搜索本地下载")
+        tap("下载设置与空间")
+        expect("同时下载数量")
+        revealInList("进行中")
+        tap("进行中")
+        expect("本地下载")
+        step = "下载任务处于选中状态"
+        selectedTab("下载任务 · 0")
+        expect("暂无任务")
+        back("我的歌单")
+        selectedTab("我的")
     }
 
     /** 列表与网格都由作品本身发起多选。点击另一项后数量应增加，确保首选的正是长按项。 */

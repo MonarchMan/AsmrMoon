@@ -40,12 +40,14 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.asmrmoon.R
 import dev.asmrmoon.ui.components.Glyph
 import dev.asmrmoon.ui.components.MoonIconLabel
 import dev.asmrmoon.ui.components.RefreshArea
 import dev.asmrmoon.ui.components.isShortLandscape
+import dev.asmrmoon.ui.library.SITE_AFTER_LOGIN
 import dev.asmrmoon.ui.navigation.Shell
 import dev.asmrmoon.ui.theme.colors
 import kotlinx.coroutines.flow.drop
@@ -162,12 +164,16 @@ internal fun LoginScreen(shell: Shell, site: Boolean) {
         vm.account.authenticate(name, password.text.toString(), if (twoStep) otp else "")
         otp = ""
     }
-    LaunchedEffect(user, busy) {
-        if (user != null && !busy && shell.nav.currentDestination?.route == "login/{target}") {
+    // 1、只允许当前登录条目交付结果，用户已经返回时忽略迟到响应。取消或失败不写标记。
+    val login = LocalLifecycleOwner.current
+    LifecycleResumeEffect(user, busy) {
+        if (user != null && !busy && shell.nav.currentBackStackEntry === login) {
             password.clearText()
+            // 2、只向发起登录的那一页交付一次选择意图。页面内的分组、搜索和位置由原条目保留。
+            if (site) shell.nav.previousBackStackEntry?.savedStateHandle?.set(SITE_AFTER_LOGIN, true)
             shell.back()
-            if (site) shell.nav.navigate("library/site") { launchSingleTop = true }
         }
+        onPauseOrDispose { }
     }
     val shape = RoundedCornerShape(16.dp)
     val fieldColors = OutlinedTextFieldDefaults.colors(
