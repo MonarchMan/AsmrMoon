@@ -72,6 +72,7 @@ import dev.asmrmoon.ui.player.playerStatusBarCoverage
 import androidx.compose.ui.layout.onPlaced
 import dev.asmrmoon.ui.player.rememberVideoPresentation
 import dev.asmrmoon.ui.theme.PlayerTheme
+import dev.asmrmoon.ui.theme.LocalNight
 import dev.asmrmoon.ui.theme.SystemBarAppearance
 import dev.asmrmoon.ui.theme.nightColors
 import dev.asmrmoon.ui.theme.navigationSurface
@@ -507,6 +508,9 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, inboxRequest: B
     val topAndSides = contentInsets.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
     // 播放器底图覆盖整个窗口。普通页面仍在原来的安全区内布局，避免底栏和唱片转场的坐标跳变。
     val pageInsets = if (wide || theatre || pip) Modifier else Modifier.windowInsetsPadding(portraitInsets)
+    // 月夜竖屏把底部安全区交给导航绘制。键盘、多选和独立覆盖页仍由原页面避让。
+    val extendNavigation = showNavigation && LocalNight.current && !wide && !theatre && !pip
+    val baseInsets = if (extendNavigation) Modifier.windowInsetsPadding(portraitInsets.only(WindowInsetsSides.Horizontal)) else pageInsets
     Box(Modifier.fillMaxSize().background(backdrop).clipToBounds()) {
         CompositionLocalProvider(LocalContentColor provides colors.onBackground, LocalCoverMotion provides cover) {
             Box(Modifier.fillMaxSize().zIndex(-3f).pageDepth(hideWhenCovered = true) {
@@ -514,7 +518,7 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, inboxRequest: B
             }.then(if (pageVisible || communityVisible) Modifier.clearAndSetSemantics { } else Modifier)) {
                 Column(Modifier.fillMaxSize().pageDepth(hideWhenCovered = true, shrink = false) { playerDepth.value }
                     .onPlaced { cover?.miniRoot = it }
-                    .then(pageInsets)
+                    .then(baseInsets)
                     .windowInsetsPadding(if (showNavigation) topAndSides else contentInsets)
                     .imePadding().then(if (full) Modifier.clearAndSetSemantics { } else Modifier)) {
                     Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
@@ -593,8 +597,8 @@ internal fun AppShell(vm: MoonViewModel, expandRequest: Boolean, inboxRequest: B
                     // 搜索聚焦早于键盘弹出，失焦也可能早于键盘收起。两者都结束后再恢复播放入口。
                     // 多选自带操作栏，横屏时保留足够的列表高度供滑动和连续勾选。
                     if (showNavigation) {
-                        Column(Modifier.fillMaxWidth().navigationSurface()
-                            .windowInsetsPadding(contentInsets.only(WindowInsetsSides.Bottom)),
+                        val navigationInsets = if (extendNavigation) portraitInsets else contentInsets
+                        Column(Modifier.fillMaxWidth().navigationSurface(navigationInsets.only(WindowInsetsSides.Bottom)),
                             horizontalAlignment = Alignment.CenterHorizontally) {
                             PlaybackNavigation(shell, current?.takeUnless { ui.searchFocused }, selected, short, ::switch)
                         }

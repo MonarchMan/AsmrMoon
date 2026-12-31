@@ -65,12 +65,13 @@ internal val roseTint @Composable get() =
 internal val skyTint @Composable get() =
     if (colors.background.luminance() < .2f) Color(0xff94bfff) else Color(0xff4071bb)
 
-/** 迷你条与底部导航共用的渐变背景，导航图标仍独立处理局部按压。 */
+/** 底部留白沿用导航渐变的末色。先绘制底色再避让手势区，渐变高度仍由迷你条和导航内容决定。 */
 @Composable
-internal fun Modifier.navigationSurface(): Modifier {
+internal fun Modifier.navigationSurface(bottomInset: WindowInsets): Modifier {
     val base = colors.background
     val bottom = if (LocalNight.current) Color(0xff171923) else Color(0xfffbfaff)
-    return background(Brush.verticalGradient(listOf(base, bottom, bottom)))
+    return background(bottom).windowInsetsPadding(bottomInset)
+        .background(Brush.verticalGradient(listOf(base, bottom, bottom)))
 }
 
 /** 仅在迷你条内部模拟磨砂和高光，确保列表滚动时无需采样下层画面。 */

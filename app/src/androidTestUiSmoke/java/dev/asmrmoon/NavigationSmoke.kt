@@ -103,7 +103,7 @@ class NavigationSmoke : Instrumentation() {
                 "favorite-origin" -> favoriteOrigin(app)
                 "navigation", "navigation-list" -> directoryNavigation(app, stage == "navigation-list")
                 "history-press", "history-large" -> historyPress(app, stage == "history-large")
-                "resource-list", "resource-list-large" -> resourceList(app)
+                "resource-list", "resource-list-large", "resource-list-night" -> resourceList(app)
                 "download-actions" -> downloadActions(app)
                 "download-mark" -> downloadMark(app)
                 "download-recovery" -> {
