@@ -40,8 +40,8 @@ private fun Modifier.blockExiting(visible: Boolean) = if (visible) this else
 
 /** 原页头与批量工具栏同步改变高度，始终只保留一个资源列表。 */
 @Composable
-internal fun BrowseChrome(visible: Boolean, content: @Composable ColumnScope.() -> Unit) {
-    AnimatedVisibility(visible, Modifier.blockExiting(visible),
+internal fun BrowseChrome(visible: Boolean, modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+    AnimatedVisibility(visible, modifier.blockExiting(visible),
         enter = expandVertically(tween(240), expandFrom = Alignment.Top) + fadeIn(tween(180)),
         exit = shrinkVertically(tween(240), shrinkTowards = Alignment.Top) + fadeOut(tween(180))) {
         Column(Modifier.fillMaxWidth(), content = content)
@@ -51,7 +51,7 @@ internal fun BrowseChrome(visible: Boolean, content: @Composable ColumnScope.() 
 /** 只滚动数字，读屏始终读出完整的新数量，避免同时播报进场和退场的数字。 */
 @Composable
 internal fun BatchHeader(count: Int, all: Boolean, enabled: Boolean, done: () -> Unit, toggle: () -> Unit) {
-    Row(Modifier.fillMaxWidth().heightIn(min = if (isShortLandscape()) 48.dp else 52.dp),
+    Row(Modifier.fillMaxWidth().padding(horizontal = HeaderInset).heightIn(min = if (isShortLandscape()) 48.dp else 52.dp),
         verticalAlignment = Alignment.CenterVertically) {
         BackChevron(done)
         Row(Modifier.weight(1f).clearAndSetSemantics { contentDescription = "已选 $count" },
@@ -92,6 +92,7 @@ internal fun selectionList(browse: LazyListState, selecting: Boolean) =
 /** 歌单 ID 和作品路径共用选择交互。分页只收窄已有选择，不能自动勾选新条目。 */
 @Composable
 internal fun SelectionFrame(first: String?, paths: Set<String>, processing: Boolean, done: () -> Unit,
+    bodyPadding: PaddingValues = PaddingValues(horizontal = 16.dp),
     actions: @Composable RowScope.(Set<String>, (Set<String>) -> Unit) -> Unit,
     content: @Composable (ResourceSelection?) -> Unit) {
     val selecting = first != null
@@ -109,7 +110,7 @@ internal fun SelectionFrame(first: String?, paths: Set<String>, processing: Bool
             }
             if (processing) LinearProgressIndicator(Modifier.fillMaxWidth())
         }
-        Box(Modifier.weight(1f)) {
+        Box(Modifier.weight(1f).padding(bodyPadding)) {
             content(if (!active) null else ResourceSelection(selected, if (processing || !selecting) emptySet() else paths, progress) { path ->
                 selected = if (path in selected) selected - path else selected + path
             })
@@ -117,7 +118,9 @@ internal fun SelectionFrame(first: String?, paths: Set<String>, processing: Bool
         AnimatedVisibility(selecting, Modifier.blockExiting(selecting),
             enter = expandVertically(tween(240), expandFrom = Alignment.Top) + fadeIn(tween(180)),
             exit = shrinkVertically(tween(240), shrinkTowards = Alignment.Top) + fadeOut(tween(180))) {
-            BatchBar { actions(chosen) { remaining -> if (remaining.isEmpty()) done() else selected = remaining } }
+            Box(Modifier.padding(horizontal = 16.dp)) {
+                BatchBar { actions(chosen) { remaining -> if (remaining.isEmpty()) done() else selected = remaining } }
+            }
         }
     }
 }
@@ -126,6 +129,7 @@ internal fun SelectionFrame(first: String?, paths: Set<String>, processing: Bool
 @Composable
 internal fun BatchFrame(shell: Shell, firstSelection: String?, rows: List<MediaEntry>, unlocked: Set<String>,
     done: () -> Unit, device: Boolean = false, removal: Removal? = null, playlistId: String? = null,
+    bodyPadding: PaddingValues = PaddingValues(horizontal = 16.dp),
     content: @Composable (ResourceSelection?) -> Unit) {
     val selecting = firstSelection != null
     val available = remember(selecting, rows, unlocked) { if (selecting) selectableResources(rows, unlocked) else emptyList() }
@@ -135,7 +139,7 @@ internal fun BatchFrame(shell: Shell, firstSelection: String?, rows: List<MediaE
     val vm = shell.vm
     val owner by vm.account.username.collectAsStateWithLifecycle()
     val processing by vm.batches.busy.collectAsStateWithLifecycle()
-    SelectionFrame(firstSelection, paths, processing, done, actions = { selected, complete ->
+    SelectionFrame(firstSelection, paths, processing, done, bodyPadding, actions = { selected, complete ->
         val chosen = remember(available, selected) { available.filter { it.path in selected } }
         val scope = rememberCoroutineScope()
         var confirm by remember { mutableStateOf<List<MediaEntry>?>(null) }

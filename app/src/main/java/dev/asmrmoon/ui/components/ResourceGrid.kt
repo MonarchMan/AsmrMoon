@@ -143,7 +143,7 @@ internal fun Modifier.resourceTarget(path: String, selection: ResourceSelection?
 /** 浏览、搜索与资料库共用长按多选，可用 subtitleContent 在列表和网格中绘制独立的副标题操作。 */
 internal fun LazyListScope.resources(
     rows: List<MediaEntry>, shell: Shell, columns: Int, cloud: Boolean = false, showAuthor: Boolean = true,
-    grouped: Boolean = false, selection: ResourceSelection? = null, onSelect: ((MediaEntry) -> Unit)? = null,
+    grouped: Boolean = false, world: Boolean = false, selection: ResourceSelection? = null, onSelect: ((MediaEntry) -> Unit)? = null,
     rowModifier: Modifier = Modifier, groups: ResourceGroups? = null, highlight: String? = null,
     subtitleContent: (@Composable (MediaEntry) -> Unit)? = null,
     subtitle: (MediaEntry) -> String? = { null },
@@ -153,7 +153,7 @@ internal fun LazyListScope.resources(
             val motion = if (cloud) Modifier.animateItem() else Modifier
             TrackRow(row, shell, rows, rowModifier.then(motion).directoryHighlight(row.path == highlight), subtitle(row), cloud, showAuthor, groupIndex = index.takeIf { grouped },
                 selection = selection, select = onSelect?.let { start -> { start(row) } }, groups = groups,
-                subtitleContent = subtitleContent)
+                subtitleContent = subtitleContent, world = world)
         }
         return
     }

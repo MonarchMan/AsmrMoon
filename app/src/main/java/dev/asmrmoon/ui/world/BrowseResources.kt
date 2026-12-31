@@ -13,6 +13,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import dev.asmrmoon.data.remote.dto.SiteLabel
 import dev.asmrmoon.ui.components.NameText
 import dev.asmrmoon.ui.library.tags
+import dev.asmrmoon.ui.components.HeaderInset
 import dev.asmrmoon.ui.theme.colors
 import androidx.compose.material3.*
 import dev.asmrmoon.ui.components.RefreshArea
@@ -21,6 +22,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Dp
 import dev.asmrmoon.domain.DirectoryOrder
 import dev.asmrmoon.domain.orderDirectory
 import kotlinx.coroutines.Dispatchers
@@ -36,7 +38,7 @@ import dev.asmrmoon.ui.components.RememberGridAnchor
 import dev.asmrmoon.ui.components.RetryHint
 import dev.asmrmoon.ui.components.Section
 import dev.asmrmoon.ui.components.SegmentedPicker
-import dev.asmrmoon.ui.components.columnsFor
+import dev.asmrmoon.ui.components.gridColumns
 import dev.asmrmoon.ui.components.isShortLandscape
 import dev.asmrmoon.ui.components.resources
 import dev.asmrmoon.ui.navigation.Shell
@@ -48,7 +50,7 @@ internal fun BrowseResources(
     shell: Shell, entry: androidx.navigation.NavBackStackEntry, folder: MediaEntry, model: BrowseViewModel, browseList: LazyListState,
     search: Boolean, pending: Boolean, filter: Int, setFilter: (Int) -> Unit,
     order: DirectoryOrder, descending: Boolean, labels: List<SiteLabel>, modifier: Modifier,
-    firstSelection: String?, onSelect: (String) -> Unit, done: () -> Unit, refresh: () -> Unit,
+    firstSelection: String?, showGrid: Boolean, margin: Dp, onSelect: (String) -> Unit, done: () -> Unit, refresh: () -> Unit,
 ) {
     val state = model.state
     val unlocked by shell.vm.unlocked.collectAsStateWithLifecycle()
@@ -106,9 +108,13 @@ internal fun BrowseResources(
     } else null
     CompositionLocalProvider(dev.asmrmoon.ui.components.LocalQueuePage provides page) {
         BoxWithConstraints(modifier) {
-            val columns = if (root) 1 else columnsFor(shell, maxWidth.value.toInt())
+            val width = maxWidth - margin * 2
+            val columns = if (showGrid) gridColumns(width.value.toInt()) else 1
+            // 横幅、播放按钮和筛选栏沿用正文边距，不随目录行尾的「更多」外移。
+            val end = if (root || showGrid || selecting) margin else HeaderInset
+            val header = Modifier.padding(end = margin - end)
             val short = isShortLandscape()
-            val inline = short && maxWidth >= 420.dp * LocalDensity.current.fontScale && filters.isNotEmpty()
+            val inline = short && width >= 420.dp * LocalDensity.current.fontScale && filters.isNotEmpty()
             RememberGridAnchor(browseList, columns, headers, rows.size)
             if (selecting) RememberGridAnchor(list, columns, headers, rows.size)
             val highlight = dev.asmrmoon.ui.components.rememberDirectoryHighlight(
@@ -117,11 +123,11 @@ internal fun BrowseResources(
                     sorted.size == state.entries.size,
                 more = state.hasMore, load = model::load,
             ) { shell.ui.message("当前目录中未找到这条作品") }
-            BatchFrame(shell, firstSelection, rows, unlocked, done) { selection ->
+            BatchFrame(shell, firstSelection, rows, unlocked, done, bodyPadding = PaddingValues(start = margin, end = end)) { selection ->
                 RefreshArea(state.refreshing || pending, refresh) {
                     LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(top = if (short) 4.dp else 12.dp, bottom = 20.dp)) {
-                        if (author) item { BrowseChrome(!selecting) { AuthorHeader(folder) { shell.details(folder, rows) } } }
-                        if (mediaHeader) item { BrowseChrome(!selecting) {
+                        if (author) item { BrowseChrome(!selecting, header) { AuthorHeader(folder) { shell.details(folder, rows) } } }
+                        if (mediaHeader) item { BrowseChrome(!selecting, header) {
                             val picker: @Composable () -> Unit = {
                                 val options = filters.map { listOf("全部", "音频", "视频")[it] }
                                 SegmentedPicker(options, filters.indexOf(filter).coerceAtLeast(0)) { setFilter(filters[it]) }
@@ -137,7 +143,7 @@ internal fun BrowseResources(
                             }
                             if (!inline && filters.isNotEmpty()) picker()
                         } } else if (root && rows.isNotEmpty()) item { BrowseChrome(!selecting) { Section("资源目录") } }
-                        resources(rows, shell, columns, showAuthor = directoryAuthor == null, grouped = root,
+                        resources(rows, shell, columns, showAuthor = directoryAuthor == null, grouped = root, world = true,
                             selection = selection, highlight = highlight, onSelect = ::beginSelection) { row ->
                             if (search) row.path.substringBeforeLast('/') else null
                         }

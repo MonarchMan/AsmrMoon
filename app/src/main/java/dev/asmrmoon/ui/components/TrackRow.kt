@@ -119,7 +119,7 @@ internal fun ResourceMeta(entry: MediaEntry, shell: Shell, previewOnHold: Boolea
 internal fun TrackRow(entry: MediaEntry, shell: Shell, source: List<MediaEntry>, modifier: Modifier = Modifier, subtitle: String? = null,
     cloud: Boolean = false, showAuthor: Boolean = true, groupIndex: Int? = null, previewCount: Int? = null,
     selection: ResourceSelection? = null, select: (() -> Unit)? = null, groups: ResourceGroups? = null,
-    subtitleContent: (@Composable (MediaEntry) -> Unit)? = null) {
+    subtitleContent: (@Composable (MediaEntry) -> Unit)? = null, world: Boolean = false) {
     val folder = entry.kind == MediaType.FOLDER
     val active = selection?.checked?.contains(entry.path) ?: (shell.playback.path == entry.path)
     val author = authorOf(entry)
@@ -132,7 +132,7 @@ internal fun TrackRow(entry: MediaEntry, shell: Shell, source: List<MediaEntry>,
     Row(modifier.fillMaxWidth().then(container)
         .then(if (active) Modifier.background(selectedSurface(if (grouped) colors.surface else colors.background)) else Modifier)
         .resourceTarget(entry.path, selection, select, open)
-        .then(if (grouped) Modifier.padding(start = ResourceListStyle.groupInset, end = 3.dp) else Modifier)
+        .then(if (grouped) Modifier.padding(start = ResourceListStyle.groupInset, end = if (world) 0.dp else 3.dp) else Modifier)
         .heightIn(min = ResourceListStyle.rowHeightFor(coverSize)), verticalAlignment = Alignment.CenterVertically) {
         if (folder && author == null) {
             ResourcePlaceholder(if (grouped) Icons.Rounded.FolderOpen else Icons.Rounded.Folder, size = coverSize)
@@ -175,7 +175,7 @@ internal fun TrackRow(entry: MediaEntry, shell: Shell, source: List<MediaEntry>,
             // 播放标记不参与日期居中。单个按钮保持原位，两个图标只在各自热区内靠拢。
             if (active) Icon(Icons.Rounded.GraphicEq, "当前作品", Modifier.size(ResourceListStyle.action), tint = colors.primary)
             val paired = !inlineDate && !preview && shell.hasFavoriteButton(entry)
-            TrackActions(shell, entry, source, cloud, paired, date.takeUnless { inlineDate || preview })
+            TrackActions(shell, entry, source, cloud, paired, date.takeUnless { inlineDate || preview }, world)
         }
     }
 }
@@ -183,16 +183,23 @@ internal fun TrackRow(entry: MediaEntry, shell: Shell, source: List<MediaEntry>,
 /** 日期占用图标上方的留白，文字自身保留独立的读屏区域。点击日期不会误收藏或展开菜单。 */
 @Composable
 private fun TrackActions(shell: Shell, entry: MediaEntry, source: List<MediaEntry>, cloud: Boolean,
-    paired: Boolean, date: String?) {
+    paired: Boolean, date: String?, world: Boolean) {
     val style = ResourceListStyle
     // 1、日期变宽后会占满按钮上沿，导致系统裁短读屏热区。大字号和单按钮都为日期单独留高。
     val compact = paired && LocalDensity.current.fontScale <= style.compactDateMaxScale
-    val favorite = style.favorite
-    val more = if (paired) style.more else style.button
+    val favorite = if (world) style.directoryFavorite else style.favorite
+    val more = when {
+        world && !paired -> style.button.copy(x = style.rootMenuOffset)
+        world -> style.button
+        paired -> style.more
+        else -> style.button
+    }
     val spacing = if (compact) -style.dateInset else 0.dp
-    Column(horizontalAlignment = Alignment.CenterHorizontally,
+    val alignEnd = world && paired
+    val dateArea = if (alignEnd) Modifier.widthIn(min = style.directoryDateWidth).wrapContentWidth() else Modifier
+    Column(horizontalAlignment = if (alignEnd) Alignment.End else Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(spacing)) {
-        if (date != null) UpdatedDate(date, Modifier.zIndex(1f).padding(top = style.textPadding)
+        if (date != null) UpdatedDate(date, dateArea.zIndex(1f).padding(top = style.textPadding)
             .pointerInput(Unit) { detectTapGestures(onTap = {}) })
         // 2、按钮分别接收点击，日期之外的空白仍能直接操作，竖向滚动交还给列表。
         Row(verticalAlignment = Alignment.CenterVertically) {

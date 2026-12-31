@@ -166,7 +166,7 @@ private fun DownloadsContent(shell: Shell, folder: String, columns: Int, backSta
     }.orEmpty()
     val detailQueue = remember(details) { details.mapNotNull { dev.asmrmoon.util.media(it.path) } }
     Column(Modifier.fillMaxSize()) {
-        if (selecting) Box(Modifier.padding(horizontal = 16.dp)) {
+        if (selecting) {
             BatchHeader(selected.size, choices.isNotEmpty() && selected.containsAll(choicePaths),
                 !busy && choices.isNotEmpty(), ::reset) { toggle(choices) }
         }

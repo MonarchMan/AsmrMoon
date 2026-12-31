@@ -82,7 +82,7 @@ internal fun ListenScreen(shell: Shell, favorites: List<MediaEntry>, explore: ()
     val short = isShortLandscape()
     LaunchedEffect(list) { shell.ui.scrollToTop.collect { list.animateScrollToItem(0) } }
     Column(Modifier.fillMaxSize().pageLight(PageLight.Listen, list).padding(horizontal = 19.dp)) {
-        Header("听听", compact = compact) {
+        Header("听听", back = null, compact = compact) {
             Box(contentAlignment = Alignment.Center) {
                 Box(Modifier.size(40.dp).background(colors.surface.copy(alpha = .76f), CircleShape))
                 CompositionLocalProvider(LocalContentColor provides colors.primary) {

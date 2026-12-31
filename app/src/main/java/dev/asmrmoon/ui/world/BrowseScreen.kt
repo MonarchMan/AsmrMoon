@@ -53,10 +53,12 @@ import dev.asmrmoon.ui.components.isShortLandscape
 import dev.asmrmoon.ui.library.tagPage
 import dev.asmrmoon.ui.library.tags
 import dev.asmrmoon.ui.theme.PageLight
+import dev.asmrmoon.ui.theme.ResourceListStyle
 import dev.asmrmoon.ui.theme.pageLight
 import dev.asmrmoon.ui.theme.LocalNight
 import dev.asmrmoon.ui.components.ResourceMenu
 import dev.asmrmoon.ui.components.Header
+import dev.asmrmoon.ui.components.HeaderInset
 import dev.asmrmoon.ui.navigation.Shell
 import dev.asmrmoon.ui.search.SearchField
 import dev.asmrmoon.ui.theme.colors
@@ -192,10 +194,19 @@ internal fun BrowseScreen(shell: Shell, location: Location, entry: androidx.navi
         }
     }.semantics { dismiss { closeSearch(); true } }
     Box(Modifier.fillMaxSize().onGloballyPositioned { pageLayout = it }.then(dismissOnBlank)) {
-        Column(Modifier.fillMaxSize().then(if (root) Modifier.pageLight(PageLight.World, list) else Modifier)
-            .padding(horizontal = if (root) 19.dp else 16.dp)) {
+        // 返回按钮和标题一起向外移，根页大标题仍和搜索框对齐。正文只让行尾操作靠近边缘。
+        val margin = if (root) 19.dp else 16.dp
+        val rootEnd = margin - ResourceListStyle.rootMenuOffset
+        val header = when {
+            home -> Modifier.padding(start = margin, end = rootEnd)
+            root -> Modifier.padding(end = rootEnd - HeaderInset)
+            else -> Modifier
+        }
+        val grid by shell.vm.settings.grid.collectAsStateWithLifecycle()
+        val showGrid = grid && (!root || search)
+        Column(Modifier.fillMaxSize().then(if (root) Modifier.pageLight(PageLight.World, list) else Modifier)) {
             BrowseChrome(!selecting) {
-                if (!compactSearch(focused)) Header(title, if (home) null else if (expanded) ::closeSearch else shell::back, compact) {
+                if (!compactSearch(focused)) Header(title, if (home) null else if (expanded) ::closeSearch else shell::back, header, compact) {
                     if (root && !expanded && short) RootSearchEntry(Modifier.weight(3f).padding(end = 8.dp), true, openSearch)
                     if (!root) {
                         if (!expanded) Glyph(Icons.Rounded.Search, "搜索当前目录", action = openSearch)
@@ -222,7 +233,7 @@ internal fun BrowseScreen(shell: Shell, location: Location, entry: androidx.navi
                     }
                     if (!root) ResourceMenu(shell, folder, filterEntries(directory.state.entries, directoryFilter), beforeOpen = ::closeSearch)
                 }
-                Column(Modifier.fillMaxWidth().animateContentSize(tween(160))) {
+                Column(Modifier.fillMaxWidth().padding(horizontal = margin).animateContentSize(tween(160))) {
                     if (root && !expanded && !short) RootSearchEntry(Modifier.fillMaxWidth(), false, openSearch)
                     if (expanded) SearchField(field, requester, siteWide, kind, { field = it }, { siteWide = it }, { kind = it },
                         { focused = it }, {
@@ -256,7 +267,7 @@ internal fun BrowseScreen(shell: Shell, location: Location, entry: androidx.navi
                     }
                     BrowseResources(shell, entry, folder, model, list, search, busy || search && state.location != target, filter, ::setFilter,
                         activeSort.field, activeSort.descending, labels, Modifier.fillMaxSize().then(interaction),
-                        firstSelection, onSelect = { path ->
+                        firstSelection, showGrid, margin, onSelect = { path ->
                             focused = false
                             focus.clearFocus()
                             if (search) results.rememberSearch(user, target)
@@ -275,11 +286,11 @@ internal fun BrowseScreen(shell: Shell, location: Location, entry: androidx.navi
                 if (covered && !busy && user != "已保存的账号") key(user) {
                     val words by remember(results, user) { results.history(user) }
                         .collectAsStateWithLifecycle(initialValue = emptyList())
-                    if (words.isNotEmpty()) SearchHistory(words, { word ->
+                    if (words.isNotEmpty()) Box(Modifier.padding(horizontal = margin)) { SearchHistory(words, { word ->
                         field = TextFieldValue(word, TextRange(word.length))
                         focus.clearFocus()
                         results.rememberSearch(user, target.copy(query = word))
-                    }, { results.removeSearch(user, it) })
+                    }, { results.removeSearch(user, it) }) }
                 }
             }
         }

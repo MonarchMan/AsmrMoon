@@ -84,7 +84,7 @@ internal fun LibraryPanel(shell: Shell, label: SiteLabel? = null) {
     val selecting = first != null
     SelectionMode(shell, selecting) { first = null }
     val list = selectionList(androidx.compose.foundation.lazy.rememberLazyListState(), selecting)
-    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+    Column(Modifier.fillMaxSize()) {
         BrowseChrome(!selecting) { Header(label?.title ?: "标签", shell::back) }
         BatchFrame(shell, first, page.rows, unlocked, { first = null }) { selection ->
             RefreshArea(page.loading, { if (!selecting) refresh++ }) {

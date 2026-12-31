@@ -31,6 +31,11 @@ internal object ResourceListStyle {
     val actionInset = 6.dp
     val favorite = button.copy(x = actionInset)
     val more = button.copy(x = -actionInset)
+    // 根目录分组保留完整的 48 dp 点击范围，只将更多图形向外移，与顶栏排序图标对齐。
+    val rootMenuOffset = 12.dp
+    val directoryFavorite = favorite.copy(x = favorite.x + actionInset)
+    // 图标组中心距右边界 42 dp。日期过宽时只向左扩展，避免末位被列表边缘裁掉。
+    val directoryDateWidth = (48.dp - actionInset) * 2
     // 常规字号下日期借用按钮上缘的留白。大字号或只显示一个按钮时，日期独占一行。
     const val compactDateMaxScale = 1.3f
     val dateInset = 10.dp

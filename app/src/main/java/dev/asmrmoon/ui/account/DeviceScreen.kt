@@ -52,10 +52,10 @@ internal fun DeviceScreen(shell: Shell) {
             }) { Text("退出该设备") } },
             dismissButton = { TextButton({ target = null }) { Text("取消") } })
     }
-    Column(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
+    Column(Modifier.fillMaxSize()) {
         Header("登录设备", shell::back)
         RefreshArea(loading, { if (!loading) retry++ }) {
-            LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            LazyColumn(Modifier.fillMaxSize().padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 item {
                     error?.let { RetryHint(it) }
                     if (rows?.isEmpty() == true) Text("暂无设备记录")

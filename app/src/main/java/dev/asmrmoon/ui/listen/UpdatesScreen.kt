@@ -73,7 +73,7 @@ private fun UpdatesContent(shell: Shell, category: UpdateCategory, model: Update
         if (!loading && !selecting) scope.launch { model.request(force = true) }
     }
 
-    Column(Modifier.fillMaxSize().pageLight(PageLight.Listen, list).padding(horizontal = 16.dp)) {
+    Column(Modifier.fillMaxSize().pageLight(PageLight.Listen, list)) {
         BrowseChrome(!selecting) { Header(category.directory, shell::back) }
         BatchFrame(shell, first, rows, unlocked, { first = null }) { selection ->
             RefreshArea(loading, ::refresh) {

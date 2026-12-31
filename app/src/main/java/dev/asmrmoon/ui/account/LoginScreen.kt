@@ -19,6 +19,7 @@ import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import dev.asmrmoon.ui.components.BackChevron
+import dev.asmrmoon.ui.components.HeaderInset
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -103,22 +104,25 @@ private fun LoginIntro(site: Boolean) {
 /** 矮横屏左右分栏，表单始终位于相同的组合位置，旋转或切换键盘不销毁输入框。 */
 @Composable
 private fun LoginLayout(site: Boolean, typing: Boolean, back: () -> Unit, form: @Composable (Boolean) -> Unit) {
-    BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
-        val split = isShortLandscape() && maxWidth >= 576.dp
-        val formWidth = if (split) minOf(440.dp, maxWidth * .60f) else 440.dp
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val bodyWidth = maxWidth - 24.dp
+        val split = isShortLandscape() && bodyWidth >= 576.dp
+        val formWidth = if (split) minOf(440.dp, bodyWidth * .60f) else 440.dp
         Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.Center) {
             if (split) Column(Modifier.weight(1f).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally) {
-                Box(Modifier.align(Alignment.Start)) { BackChevron(back) }
-                Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 12.dp),
+                Box(Modifier.align(Alignment.Start).padding(start = HeaderInset)) { BackChevron(back) }
+                Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(start = 24.dp, end = 12.dp),
                     horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                     LoginIntro(site)
                 }
             }
-            Column(Modifier.widthIn(max = formWidth).fillMaxSize()) {
-                if (!split && !typing) Box(Modifier.fillMaxWidth().heightIn(min = 52.dp), contentAlignment = Alignment.CenterStart) {
+            Column(Modifier.then(if (split) Modifier.width(formWidth + 12.dp) else Modifier).fillMaxSize()) {
+                if (!split && !typing) Box(Modifier.fillMaxWidth().padding(start = HeaderInset).heightIn(min = 52.dp),
+                    contentAlignment = Alignment.CenterStart) {
                     BackChevron(back)
                 }
-                form(split)
+                Box(Modifier.align(Alignment.CenterHorizontally).padding(start = if (split) 0.dp else 12.dp, end = 12.dp)
+                    .widthIn(max = formWidth)) { form(split) }
             }
         }
     }

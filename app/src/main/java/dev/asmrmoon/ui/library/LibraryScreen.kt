@@ -80,7 +80,7 @@ internal fun LibraryScreen(shell: Shell, type: String, favorites: List<MediaEntr
         }
         val width = (maxWidth - 32.dp).value.toInt()
         val typing = compactSearch(shell.ui.searchFocused)
-        Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+        Column(Modifier.fillMaxSize()) {
             if (type == "history") {
                 val history = shell.vm.library.recent.collectAsStateWithLifecycle().value
                 // 本机索引尚未送达时，不展示缺少本机文件的历史和播放队列。
@@ -130,10 +130,12 @@ private fun FavoritePages(shell: Shell, type: String, favorites: List<MediaEntry
     }
     if (!typing && !current.selecting) {
         current.header()
-        MoonTabs(pager, "本地收藏", "站点收藏", enabled = !current.ordering) { page ->
-            focus.clearFocus()
-            if (page == 1 && user == null) shell.account(true)
-            else scope.launch { pager.animateScrollToPage(page, animationSpec = tween(240)) }
+        Box(Modifier.padding(horizontal = 16.dp)) {
+            MoonTabs(pager, "本地收藏", "站点收藏", enabled = !current.ordering) { page ->
+                focus.clearFocus()
+                if (page == 1 && user == null) shell.account(true)
+                else scope.launch { pager.animateScrollToPage(page, animationSpec = tween(240)) }
+            }
         }
     }
     HorizontalPager(pager, Modifier.fillMaxSize(), userScrollEnabled = !current.ordering && !current.selecting) { index ->

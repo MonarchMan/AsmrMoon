@@ -80,7 +80,7 @@ internal fun PlaylistsScreen(shell: Shell) {
     val drag = rememberListReorder(list, keys, sort)
     val handles = if (sort == 0 && query.isBlank()) keys else emptyList()
     SelectionMode(shell, selecting) { first = null }
-    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+    Column(Modifier.fillMaxSize()) {
         BrowseChrome(!selecting && !compactSearch(shell.ui.searchFocused)) {
             Header("我的歌单", shell::back) {
                 PlaylistSort(sort, false) { sort = it }
@@ -231,7 +231,7 @@ internal fun PlaylistScreen(shell: Shell, id: String) {
             } catch (e: Exception) { ensureActive(); shell.ui.message(describe(e)) }
         }
     }
-    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+    Column(Modifier.fillMaxSize()) {
         BrowseChrome(!selecting && !compactSearch(shell.ui.searchFocused)) {
             Header(item?.name ?: "歌单", shell::back) {
                 if (rows.isNotEmpty()) Glyph(Icons.Rounded.PlayArrow, "播放全部") { play(rows.first(), all = true) }

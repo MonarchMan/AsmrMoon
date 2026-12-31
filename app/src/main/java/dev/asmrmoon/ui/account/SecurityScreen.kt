@@ -73,10 +73,10 @@ internal fun SecurityScreen(shell: Shell) {
         catch (e: Exception) { ensureActive(); error = describe(e) }
         finally { busy = false }
     }
-    Column(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
+    Column(Modifier.fillMaxSize()) {
         Header("资料与安全", shell::back)
         RefreshArea(busy, { if (!busy) revision++ }) {
-            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(vertical = 16.dp),
+            Column(Modifier.fillMaxSize().padding(horizontal = 20.dp).verticalScroll(rememberScrollState()).padding(vertical = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 val current = profile
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {

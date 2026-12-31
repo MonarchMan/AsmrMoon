@@ -337,6 +337,10 @@ class NavigationSmoke : Instrumentation() {
         tap("世界")
         expect("回归目录")
         fun bounds(node: AccessibilityNodeInfo) = Rect().also(node::getBoundsInScreen)
+        step = "根目录排序与行尾更多中心对齐"
+        val rootSort = bounds(awaitNode("目录排序") { true })
+        val rootMenu = bounds(awaitNode("更多操作") { true })
+        check(kotlin.math.abs(rootSort.centerX() - rootMenu.centerX()) <= 2)
         tap("回归目录")
         expect("夜风")
         val density = targetContext.resources.displayMetrics.density
@@ -364,8 +368,18 @@ class NavigationSmoke : Instrumentation() {
         val dots = control("更多操作")
         checkResourceLines("细雨", "MP3", 4_194_304L, scale)
         inspectFixture()
-        step = "日期在图标上方居中"
-        val dateCenter = (heart.centerX() + dots.centerX()) / 2
+        step = "顶栏更多与行尾更多中心对齐"
+        val header = bounds(awaitNode("更多操作") { bounds(it).bottom <= row.top })
+        step = "返回与更多在顶栏两侧等距，目录名紧随返回按钮"
+        val back = bounds(awaitNode("返回") { it.isClickable })
+        val title = bounds(awaitNode("回归目录") { bounds(it).bottom <= row.top })
+        check(kotlin.math.abs(row.left - back.left - 14 * density) <= 2)
+        check(kotlin.math.abs(row.right - header.centerX() - 24 * density) <= 2)
+        check(kotlin.math.abs(title.left - back.right) <= 2)
+        step = "检查顶栏与行尾图标中心（顶栏 ${header.centerX()}，行尾 ${dots.centerX()}）"
+        check(kotlin.math.abs(header.centerX() - dots.centerX()) <= 2)
+        step = "日期在图标上方居中，超宽时靠右完整显示"
+        val dateCenter = minOf((heart.centerX() + dots.centerX()) / 2, row.right - date.width() / 2)
         check(kotlin.math.abs(date.centerX() - dateCenter) <= 2)
         step = "1.b、图标中心距与日期下方留白（${(dots.centerX() - heart.centerX()) / density}、${(dots.top - date.bottom) / density} dp）"
         check(kotlin.math.abs(kotlin.math.abs(heart.centerX() - dots.centerX()) - 36 * density) <= 2)

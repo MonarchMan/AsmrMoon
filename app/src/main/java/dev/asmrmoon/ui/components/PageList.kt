@@ -23,12 +23,14 @@ internal fun PageList(shell: Shell, title: String, back: Boolean = false,
     val compact = !back && compactHeader(list).value
     LaunchedEffect(list) { shell.ui.scrollToTop.collect { list.animateScrollToItem(0) } }
     Column(Modifier.fillMaxSize().then(if (light != null) Modifier.pageLight(light, list) else Modifier)
-        .padding(horizontal = if (back) 16.dp else 19.dp)) {
-        if (showHeader && !compactSearch(shell.ui.searchFocused)) Header(title, if (back) onBack else null, compact, actions)
+        .padding(horizontal = if (back) 0.dp else 19.dp)) {
+        if (showHeader && !compactSearch(shell.ui.searchFocused)) Header(title, if (back) onBack else null, compact = compact, actions = actions)
         val body: @Composable () -> Unit = {
             LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = 20.dp), content = content)
         }
-        if (refresh == null) body() else RefreshArea(refreshing, refresh, body)
+        Box(Modifier.padding(horizontal = if (back) 16.dp else 0.dp)) {
+            if (refresh == null) body() else RefreshArea(refreshing, refresh, body)
+        }
     }
 }
 

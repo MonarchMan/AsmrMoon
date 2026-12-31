@@ -70,10 +70,10 @@ internal fun EmailScreen(shell: Shell, reset: Boolean) {
             } finally { busy = false }
         }
     }
-    Column(Modifier.fillMaxSize().padding(horizontal = 20.dp).imePadding(), horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(Modifier.fillMaxSize().imePadding(), horizontalAlignment = Alignment.CenterHorizontally) {
         // 横屏键盘弹起后可能只剩一行输入空间，收起键盘即可恢复顶栏。
         if (!isShortLandscape() || !WindowInsets.isImeVisible) Header(title, shell::back)
-        Column(Modifier.widthIn(max = 440.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 16.dp),
+        Column(Modifier.padding(horizontal = 20.dp).widthIn(max = 440.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             if (!reset) OutlinedTextField(username, { username = it }, Modifier.fillMaxWidth(), label = { Text("用户名") },
                 singleLine = true, enabled = !busy)

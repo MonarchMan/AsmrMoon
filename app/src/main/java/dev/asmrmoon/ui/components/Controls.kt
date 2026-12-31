@@ -34,8 +34,12 @@ internal fun Label(text: String, modifier: Modifier = Modifier, lines: Int = 1) 
         maxLines = lines, overflow = TextOverflow.Ellipsis)
 }
 
+/** 二级页两端采用相同的按钮边距，48 dp 热区已包含图形两侧的留白。 */
+internal val HeaderInset = 2.dp
+
+/** 标题与返回按钮共享起点。一级页由调用方对齐正文，二级页在整页宽度内排布。 */
 @Composable
-internal fun Header(title: String, back: (() -> Unit)? = null, compact: Boolean = false,
+internal fun Header(title: String, back: (() -> Unit)?, modifier: Modifier = Modifier, compact: Boolean = false,
                     actions: @Composable RowScope.() -> Unit = {}) {
     // 短横屏直接使用收起态，避免列表一滚动就改变可见高度。
     val short = isShortLandscape()
@@ -46,7 +50,7 @@ internal fun Header(title: String, back: (() -> Unit)? = null, compact: Boolean 
         else -> 52.dp
     }, label = "标题高度")
     val size by androidx.compose.animation.core.animateFloatAsState(if (large) 32f else 20f, label = "标题字号")
-    Row(Modifier.fillMaxWidth().heightIn(min = height),
+    Row(modifier.fillMaxWidth().padding(horizontal = if (back == null) 0.dp else HeaderInset).heightIn(min = height),
         verticalAlignment = Alignment.CenterVertically) {
         if (back != null) BackChevron(back)
         NameText(title, Modifier.weight(1f), fontSize = size.sp,

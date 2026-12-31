@@ -49,9 +49,11 @@ private fun Exception.hint(): String = when (this) {
 internal fun AttachmentScreen(shell: Shell, parent: String) {
     val owner by shell.vm.account.username.collectAsStateWithLifecycle()
     var preview by rememberSaveable(parent, owner) { mutableStateOf<String?>(null) }
-    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+    Column(Modifier.fillMaxSize()) {
         Header("附件", shell::back)
-        AttachmentBrowser(shell, parent, owner) { preview = it }
+        Box(Modifier.padding(horizontal = 16.dp)) {
+            AttachmentBrowser(shell, parent, owner) { preview = it }
+        }
     }
     preview?.let { AttachmentPreview(shell, it, false) { preview = null } }
 }
@@ -159,18 +161,20 @@ internal fun AttachmentPreview(shell: Shell, path: String, local: Boolean, close
         }
         Dialog(close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
             Surface(Modifier.fillMaxSize()) {
-                Column(Modifier.safeDrawingPadding().padding(horizontal = 16.dp)) {
+                Column(Modifier.safeDrawingPadding()) {
                     Header(path.substringAfterLast('/'), close)
-                    when (val content = data) {
-                        is Preview.Picture -> ZoomPicture(content, path.substringAfterLast('/'))
-                        is Preview.Document -> SelectionContainer {
-                            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 12.dp)) {
-                                if (content.sections.isEmpty()) item { Label("文件内容为空") }
-                                items(content.sections) { Text(it) }
+                    Box(Modifier.padding(horizontal = 16.dp)) {
+                        when (val content = data) {
+                            is Preview.Picture -> ZoomPicture(content, path.substringAfterLast('/'))
+                            is Preview.Document -> SelectionContainer {
+                                LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 12.dp)) {
+                                    if (content.sections.isEmpty()) item { Label("文件内容为空") }
+                                    items(content.sections) { Text(it) }
+                                }
                             }
-                        }
-                        null -> RefreshArea(error == null, { reload++ }) {
-                            LazyColumn(Modifier.fillMaxSize()) { error?.let { item { RetryHint(it) } } }
+                            null -> RefreshArea(error == null, { reload++ }) {
+                                LazyColumn(Modifier.fillMaxSize()) { error?.let { item { RetryHint(it) } } }
+                            }
                         }
                     }
                 }

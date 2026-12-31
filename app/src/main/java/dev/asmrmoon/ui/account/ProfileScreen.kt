@@ -68,7 +68,7 @@ internal fun ProfileScreen(shell: Shell) {
         text = { Text("当前播放将停止。本机收藏、历史和断点会保留。") },
         confirmButton = { TextButton({ confirm = false; vm.account.authenticate("", "", "") }) { Text("退出登录") } },
         dismissButton = { TextButton({ confirm = false }) { Text("取消") } })
-    Column(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
+    Column(Modifier.fillMaxSize()) {
         Header("个人中心", shell::back) { dev.asmrmoon.ui.community.InboxBell(shell) }
         RefreshArea(loading, { refresh++ }) {
             val identity: @Composable () -> Unit = {
@@ -100,7 +100,7 @@ internal fun ProfileScreen(shell: Shell) {
                     Text("退出登录", color = colors.error)
                 }
             }
-            BoxWithConstraints(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+            BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = 20.dp).verticalScroll(rememberScrollState())) {
                 val listening = stats
                 if (isShortLandscape() && maxWidth >= 600.dp && listening != null) {
                     Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(18.dp)) {

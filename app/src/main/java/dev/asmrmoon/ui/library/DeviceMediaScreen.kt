@@ -118,8 +118,8 @@ internal fun DeviceMediaScreen(shell: Shell, entry: androidx.navigation.NavBackS
             dismissButton = { TextButton({ removing = null }) { Text("取消") } })
     }
     // 2、复用资料库的搜索、网格与长按多选，批量操作仅接收当前可见的可读媒体。
-    BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-        val width = maxWidth.value.toInt()
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val width = (maxWidth - 32.dp).value.toInt()
         val columns = columnsFor(shell, width)
         val tracks = remember(items) { items.filter { it.kind != MediaType.FOLDER } }
         RememberGridAnchor(list, columns, 0, items.size)
@@ -137,10 +137,12 @@ internal fun DeviceMediaScreen(shell: Shell, entry: androidx.navigation.NavBackS
                         }
                     }
                 }
-                if (!empty) LibraryFilters(shell, width, false, query,
-                    { query = it; list.requestScrollToItem(0) }, filter, {
-                        filter = it; list.requestScrollToItem(0)
-                    }, null, hint = if (parent == null) "搜索本地媒体" else "搜索此文件夹") {}
+                if (!empty) Box(Modifier.padding(horizontal = 16.dp)) {
+                    LibraryFilters(shell, width, false, query,
+                        { query = it; list.requestScrollToItem(0) }, filter, {
+                            filter = it; list.requestScrollToItem(0)
+                        }, null, hint = if (parent == null) "搜索本地媒体" else "搜索此文件夹") {}
+                }
             }
             BatchFrame(shell, first, tracks, emptySet(), { first = null }, device = true) { selection ->
                 RefreshArea(rows == null || busy, state::refresh) {
