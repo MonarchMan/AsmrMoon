@@ -1,6 +1,5 @@
 package dev.asmrmoon.ui.listen
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.CircleShape
@@ -24,8 +23,6 @@ import dev.asmrmoon.ui.navigation.Shell
 import dev.asmrmoon.ui.theme.PageLight
 import dev.asmrmoon.ui.theme.colors
 import dev.asmrmoon.ui.theme.pageLight
-import dev.asmrmoon.ui.world.BatchFrame
-import dev.asmrmoon.ui.world.BrowseChrome
 import java.time.LocalDate
 import kotlinx.coroutines.launch
 
@@ -59,9 +56,7 @@ private fun UpdatesContent(shell: Shell, category: UpdateCategory, model: Update
     // 日期栏收起后第一可见项会发生变化。多选使用独立位置，退出时复原浏览列表。
     // 加载占位页与当天列表分开保存，避免首帧没有数据时覆盖滚动锚点。更新日改变时回顶。
     val browse = key(day?.date?.toEpochDay()) { rememberLazyListState(model.index, model.offset) }
-    val list = if (!selecting) browse else remember(browse) {
-        LazyListState(browse.firstVisibleItemIndex, browse.firstVisibleItemScrollOffset)
-    }
+    val list = selectionList(browse, selecting)
     DisposableEffect(browse) {
         onDispose {
             if (day?.date == model.day?.date) {
@@ -71,11 +66,7 @@ private fun UpdatesContent(shell: Shell, category: UpdateCategory, model: Update
         }
     }
     LaunchedEffect(list) { shell.ui.scrollToTop.collect { list.animateScrollToItem(0) } }
-    if (selecting) DisposableEffect(shell.ui) {
-        shell.ui.selectingResources = true
-        onDispose { shell.ui.selectingResources = false }
-    }
-    BackHandler(selecting && !shell.ui.expanded && shell.ui.detail == null && shell.ui.panel == null) { first = null }
+    SelectionMode(shell, selecting) { first = null }
 
     fun refresh() {
         if (!loading && !selecting) scope.launch { model.request(force = true) }

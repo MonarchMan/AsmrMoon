@@ -14,11 +14,7 @@ import dev.asmrmoon.data.remote.dto.SiteLabel
 import dev.asmrmoon.data.repository.CatalogRepository
 import dev.asmrmoon.model.MediaEntry
 import dev.asmrmoon.model.MediaType
-import dev.asmrmoon.ui.components.NameText
-import dev.asmrmoon.ui.components.PageList
-import dev.asmrmoon.ui.components.RetryHint
-import dev.asmrmoon.ui.components.describe
-import dev.asmrmoon.ui.components.rowPress
+import dev.asmrmoon.ui.components.*
 import dev.asmrmoon.ui.navigation.Shell
 import kotlinx.coroutines.CancellationException
 
@@ -79,22 +75,41 @@ internal fun tagPage(shell: Shell, id: Long?, refresh: Int): TagPage {
 internal fun LibraryPanel(shell: Shell, label: SiteLabel? = null) {
     var refresh by remember { mutableIntStateOf(0) }
     val page = tagPage(shell, label?.id, refresh)
-    PageList(shell, label?.title ?: "标签", back = true, refreshing = page.loading, refresh = { refresh++ }) {
-        page.error?.let { item { RetryHint(it) } }
-        if (page.labels.isEmpty() && page.rows.isEmpty() && !page.loading && page.error == null) {
-            item { Text(if (label == null) "站点暂无可用标签" else "此标签下暂无作品") }
-        }
-        items(page.labels, key = { it.id }) { tag ->
-            TextButton({ shell.tags(tag) }) { NameText(tag.title) }
-        }
-        items(page.rows, key = { it.path }) { row ->
-            Column(Modifier.fillMaxWidth().rowPress {
-                if (row.kind == MediaType.FOLDER) shell.folder(row) else shell.start(row, page.rows)
-            }.heightIn(min = 48.dp).padding(vertical = 12.dp)) {
-                NameText(row.name)
-                val sec = shell.vm.library.resumeAt(row.path) / 1000
-                Text(if (sec > 0) "续播 · ${sec / 60}分${sec % 60}秒" else row.path.substringBeforeLast('/'),
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
+    val owner by shell.vm.account.username.collectAsStateWithLifecycle()
+    val unlocked by shell.vm.unlocked.collectAsStateWithLifecycle()
+    var first by remember(owner, label?.id) { mutableStateOf<String?>(null) }
+    val selecting = first != null
+    SelectionMode(shell, selecting) { first = null }
+    val list = selectionList(androidx.compose.foundation.lazy.rememberLazyListState(), selecting)
+    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+        BrowseChrome(!selecting) { Header(label?.title ?: "标签", shell::back) }
+        BatchFrame(shell, first, page.rows, unlocked, { first = null }) { selection ->
+            RefreshArea(page.loading, { if (!selecting) refresh++ }) {
+                androidx.compose.foundation.lazy.LazyColumn(Modifier.fillMaxSize(), state = list) {
+                    page.error?.let { item { RetryHint(it) } }
+                    if (page.labels.isEmpty() && page.rows.isEmpty() && !page.loading && page.error == null) {
+                        item { Text(if (label == null) "站点暂无可用标签" else "此标签下暂无作品") }
+                    }
+                    items(page.labels, key = { it.id }) { tag ->
+                        TextButton({ shell.tags(tag) }) { NameText(tag.title) }
+                    }
+                    items(page.rows, key = { it.path }) { row ->
+                        val open = {
+                            if (row.kind == MediaType.FOLDER) shell.folder(row) else shell.start(row, page.rows)
+                        }
+                        Column(Modifier.fillMaxWidth().resourceTarget(row.path, selection, {
+                            shell.access(row) { first = row.path }
+                        }, open).heightIn(min = 48.dp).padding(vertical = 12.dp)) {
+                            Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                                NameText(row.name, Modifier.weight(1f), previewOnHold = selection != null)
+                                selection?.Mark(row.path)
+                            }
+                            val sec = shell.vm.library.resumeAt(row.path) / 1000
+                            Text(if (sec > 0) "续播 · ${sec / 60}分${sec % 60}秒" else row.path.substringBeforeLast('/'),
+                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
+                        }
+                    }
+                }
             }
         }
     }

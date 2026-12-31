@@ -66,6 +66,32 @@ class SmokeApp : MoonApp() {
         manager.remove(id)
         manager.restore(id)
     }
+    /** 只管理独立验收包内的固定歌单样本，复跑时也能从已中断的手势恢复。 */
+    fun playlistFixture(paths: List<String>, test: () -> Unit) = runBlocking {
+        check(packageName == "dev.asmrmoon.uitest")
+        val names = listOf("手势样本", "收录甲", "收录乙")
+        val original = preferences.destination.first()
+        val previous = playlists.items.first().filter { it.name in names }
+        val marked = paths.take(2).map { dev.asmrmoon.model.MediaEntry(it, MediaType.AUDIO) }
+        val liked = localFavoritePaths()
+        marked.forEach { favorites.setFavorite(it, false) }
+        playlists.deleteAll(previous.mapTo(hashSetOf()) { it.id })
+        preferences.setDestination(FavoriteDestination.LOCAL)
+        val ids = names.mapIndexed { i, name -> playlists.create(name, if (i == 0) paths else emptyList()) }
+        try {
+            test()
+            val lists = playlists.items.first().filter { it.id in ids }
+            check(lists.map { it.name } == listOf("收录甲", "收录乙", "手势样本"))
+            check(localFavoritePaths().intersect(paths.take(2).toSet()).isEmpty())
+            check(lists.take(2).all { it.paths == listOf(paths[1], paths[0]) })
+            check(lists.last().paths.take(4) == listOf(paths[1], paths[2], paths[3], paths[0]))
+        } finally {
+            marked.forEach { favorites.setFavorite(it, it.path in liked) }
+            playlists.deleteAll(ids.toSet())
+            preferences.setDestination(original)
+        }
+    }
+
     fun localQueue() = memory.localOnly(samplePath)
     fun source() = memory.opened.local.value[samplePath]
     fun pressure() = playbackPressure.value

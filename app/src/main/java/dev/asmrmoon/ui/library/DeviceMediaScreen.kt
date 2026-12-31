@@ -1,7 +1,6 @@
 package dev.asmrmoon.ui.library
 
 import android.content.ActivityNotFoundException
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
@@ -25,8 +24,6 @@ import dev.asmrmoon.ui.components.*
 import dev.asmrmoon.ui.navigation.Shell
 import dev.asmrmoon.ui.navigation.ShellState
 import dev.asmrmoon.ui.theme.colors
-import dev.asmrmoon.ui.world.BatchFrame
-import dev.asmrmoon.ui.world.BrowseChrome
 import dev.asmrmoon.util.clock
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -70,7 +67,7 @@ internal fun DeviceMediaScreen(shell: Shell, entry: androidx.navigation.NavBackS
     val folders by state.folders.collectAsStateWithLifecycle()
     val busy by state.busy.collectAsStateWithLifecycle()
     val scope = folders?.find { it.id == parent }
-    val list = rememberLazyListState()
+    val browse = rememberLazyListState()
     val focus = LocalFocusManager.current
     var query by rememberSaveable { mutableStateOf("") }
     var filter by rememberSaveable { mutableStateOf(LibraryMedia.ALL) }
@@ -79,6 +76,7 @@ internal fun DeviceMediaScreen(shell: Shell, entry: androidx.navigation.NavBackS
     var menu by remember { mutableStateOf(false) }
     var removing by remember { mutableStateOf<MediaEntry?>(null) }
     val selecting = first != null
+    val list = selectionList(browse, selecting)
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments(), state::importFiles)
     val tree = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree(), state::addFolder)
     fun choose(folder: Boolean) {
@@ -105,11 +103,7 @@ internal fun DeviceMediaScreen(shell: Shell, entry: androidx.navigation.NavBackS
     val constrained = query.isNotBlank() || filter != LibraryMedia.ALL
     SideEffect { entry.savedStateHandle[dev.asmrmoon.ui.navigation.NavigationCoordinator.FILTERED] = constrained }
     LaunchedEffect(list) { shell.ui.scrollToTop.collect { list.animateScrollToItem(0) } }
-    if (selecting) DisposableEffect(shell.ui) {
-        shell.ui.selectingResources = true
-        onDispose { shell.ui.selectingResources = false }
-    }
-    BackHandler(selecting) { first = null }
+    SelectionMode(shell, selecting) { first = null }
     removing?.let { item ->
         val message = when {
             item.kind == MediaType.FOLDER -> "只移除该目录的索引，保留原文件、单独导入的文件和独立添加的子目录。"

@@ -96,4 +96,50 @@ class PlaylistRepositoryTest {
         assertEquals(3, paths.size)
         assertEquals(setOf("/a.mp3", "/b.mp3", "/c.mp3"), paths.toSet())
     }
+
+    /** 旧格式没有时间字段，首次编辑前按旧版名称排序，之后即使改名也不打乱手工顺序。 */
+    @Test fun legacyOrderSurvivesRenameMoveAndReload() = runBlocking {
+        val io = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            val store = PreferenceDataStoreFactory.create(scope = io) { File(folder.root, "legacy.preferences_pb") }
+            store.edit {
+                it[stringPreferencesKey("b")] = """["B","/1.wav","/2.wav"]"""
+                it[stringPreferencesKey("a")] = """["A"]"""
+                it[stringPreferencesKey("old")] = """["我的收藏","/3.wav"]"""
+            }
+            val repo = PlaylistRepository(store)
+            assertEquals(listOf("a", "b", "old"), repo.items.first().map { it.id })
+            repo.rename("a", "Z")
+            repo.moveList("b", "a")
+            repo.move("b", "/2.wav", "/1.wav")
+            val new = repo.create("C")
+            val loaded = PlaylistRepository(store).items.first()
+            assertEquals(listOf("b", "a", "old", new), loaded.map { it.id })
+            assertEquals(listOf("a", "b", "old", new), loaded.sortedBy { it.creationIndex }.map { it.id })
+            assertEquals(listOf("/2.wav", "/1.wav"), loaded.first().paths)
+            assertEquals(listOf("/1.wav", "/2.wav"), loaded.first().added)
+            assertEquals(listOf("/3.wav"), loaded.single { it.id == "old" }.paths)
+        } finally { io.coroutineContext.job.cancelAndJoin() }
+    }
+
+    /** 多目标写入原子提交，重复项保持原位，删除后再加入才更新加入顺序。 */
+    @Test fun multiTargetAndBatchRemoval() = withPlaylist {
+        assertTrue(runCatching { create("我的收藏") }.isFailure)
+        val a = create("A", listOf("/a.wav"))
+        val b = create("B")
+        val both = setOf(a, b)
+        val selection = listOf("/b.wav", "/a.wav", "/b.wav")
+        assertEquals(5, addAll(both, selection, "C"))
+        assertEquals(0, addAll(both, selection))
+        assertEquals(listOf("/a.wav", "/b.wav"), items.first().first().paths)
+        assertEquals(listOf("/b.wav", "/a.wav"), items.first().last().paths)
+        removeAll(a, setOf("/a.wav"))
+        add(a, listOf("/a.wav"))
+        assertEquals(listOf("/b.wav", "/a.wav"), items.first().first().added)
+        assertTrue(runCatching { addAll(both + "missing", listOf("/c.wav"), "D") }.isFailure)
+        assertEquals(3, items.first().size)
+        assertTrue(items.first().none { "/c.wav" in it.paths })
+        deleteAll(both)
+        assertEquals("C", items.first().single().name)
+    }
 }

@@ -41,9 +41,9 @@ internal class PlaylistState(private val app: MoonApp, private val scope: Corout
         if (owner != app.account.username.value) throw CancellationException("账号已变更")
     }
 
-    private fun write(done: (String) -> Unit, action: suspend () -> String) {
+    private fun write(done: (String) -> Unit, success: () -> Unit = {}, action: suspend () -> String) {
         scope.launch {
-            val result = try { withContext(Dispatchers.Default) { action() } }
+            val result = try { withContext(Dispatchers.Default) { action() }.also { success() } }
             catch (e: IllegalArgumentException) { e.message ?: "请检查歌单内容" }
             catch (e: Exception) { ensureActive(); "歌单保存失败，请重试" }
             done(result)
@@ -55,18 +55,13 @@ internal class PlaylistState(private val app: MoonApp, private val scope: Corout
         "已创建歌单"
     }
 
-    fun add(id: String, paths: List<String>, done: (String) -> Unit) = write(done) {
-        val count = store.add(id, paths)
-        if (count == 0) "作品已在歌单中" else "已加入 $count 个作品"
-    }
-
     fun rename(id: String, name: String, done: (String) -> Unit) = write(done) {
         store.rename(id, name)
         "已更新歌单名称"
     }
 
-    fun delete(id: String, done: (String) -> Unit) = write(done) {
-        store.delete(id)
+    fun delete(ids: Set<String>, done: (String) -> Unit, success: () -> Unit) = write(done, success) {
+        store.deleteAll(ids)
         "已删除歌单"
     }
 
@@ -75,8 +70,8 @@ internal class PlaylistState(private val app: MoonApp, private val scope: Corout
         "已从歌单移除"
     }
 
-    fun move(id: String, path: String, target: String, done: (String) -> Unit) = write(done) {
-        store.move(id, path, target)
+    fun move(id: String?, path: String, target: String, done: (String) -> Unit) = write(done) {
+        if (id == null) store.moveList(path, target) else store.move(id, path, target)
         ""
     }
 }

@@ -101,6 +101,7 @@ adb -s "$ANDROID_SERIAL" shell am instrument -w dev.asmrmoon.uitest.test/dev.asm
 
 | 阶段名 | 核验内容 |
 | --- | --- |
+| `playlist-drag` | 按住歌单和作品的更多按钮拖动，切换排序后核对自定义顺序。多选同时加入两张歌单和本地收藏，再验证队列双向调序及暂停状态 |
 | `origin`、`navigation-tabs` | 历史的不同入口、底栏主动选来源、切换无关入口和复点回根 |
 | `updates`、`navigation-recreate` | 最近更新、作者、查看更多作者、横竖屏和 Activity 重建后的筛选与滚动位置 |
 | `navigation-predictive` | 在听听 → 历史 → 目录中推进返回至 50%，取消后检查原条目，再次推进并提交，只返回历史 |

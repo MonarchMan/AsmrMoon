@@ -44,7 +44,7 @@ internal fun ResourceMenu(shell: Shell, item: MediaEntry, rows: List<MediaEntry>
     val files by shell.vm.offline.collectAsStateWithLifecycle()
     val saved = files[item.path]
     var adding by remember(item.path) { mutableStateOf(false) }
-    if (adding) dev.asmrmoon.ui.library.AddToPlaylist(shell, listOf(item.path)) { adding = false }
+    if (adding) dev.asmrmoon.ui.library.AddToPlaylist(shell, listOf(item)) { adding = false }
     var subscribing by remember(item.path) { mutableStateOf(false) }
     if (subscribing) {
         val rules by shell.vm.subscriptions.collectAsStateWithLifecycle()

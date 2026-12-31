@@ -110,7 +110,7 @@ class MoonViewModel(application: android.app.Application) : AndroidViewModel(app
         // stop 可能保留旧的播放意图，退出账号后必须由用户主动恢复播放。
         player.playback.value.controller?.run { pause(); stop() }
     }
-    internal val batches = dev.asmrmoon.ui.world.BatchRequests(app, viewModelScope, library) { account.authBusy.value }
+    internal val batches = dev.asmrmoon.ui.library.BatchRequests(app, viewModelScope, library) { account.authBusy.value }
     internal val catalog = CatalogRepository(app.account)
     private val updatePages = lazy {
         dev.asmrmoon.ui.listen.UpdatesState(

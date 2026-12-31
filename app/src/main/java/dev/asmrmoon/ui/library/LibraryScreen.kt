@@ -23,6 +23,11 @@ import androidx.lifecycle.compose.currentStateAsState
 import androidx.navigation.compose.currentBackStackEntryAsState
 import dev.asmrmoon.model.MediaEntry
 import dev.asmrmoon.model.isDeviceId
+import dev.asmrmoon.ui.components.BatchFrame
+import dev.asmrmoon.ui.components.ResourceSelection
+import dev.asmrmoon.ui.components.SelectionMode
+import dev.asmrmoon.ui.components.selectionList
+import dev.asmrmoon.ui.components.rememberListReorder
 import dev.asmrmoon.ui.components.Label
 import dev.asmrmoon.model.MediaType
 import dev.asmrmoon.ui.components.LibrarySection
@@ -53,7 +58,7 @@ import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 
 /** 标题、排序和系统返回跟随已停稳的一页。每个来源拥有独立列表，横滑只移动正文。 */
-private class LibraryPane(val ordering: Boolean, val header: @Composable () -> Unit,
+private class LibraryPane(val ordering: Boolean, val selecting: Boolean, val header: @Composable () -> Unit,
     val body: @Composable () -> Unit)
 
 /** 只有从作者行进入作品才增加一层返回。接口允许作者名为空，不能只用名字判断来源。 */
@@ -82,7 +87,7 @@ internal fun LibraryScreen(shell: Shell, type: String, favorites: List<MediaEntr
                 }
                 val rows = remember(history, shell.device) { history.mapNotNull(shell::resolve) }
                 val page = libraryPane(shell, type, rows, width, active = true)
-                if (!typing) page.header()
+                if (!typing && !page.selecting) page.header()
                 page.body()
             } else FavoritePages(shell, type, favorites.orEmpty(), width, initialGroup, typing)
         }
@@ -120,7 +125,7 @@ private fun FavoritePages(shell: Shell, type: String, favorites: List<MediaEntry
             }
         }
     }
-    if (!typing) {
+    if (!typing && !current.selecting) {
         current.header()
         MoonTabs(pager, "本地收藏", "站点收藏", enabled = !current.ordering) { page ->
             focus.clearFocus()
@@ -128,7 +133,7 @@ private fun FavoritePages(shell: Shell, type: String, favorites: List<MediaEntry
             else scope.launch { pager.animateScrollToPage(page, animationSpec = tween(240)) }
         }
     }
-    HorizontalPager(pager, Modifier.fillMaxSize(), userScrollEnabled = !current.ordering) { index ->
+    HorizontalPager(pager, Modifier.fillMaxSize(), userScrollEnabled = !current.ordering && !current.selecting) { index ->
         Box(Modifier.fillMaxSize().then(if (index == active) Modifier else Modifier.clearAndSetSemantics { })) {
             if (index == 0) local.body() else site.body()
         }
@@ -247,9 +252,16 @@ private fun libraryPane(shell: Shell, type: String, favorites: List<MediaEntry>,
         online -> site.pages > 0 && (!grouped || folder?.path == path)
         else -> keyword.isBlank()
     }
-    val list = rememberLibraryList(if (online) user else null, selection.takeIf { ready }, paths, 1, columns)
-    val drag = remember(ordering, rows) { FavoriteDrag() }
-    FollowDrag(drag, list)
+    var first by remember(selection, keyword, user) { mutableStateOf<String?>(null) }
+    val selecting = first != null
+    val unlocked by vm.unlocked.collectAsStateWithLifecycle()
+    fun begin(row: MediaEntry) {
+        focus.clearFocus()
+        first = row.path
+    }
+    val browse = rememberLibraryList(if (online) user else null, selection.takeIf { ready }, paths, 1, columns)
+    val list = selectionList(browse, selecting)
+    val drag = rememberListReorder(list, paths, ordering)
     val groups = if (tree != null && grouped) ResourceGroups(tree, ::showGroup) else null
     val opacity = remember { Animatable(1f) }
     var previous by rememberSaveable { mutableStateOf(selection) }
@@ -271,6 +283,7 @@ private fun libraryPane(shell: Shell, type: String, favorites: List<MediaEntry>,
         }
     }
     androidx.activity.compose.BackHandler(active && (ordering || nested || fromAuthor)) { back() }
+    SelectionMode(shell, selecting) { first = null }
     LaunchedEffect(list, active) { if (active) shell.ui.scrollToTop.collect { list.animateScrollToItem(0) } }
     val section = when {
         type == "history" -> LibrarySection.HISTORY
@@ -305,10 +318,10 @@ private fun libraryPane(shell: Shell, type: String, favorites: List<MediaEntry>,
             }
         }
     }
-    val content: @Composable () -> Unit = {
+    val content: @Composable (ResourceSelection?) -> Unit = { selected ->
         LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = 20.dp)) {
             if (online) item {
-                FlowRow(maxItemsInEachRow = if (isShortLandscape()) 3 else 1,
+                if (!selecting) FlowRow(maxItemsInEachRow = if (isShortLandscape()) 3 else 1,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     if (cloud) Row(verticalAlignment = Alignment.CenterVertically) {
@@ -326,7 +339,7 @@ private fun libraryPane(shell: Shell, type: String, favorites: List<MediaEntry>,
                 }
             }
             if (!online) item {
-                LibraryFilters(shell, width, type == "history", query, { query = it }, media, ::select,
+                if (!selecting) LibraryFilters(shell, width, type == "history", query, { query = it }, media, ::select,
                     sort.takeIf { type != "history" && favorites.size > 1 }) { sort = it }
             }
             if (cloud && authors) {
@@ -345,13 +358,13 @@ private fun libraryPane(shell: Shell, type: String, favorites: List<MediaEntry>,
                 }
             } else {
                 val rowModifier = Modifier.graphicsLayer { alpha = opacity.value }
-                if (ordering) orderRows(rows, list, vm.library.site, drag, !site.loading && site.error == null)
+                if (ordering) orderRows(rows, vm.library.site, drag, paths, !site.loading && site.error == null)
                 // 历史进度沿用整行的续播操作，只有站点作者名独立导航。
-                else if (type == "history") resources(rows, shell, columns, rowModifier = rowModifier,
+                else if (type == "history") resources(rows, shell, columns, selection = selected, onSelect = ::begin, rowModifier = rowModifier,
                     subtitleContent = { row ->
-                        HistorySubtitle(row, vm.library.resumeAt(row.path), grid = columns > 1) { shell.locate(row, it) }
+                        HistorySubtitle(row, vm.library.resumeAt(row.path), grid = columns > 1, selecting = selected != null) { shell.locate(row, it) }
                     })
-                else resources(rows, shell, columns, cloud, groups = groups, rowModifier = rowModifier) { row ->
+                else resources(rows, shell, columns, cloud, groups = groups, selection = selected, onSelect = ::begin, rowModifier = rowModifier) { row ->
                     if (cloud && row.kind == MediaType.FOLDER) "系列"
                     else row.device?.let { it.artist ?: "本地媒体" }
                 }
@@ -382,13 +395,20 @@ private fun libraryPane(shell: Shell, type: String, favorites: List<MediaEntry>,
             }
         }
     }
-    return LibraryPane(ordering, header) {
+    return LibraryPane(ordering, selecting, header) {
         CompositionLocalProvider(LocalLibrarySection provides section, dev.asmrmoon.ui.components.LocalQueuePage provides page) {
-            when {
-                !cloud -> content()
-                authors -> RefreshArea(loadingPeople, { updatePeople++ }, content)
-                ordering && site.error == null && !site.loading -> content()
-                else -> RefreshArea(site.loading && !site.paging, { vm.library.site.retryOrRefresh(path) }, content)
+            val target = when {
+                type == "history" -> Removal.HISTORY
+                online -> Removal.SITE
+                else -> Removal.LOCAL
+            }
+            BatchFrame(shell, first, rows, unlocked, { first = null }, removal = target) { selected ->
+                when {
+                    !cloud || selecting -> content(selected)
+                    authors -> RefreshArea(loadingPeople, { updatePeople++ }) { content(selected) }
+                    ordering && site.error == null -> content(selected)
+                    else -> RefreshArea(site.loading && !site.paging, { vm.library.site.retryOrRefresh(path) }) { content(selected) }
+                }
             }
         }
     }

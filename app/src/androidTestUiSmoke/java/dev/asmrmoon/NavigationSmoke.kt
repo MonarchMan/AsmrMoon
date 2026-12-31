@@ -76,6 +76,7 @@ class NavigationSmoke : Instrumentation() {
                 "theme-day" -> checkAppearance(Appearance.DAY, Appearance.SYSTEM)
                 "listen-preview" -> app.withListenPreview(::listenPreview)
                 "updates" -> latestUpdates()
+                "playlist-drag" -> playlistDrag(app)
                 "listen-press" -> app.withListenPreview { listenPress(app) }
                 "origin" -> navigationOrigin(app)
                 "navigation-predictive" -> predictiveNavigation(app)
@@ -189,6 +190,111 @@ class NavigationSmoke : Instrumentation() {
             output.putString("stream", "\n" + reason + "\n")
         } finally {
             finish(Activity.RESULT_OK, output)
+        }
+    }
+
+    /** 按住指定控件后纵向拖动，手指停在目标稍上方，保留一小段真实落位距离。 */
+    private fun dragRow(label: String, target: String, handle: String? = null) {
+        fun bounds(text: String) = Rect().also { rect ->
+            awaitNode(text) { it.isVisibleToUser }.getBoundsInScreen(rect)
+        }
+        step = "拖动 $label 到 $target"
+        // 面板展开时已能查到节点，但其屏幕坐标仍在变化。稳定后才发送真实按下事件。
+        var from = bounds(label)
+        val deadline = SystemClock.uptimeMillis() + 4_000
+        do {
+            SystemClock.sleep(320)
+            val current = bounds(label)
+            if (from == current) break
+            from = current
+        } while (SystemClock.uptimeMillis() < deadline)
+        val to = bounds(target)
+        val start = if (handle == null) from else bounds(handle)
+        val y = start.centerY()
+        val distance = (to.centerY() - from.centerY()) * .94f
+        val down = SystemClock.uptimeMillis()
+        fun send(action: Int, offset: Float) {
+            val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, start.centerX().toFloat(), y + offset, 0)
+            event.source = InputDevice.SOURCE_TOUCHSCREEN
+            try { check(automation.injectInputEvent(event, true)) } finally { event.recycle() }
+        }
+        send(MotionEvent.ACTION_DOWN, 0f)
+        SystemClock.sleep(ViewConfiguration.getLongPressTimeout() + 350L)
+        for (i in 1..24) {
+            send(MotionEvent.ACTION_MOVE, distance * i / 24)
+            SystemClock.sleep(22)
+        }
+        SystemClock.sleep(220)
+        send(MotionEvent.ACTION_UP, distance)
+        SystemClock.sleep(750)
+        idle()
+        val end = bounds(label)
+        check(kotlin.math.abs(end.centerY() - to.centerY()) < 8 * targetContext.resources.displayMetrics.density)
+    }
+
+    /** 1、验证两个歌单层级。2、跨歌单追加沿用显示顺序。3、队列保持当前项并向两个方向重排。 */
+    private fun playlistDrag(app: SmokeApp) {
+        val paths = ('A'..'H').map { "/samples/音轨$it.wav" }
+        app.playlistFixture(paths) {
+            launchFixture()
+            tap("我的")
+            tap("我的歌单")
+            expect("手势样本")
+            step = "我的歌单只展示用户创建的歌单"
+            check(find(checkNotNull(automation.rootInActiveWindow), "我的收藏") { true } == null)
+            dragRow("手势样本", "收录乙", "管理歌单")
+            tap("手势样本")
+            expect("音轨D")
+            dragRow("音轨A", "音轨D", "作品操作")
+            tap("歌单排序")
+            tap("名称")
+            tap("歌单排序")
+            tap("自定义")
+            holdResource("音轨A", 1250)
+            expect("已选 1")
+            tap("音轨B")
+            expect("已选 2")
+            tap("加入歌单")
+            tap("收录甲")
+            tap("收录乙")
+            tap("我的收藏")
+            tap("确定")
+            expect("播放全部")
+            back("我的歌单")
+            tap("收录甲", longPress = true)
+            expect("已选 1")
+            back("新建歌单")
+            back("我的收藏")
+            tap("我的收藏")
+            expect("本地收藏")
+            tap("音轨B", longPress = true)
+            tap("音轨A")
+            tap("取消收藏")
+            expect("取消收藏 2 项？")
+            tap("取消收藏")
+            expect("本地收藏")
+            back("我的收藏")
+            withController { player ->
+                runOnMainSync {
+                    // 同一来源会沿用上次的手动排序。先换到单首样本，确保每次运行都从固定顺序开始。
+                    app.playQueue(paths.take(1))
+                    app.playQueue(paths)
+                    player.pause()
+                }
+                awaitPlayer("准备暂停的队列") {
+                    player.mediaItemCount == paths.size && !player.playWhenReady &&
+                        paths.indices.all { player.getMediaItemAt(it).mediaId == paths[it] }
+                }
+                tap("播放队列")
+                expect("移出队列")
+                dragRow("音轨B", "音轨E")
+                awaitPlayer("待播向下移动不切歌") { player.getMediaItemAt(4).mediaId == paths[1] }
+                dragRow("音轨B", "音轨C")
+                awaitPlayer("恢复原序且未起播") {
+                    player.getMediaItemAt(1).mediaId == paths[1] && player.currentMediaItem?.mediaId == paths[0] && !player.playWhenReady
+                }
+                inspectFixture()
+            }
         }
     }
 
@@ -697,6 +803,11 @@ class NavigationSmoke : Instrumentation() {
         tap("世界")
         tap(tag)
         expect("曲目.wav")
+        tap("曲目.wav", longPress = true)
+        expect("加入歌单")
+        back(tag)
+        // 标题先于勾选框退场出现，等作者行恢复普通点击语义再进入目录。
+        awaitNode("作者 #1%") { it.isEnabled && it.isLongClickable && !it.isCheckable }
         tap("作者 #1%")
         expect("音轨1")
         back("曲目.wav")
@@ -1306,6 +1417,9 @@ class NavigationSmoke : Instrumentation() {
             launchFixture()
             tap("我的")
             tap("播放历史")
+            tap("testSample", longPress = true)
+            expect("加入歌单")
+            back("播放历史")
             tap("更多操作")
             expect("所在目录")
             check(find(checkNotNull(automation.rootInActiveWindow), "删除下载") { true } == null)
@@ -1321,9 +1435,11 @@ class NavigationSmoke : Instrumentation() {
             tap("全选")
             expect("已选 1")
             inspectFixture()
-            tap("删除所选")
+            expect("加入歌单")
+            tap("删除")
             expect("删除 1 个本地文件？")
             tap("取消")
+            back("批量选择")
             tap("按组管理")
             tap("类型")
             tap("音频")
@@ -2045,6 +2161,9 @@ class NavigationSmoke : Instrumentation() {
             tap("回归目录")
             tap("专辑")
             expect("夜风", "本地网格进入专辑")
+            tap("夜风", longPress = true)
+            expect("已选 1")
+            back("夜风")
             back("日光")
             back("独立")
             app.favoriteGrid(false)
@@ -2073,6 +2192,9 @@ class NavigationSmoke : Instrumentation() {
             hidden("独立", "加载更多")
             tap("专辑")
             expect("夜风", "站点收藏进入专辑")
+            tap("夜风", longPress = true)
+            expect("已选 1")
+            back("夜风")
             back("日光")
             back("独立")
             tap("音频")
@@ -2252,6 +2374,7 @@ class NavigationSmoke : Instrumentation() {
     }
 
     /** 从应用桌面入口开始，不读取或重置其他应用的数据。 */
+    @Suppress("DEPRECATION") // 兼容旧平台的勾选状态。
     private fun exerciseApp() {
         // 1、世界进入混合层级，批量选择后第一次返回应退出多选并留在当前目录。
         launchFixture()
@@ -2279,8 +2402,17 @@ class NavigationSmoke : Instrumentation() {
             expect("已选 1")
             tap("全选")
             expect("已选 2")
-            tap("收藏")
-            expect("搜索当前目录")
+            tap("加入歌单")
+            expect("我的收藏")
+            val target = awaitNode("我的收藏") { it.isCheckable }
+            if (target.isChecked) {
+                tap("取消")
+                back("搜索当前目录")
+            } else {
+                tap("我的收藏")
+                tap("确定")
+                expect("搜索当前目录")
+            }
         }
 
         // 2、从我的进入设置。切换网格后跨一级页面往返，应保留子页面及偏好。

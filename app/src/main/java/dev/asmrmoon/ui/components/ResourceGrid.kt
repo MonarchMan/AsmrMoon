@@ -130,7 +130,7 @@ internal fun Modifier.selectionClick(path: String, select: () -> Unit, open: () 
     }
 }
 
-/** 浏览页长按首选，资料库沿用单击。多选中整项只切换勾选，避免松手后误播放。 */
+/** 配置选择回调的页面共用长按首选。多选中整项只切换勾选，避免松手后误播放。 */
 @Composable
 internal fun Modifier.resourceTarget(path: String, selection: ResourceSelection?,
     select: (() -> Unit)?, open: () -> Unit, source: MutableInteractionSource? = null): Modifier = when {
@@ -140,7 +140,7 @@ internal fun Modifier.resourceTarget(path: String, selection: ResourceSelection?
     else -> clickable(onClick = open)
 }
 
-/** 浏览和搜索共用长按多选。资料库保留封面菜单，可用 subtitleContent 在列表和网格中绘制独立的副标题操作。 */
+/** 浏览、搜索与资料库共用长按多选，可用 subtitleContent 在列表和网格中绘制独立的副标题操作。 */
 internal fun LazyListScope.resources(
     rows: List<MediaEntry>, shell: Shell, columns: Int, cloud: Boolean = false, showAuthor: Boolean = true,
     grouped: Boolean = false, selection: ResourceSelection? = null, onSelect: ((MediaEntry) -> Unit)? = null,
@@ -187,10 +187,10 @@ internal fun LazyListScope.resources(
                                 .artworkPress(press, if (author) CircleShape else RoundedCornerShape(12.dp)), author)
                             if (selection != null) selection.Mark(entry.path, Modifier.align(Alignment.TopEnd)
                                 .padding(3.dp).background(colors.surface.copy(alpha = .94f), RoundedCornerShape(7.dp)).padding(2.dp))
-                            else if (!author || select == null) Box(Modifier.align(Alignment.TopEnd)) {
+                            else if (!author || select == null || LocalLibrarySection.current != null) Box(Modifier.align(Alignment.TopEnd)) {
                                 ResourceMenu(shell, entry, rows, cloud, anchor = anchor,
                                     onSelect = select,
-                                    placement = if (author) MenuPlacement.LONG_PRESS else MenuPlacement.CORNER)
+                                    placement = if (author && select == null) MenuPlacement.LONG_PRESS else MenuPlacement.CORNER)
                             }
                         }
                         val caption = if (subtitleContent == null)

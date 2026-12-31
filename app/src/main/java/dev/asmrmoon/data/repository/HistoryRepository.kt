@@ -44,6 +44,10 @@ class HistoryRepository internal constructor(saved: String?, private val save: (
     @Synchronized
     fun remove(path: String) = publish(recent.value - path)
 
+    /** 一次发布批量移除后的快照，避免逐条改写整份历史。 */
+    @Synchronized
+    fun removeAll(paths: Set<String>) = publish(recent.value - paths)
+
     /** 3、清空两处历史，保留同曲事件保护，直到下一首真正开始播放。 */
     @Synchronized
     fun clearRecent() = publish(emptyList())

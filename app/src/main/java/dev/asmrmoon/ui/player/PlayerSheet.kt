@@ -34,6 +34,9 @@ import dev.asmrmoon.model.title
 import dev.asmrmoon.playback.SleepTimer
 import dev.asmrmoon.playback.queueWindow
 import dev.asmrmoon.playback.sleepMinutes
+import dev.asmrmoon.ui.components.rememberListReorder
+import dev.asmrmoon.ui.components.reorderHandle
+import dev.asmrmoon.ui.components.reorderMotion
 import dev.asmrmoon.ui.components.FormDialog
 import dev.asmrmoon.ui.components.Glyph
 import dev.asmrmoon.ui.components.Label
@@ -130,7 +133,7 @@ internal fun PlayerSheet(shell: Shell, panel: Panel) {
             if (short) Box(Modifier.align(Alignment.CenterHorizontally).padding(top = 8.dp, bottom = 2.dp)
                 .size(32.dp, 4.dp).background(colors.onSurfaceVariant.copy(alpha = .65f), RoundedCornerShape(2.dp)))
             if (panel != Panel.Queue) PanelTitle(panel.title)
-            selection?.let { paths -> dev.asmrmoon.ui.library.AddToPlaylist(shell, paths) { selection = null } }
+            selection?.let { paths -> dev.asmrmoon.ui.library.AddToPlaylist(shell, paths.mapNotNull(shell::resolve)) { selection = null } }
             if (panel == Panel.Queue) QueueContent(shell, save = saveQueue, close = ::close)
             else Column(Modifier.verticalScroll(rememberScrollState())) {
                 when (panel) {
@@ -224,7 +227,7 @@ internal fun QueueContent(shell: Shell, compact: Boolean = false, save: (@Compos
     val priorRows = if (merged) 1 else 2
     val start = (window.history.size - priorRows).coerceAtLeast(0)
     val list = rememberLazyListState(start)
-    val drag = rememberQueueDrag(list, window.upcoming, state.path)
+    val drag = rememberListReorder(list, window.upcoming, state.path)
     val scrolling by list.interactionSource.collectIsDraggedAsState()
     var browsing by remember { mutableStateOf(false) }
     LaunchedEffect(scrolling, drag.active) { if (scrolling || drag.active != null) browsing = true }
@@ -302,12 +305,13 @@ internal fun QueueContent(shell: Shell, compact: Boolean = false, save: (@Compos
                 }
             }
         }
-        itemsIndexed(drag.preview, key = { _, path -> path }) { index, path ->
+        itemsIndexed(drag.order(window.upcoming), key = { _, path -> path }) { _, path ->
             val entry = shell.resolve(path) ?: return@itemsIndexed
             val moving = path == drag.active
-            val motion = if (moving) with(drag) { Modifier.floating(path) } else Modifier.animateItem()
-            Row(Modifier.queueReorder(drag, path, index, player).then(motion).fillMaxWidth().clip(RoundedCornerShape(14.dp))
-                .then(if (moving) Modifier.background(colors.surfaceVariant) else Modifier),
+            val handle = Modifier.reorderHandle(drag, path, window.upcoming) { id, anchor ->
+                player.move(state.path, id, anchor, window.upcoming.indexOf(anchor) > window.upcoming.indexOf(id))
+            }
+            Row(Modifier.reorderMotion(this, drag, path).then(handle).fillMaxWidth().clip(RoundedCornerShape(14.dp)),
                 verticalAlignment = Alignment.CenterVertically) {
                 Row(Modifier.weight(1f).clickable(enabled = drag.active == null) { player.select(path); close() }
                     .heightIn(min = if (compact) 48.dp else 64.dp).padding(start = 10.dp),

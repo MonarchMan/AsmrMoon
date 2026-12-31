@@ -31,7 +31,7 @@ internal fun historyByline(entry: MediaEntry, positionMs: Long): HistoryByline {
 
 /** 按实际可用宽度排版，作者名可长按查看全文。进度与空白保持整项的续播手势。 */
 @Composable
-internal fun HistorySubtitle(entry: MediaEntry, positionMs: Long, grid: Boolean, open: (MediaEntry) -> Unit) {
+internal fun HistorySubtitle(entry: MediaEntry, positionMs: Long, grid: Boolean, selecting: Boolean = false, open: (MediaEntry) -> Unit) {
     val line = historyByline(entry, positionMs)
     val style = MaterialTheme.typography.bodySmall.copy(color = colors.onSurfaceVariant)
     val align = if (grid) TextAlign.Center else TextAlign.Start
@@ -43,8 +43,8 @@ internal fun HistorySubtitle(entry: MediaEntry, positionMs: Long, grid: Boolean,
     }
     @Composable fun Creator(modifier: Modifier = Modifier) {
         val target = line.author
-        val link = if (target == null) modifier else modifier.textAction("查看作者主页") { open(target) }
-        NameText(name, link, textAlign = align)
+        val link = if (target == null || selecting) modifier else modifier.textAction("查看作者主页") { open(target) }
+        NameText(name, link, textAlign = align, previewOnHold = selecting)
     }
     ProvideTextStyle(style) {
         if (progress == null) Creator()

@@ -1,6 +1,5 @@
 package dev.asmrmoon.ui.library
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.material.icons.Icons
@@ -26,7 +25,35 @@ import dev.asmrmoon.ui.navigation.Shell
 import dev.asmrmoon.ui.theme.colors
 import kotlinx.coroutines.*
 
-/** 设备歌单独立于登录身份，进入详情使用稳定标识，重命名不影响返回栈。 */
+/** 复用现有默认排序图标。字段排序只生成视图，永远不改写自定义顺序。 */
+@Composable
+private fun PlaylistSort(sort: Int, detail: Boolean, select: (Int) -> Unit) {
+    val labels = if (detail) listOf("自定义", "名称", "加入时间", "作者") else listOf("自定义", "名称", "创建时间")
+    var open by remember { mutableStateOf(false) }
+    Box {
+        SortButton("歌单排序", SortSymbol.DEFAULT, labels[sort]) { open = true }
+        ChoiceMenu("歌单排序", open, labels.indices.toList(), sort, { labels[it] }, { open = false }, select = select)
+    }
+}
+
+/** 行和菜单分开接收长按，只有自定义顺序且未搜索时才能从更多按钮拖动。 */
+@Composable
+private fun PlaylistHandle(shell: Shell, drag: ListReorder, id: String?, key: String, keys: List<String>,
+    open: () -> Unit) {
+    val handle = Modifier.reorderHandle(drag, key, keys) { moved, target ->
+        shell.vm.playlists.move(id, moved, target) { error ->
+            if (error.isNotEmpty()) {
+                drag.reject()
+                shell.ui.message(error)
+            }
+        }
+    }
+    MoonIconButton(open, handle) {
+        Icon(Icons.Rounded.MoreVert, if (id == null) "管理歌单" else "作品操作")
+    }
+}
+
+/** 只展示用户创建的歌单，搜索、多选与拖动共用同一组歌单标识。 */
 @Composable
 internal fun PlaylistsScreen(shell: Shell) {
     val state = shell.vm.playlists
@@ -34,73 +61,78 @@ internal fun PlaylistsScreen(shell: Shell) {
     val error by state.error.collectAsStateWithLifecycle()
     var creating by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
-    val visible = remember(items, query, shell.device) {
+    var sort by rememberSaveable { mutableIntStateOf(0) }
+    var first by remember(query, sort) { mutableStateOf<String?>(null) }
+    val selecting = first != null
+    val list = selectionList(rememberLazyListState(), selecting)
+    val visible = remember(items, query, shell.device, sort) {
         val term = query.trim()
-        if (term.isEmpty()) items else items.filter { playlist ->
+        val result = if (term.isEmpty()) items else items.filter { playlist ->
             playlist.name.contains(term, true) || playlist.paths.any { shell.resolve(it)?.matchesLibrary(term) == true }
         }
+        when (sort) {
+            1 -> result.sortedBy { it.name.lowercase() }
+            2 -> result.sortedByDescending { it.creationIndex }
+            else -> result
+        }.associateBy { it.id }
     }
-    PageList(shell, "我的歌单", back = true, actions = {
-        Glyph(Icons.Rounded.Add, "新建歌单") { creating = true }
-    }) {
-        item { LocalSearch(shell, query, "搜索歌单或作品") { query = it } }
-        if (items.isNotEmpty() && visible.isEmpty()) item { Label("没有匹配的歌单") }
-        if (items.isEmpty()) item {
-            Label(error ?: "点右上角新建歌单，也可以从播放队列保存", Modifier.padding(16.dp), lines = 3)
+    val keys = remember(visible, items, sort) { visible.keys.toList() }
+    val drag = rememberListReorder(list, keys, sort)
+    val handles = if (sort == 0 && query.isBlank()) keys else emptyList()
+    SelectionMode(shell, selecting) { first = null }
+    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+        BrowseChrome(!selecting && !compactSearch(shell.ui.searchFocused)) {
+            Header("我的歌单", shell::back) {
+                PlaylistSort(sort, false) { sort = it }
+                Glyph(Icons.Rounded.Add, "新建歌单") { creating = true }
+            }
         }
-        itemsIndexed(visible, key = { _, item -> item.id }) { index, item ->
-            Row(Modifier.fillMaxWidth().resourceGroup(index, visible.size)
-                .clickable { shell.mine("playlists/" + item.id) }
-                .heightIn(min = 68.dp).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                val first = item.paths.firstNotNullOfOrNull { path -> shell.resolve(path)?.takeUnless { it.unavailable } }
-                if (first == null) MenuIcon(Icons.AutoMirrored.Rounded.QueueMusic)
-                else MoonArt(first, Modifier.size(46.dp), cachedOnly = true)
-                Column(Modifier.weight(1f)) {
-                    NameText(item.name, fontWeight = FontWeight.Medium)
-                    Label("${item.paths.size} 个作品")
+        SelectionFrame(first, visible.keys, false, { first = null }, actions = { selected, _ ->
+            var deleting by remember { mutableStateOf<Set<String>?>(null) }
+            BatchButton(Icons.Rounded.DeleteOutline, "删除", selected.isNotEmpty()) { deleting = selected }
+            deleting?.let { ids ->
+                DeletePlaylists(shell, ids, { deleting = null }) { first = null }
+            }
+        }) { selection ->
+            LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = 20.dp)) {
+                item {
+                    if (!selecting) LocalSearch(shell, query, "搜索歌单或作品") { query = it }
+                    if (error != null) Label(error.orEmpty())
+                    else if (query.isNotBlank() && visible.isEmpty()) Label("没有匹配的歌单")
+                    else if (items.isEmpty() && query.isBlank()) Label("点右上角新建歌单，也可以从播放队列保存", Modifier.padding(16.dp), lines = 3)
                 }
-                PlaylistMenu(shell, item)
+                itemsIndexed(drag.order(keys), key = { _, key -> key }) { index, key ->
+                    val item = visible.getValue(key)
+                    Row(Modifier.reorderMotion(this, drag, key).fillMaxWidth().resourceGroup(index, visible.size)
+                        .resourceTarget(key, selection, { first = key }, { shell.mine("playlists/" + key) })
+                        .heightIn(min = 68.dp).padding(start = 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        val cover = item.paths.firstNotNullOfOrNull { path -> shell.resolve(path)?.takeUnless { it.unavailable } }
+                        if (cover == null) Box(Modifier.size(46.dp), contentAlignment = Alignment.Center) {
+                            MenuIcon(Icons.AutoMirrored.Rounded.QueueMusic)
+                        } else MoonArt(cover, Modifier.size(46.dp), cachedOnly = true)
+                        Column(Modifier.weight(1f)) {
+                            NameText(item.name, fontWeight = FontWeight.Medium, previewOnHold = selection != null)
+                            Label("${item.paths.size} 个作品")
+                        }
+                        if (selection == null) PlaylistMenu(shell, item, drag, handles)
+                        else selection.Mark(key, Modifier.padding(12.dp))
+                    }
+                }
             }
         }
     }
     if (creating) PlaylistName(shell) { creating = false }
 }
 
-/** 作品和队列共用同一入口。点击已有歌单追加去重，也可新建并一次写入本次选择。 */
-@Composable
-internal fun AddToPlaylist(shell: Shell, paths: List<String>, close: () -> Unit) {
-    val state = shell.vm.playlists
-    val items by state.items.collectAsStateWithLifecycle()
-    var creating by remember { mutableStateOf(false) }
-    if (items.isEmpty() || creating) PlaylistName(shell, paths = paths, close = close)
-    else AlertDialog(onDismissRequest = close, title = { Text("加入歌单") },
-        text = {
-            LazyColumn(Modifier.heightIn(max = 320.dp)) {
-                item { MenuRow(Icons.Rounded.Add, "新建歌单") { creating = true } }
-                items(items, key = { it.id }) { item ->
-                    Row(Modifier.fillMaxWidth().rowPress {
-                        state.add(item.id, paths, shell.ui.message)
-                        close()
-                    }.heightIn(min = 54.dp).padding(horizontal = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        MenuIcon(Icons.AutoMirrored.Rounded.QueueMusic)
-                        NameText(item.name, Modifier.weight(1f))
-                        Label(item.paths.size.toString())
-                    }
-                }
-            }
-        }, confirmButton = { TextButton(close) { Text("取消") } })
-}
-
 /** 同名检查提供即时反馈，仓库提交时还会在原子更新中按最新歌单复核。 */
 @Composable
-private fun PlaylistName(shell: Shell, editing: Playlist? = null, paths: List<String> = emptyList(), close: () -> Unit) {
+internal fun PlaylistName(shell: Shell, editing: Playlist? = null, stage: ((String) -> Unit)? = null, close: () -> Unit) {
     val state = shell.vm.playlists
     val items by state.items.collectAsStateWithLifecycle()
     var name by rememberSaveable(editing?.id) { mutableStateOf(editing?.name.orEmpty()) }
     val value = name.trim()
-    val duplicate = items.any { it.id != editing?.id && it.name.equals(value, ignoreCase = true) }
+    val duplicate = (value == "我的收藏" && editing?.name != value) || items.any { it.id != editing?.id && it.name.equals(value, ignoreCase = true) }
     FormDialog(onDismissRequest = close, singleField = true, title = { Text(if (editing == null) "新建歌单" else "重命名歌单") },
         text = {
             OutlinedTextField(value = name, onValueChange = { if (it.length <= 60) name = it },
@@ -109,7 +141,8 @@ private fun PlaylistName(shell: Shell, editing: Playlist? = null, paths: List<St
         }, dismissButton = { TextButton(close) { Text("取消") } },
         confirmButton = {
             TextButton({
-                if (editing == null) state.create(value, paths, shell.ui.message)
+                if (stage != null) stage(value)
+                else if (editing == null) state.create(value, emptyList(), shell.ui.message)
                 else state.rename(editing.id, value, shell.ui.message)
                 close()
             }, enabled = !duplicate && value.isNotBlank() && value != editing?.name) {
@@ -119,25 +152,31 @@ private fun PlaylistName(shell: Shell, editing: Playlist? = null, paths: List<St
 }
 
 @Composable
-private fun PlaylistMenu(shell: Shell, item: Playlist) {
+private fun PlaylistMenu(shell: Shell, item: Playlist, drag: ListReorder, keys: List<String>) {
     var expanded by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
     Box {
-        Glyph(Icons.Rounded.MoreVert, "管理歌单") { expanded = true }
+        PlaylistHandle(shell, drag, null, item.id, keys) { expanded = true }
         MoonMenu("管理歌单", expanded, { expanded = false }) {
             ActionItem(Icons.Rounded.Edit, "重命名") { expanded = false; editing = true }
             ActionItem(Icons.Rounded.DeleteOutline, "删除歌单", destructive = true) { expanded = false; deleting = true }
         }
     }
     if (editing) PlaylistName(shell, item) { editing = false }
-    if (deleting) FormDialog(onDismissRequest = { deleting = false }, title = { Text("删除歌单？") },
-        text = { Text("仅移除「${item.name}」，保留下载、收藏与当前队列。") },
+    if (deleting) DeletePlaylists(shell, setOf(item.id), { deleting = false }) {}
+}
+
+/** 确认后仅删除当时勾选的用户歌单，内置收藏没有可删除的 ID。 */
+@Composable
+private fun DeletePlaylists(shell: Shell, ids: Set<String>, close: () -> Unit, done: () -> Unit) {
+    FormDialog(onDismissRequest = close, title = { Text("删除 ${ids.size} 张歌单？") },
+        text = { Text("仅移除歌单，保留下载、收藏与当前队列。") },
         confirmButton = { TextButton({
-            deleting = false
-            shell.vm.playlists.delete(item.id, shell.ui.message)
+            close()
+            shell.vm.playlists.delete(ids, shell.ui.message, done)
         }) { Text("删除", color = colors.error) } },
-        dismissButton = { TextButton({ deleting = false }) { Text("取消") } })
+        dismissButton = { TextButton(close) { Text("取消") } })
 }
 
 /** 默认按歌单顺序混排播放，离线入口只取已发布的下载和仍获授权的本机原件。 */
@@ -152,7 +191,27 @@ internal fun PlaylistScreen(shell: Shell, id: String) {
     val entries = remember(item, shell.device) {
         if (pendingIndex) emptyList() else item?.paths.orEmpty().mapNotNull(shell::resolve)
     }
-    val rows = remember(entries, query) { LibraryMedia.ALL.applyTo(entries, query) }
+    var sort by rememberSaveable(id) { mutableIntStateOf(0) }
+    var first by remember(id, query, sort) { mutableStateOf<String?>(null) }
+    val selecting = first != null
+    val list = selectionList(rememberLazyListState(), selecting)
+    val rows = remember(entries, query, sort, item) {
+        val filtered = LibraryMedia.ALL.applyTo(entries, query)
+        when (sort) {
+            1 -> filtered.sortedBy { it.title.lowercase() }
+            2 -> {
+                val byPath = filtered.associateBy { it.path }
+                item?.added.orEmpty().asReversed().mapNotNull(byPath::get)
+            }
+            3 -> filtered.sortedBy { (it.device?.artist ?: authorOf(it)?.name).orEmpty().lowercase() }
+            else -> filtered
+        }
+    }
+    val byPath = remember(rows) { rows.associateBy { it.path } }
+    val keys = remember(rows) { rows.map { it.path } }
+    val handles = if (sort == 0 && query.isBlank()) keys else emptyList()
+    val drag = rememberListReorder(list, keys, sort)
+    SelectionMode(shell, selecting) { first = null }
     val local = remember(rows, offline) { offlinePlaylist(rows, offline.keys) }
     val scope = rememberCoroutineScope()
     var opening by remember { mutableStateOf<Job?>(null) }
@@ -172,62 +231,81 @@ internal fun PlaylistScreen(shell: Shell, id: String) {
             } catch (e: Exception) { ensureActive(); shell.ui.message(describe(e)) }
         }
     }
-    PageList(shell, item?.name ?: "歌单", back = true, actions = {
-        if (rows.isNotEmpty()) Glyph(Icons.Rounded.PlayArrow, "播放全部") { play(rows.first(), all = true) }
-        val localLabel = if (local.any { it.origin == MediaOrigin.DEVICE }) "仅播本机" else "仅播已下载"
-        if (local.isNotEmpty()) Glyph(Icons.Rounded.DownloadDone, localLabel) {
-            opening?.cancel()
-            shell.local(local.first(), local)
+    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+        BrowseChrome(!selecting && !compactSearch(shell.ui.searchFocused)) {
+            Header(item?.name ?: "歌单", shell::back) {
+                if (rows.isNotEmpty()) Glyph(Icons.Rounded.PlayArrow, "播放全部") { play(rows.first(), all = true) }
+                val localLabel = if (local.any { it.origin == MediaOrigin.DEVICE }) "仅播本机" else "仅播已下载"
+                if (local.isNotEmpty()) Glyph(Icons.Rounded.DownloadDone, localLabel) {
+                    opening?.cancel()
+                    shell.local(local.first(), local)
+                }
+            }
         }
-    }) {
-        item { LocalSearch(shell, query, "搜索歌单内的作品") { query = it } }
-        if (pendingIndex) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
-        else if (rows.isEmpty() && query.isNotBlank()) item { Label("没有匹配的作品") }
-        else if (rows.isEmpty()) item {
-            Label(if (item == null) "正在读取歌单" else "打开作品的更多菜单，选择「加入歌单」",
-                Modifier.padding(16.dp), lines = 3)
-        }
-        itemsIndexed(rows, key = { _, row -> row.path }) { index, row ->
-            val active = shell.playback.path == row.path
-            Row(Modifier.animateItem().fillMaxWidth().resourceGroup(index, rows.size)
-                .clickable { play(row) }.heightIn(min = 68.dp).padding(start = 12.dp, end = 4.dp),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                MoonArt(row, Modifier.size(46.dp), cachedOnly = true)
-                Column(Modifier.weight(1f)) {
-                    NameText(row.title, color = if (active) colors.primary else colors.onSurface)
-                    when {
-                        row.unavailable -> Label("资源已失效")
-                        row.device != null -> Label(row.device.artist ?: "本地媒体",
-                            Modifier.textAction("所在目录") { shell.locate(row) })
-                        else -> authorOf(row)?.let { author ->
-                            Label(author.name, Modifier.textAction("作者主页") { shell.locate(row, author) })
+        BatchFrame(shell, first, rows, emptySet(), { first = null }, removal = Removal.PLAYLIST, playlistId = id) { selection ->
+            LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = 20.dp)) {
+                item {
+                    if (!selecting) Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.weight(1f)) { LocalSearch(shell, query, "搜索歌单内的作品") { query = it } }
+                        PlaylistSort(sort, true) { sort = it }
+                    }
+                    if (pendingIndex) LinearProgressIndicator(Modifier.fillMaxWidth())
+                    else if (rows.isEmpty() && query.isNotBlank()) Label("没有匹配的作品")
+                    else if (rows.isEmpty()) Label(if (item == null) "正在读取歌单" else "打开作品的更多菜单，选择「加入歌单」",
+                        Modifier.padding(16.dp), lines = 3)
+                }
+                itemsIndexed(drag.order(keys), key = { _, path -> path }) { index, path ->
+                    val row = byPath.getValue(path)
+                    val active = shell.playback.path == path
+                    Row(Modifier.reorderMotion(this, drag, path).fillMaxWidth().resourceGroup(index, rows.size)
+                        .resourceTarget(path, selection, { opening?.cancel(); first = path }, { play(row) })
+                        .heightIn(min = 68.dp).padding(start = 12.dp, end = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        MoonArt(row, Modifier.size(46.dp), cachedOnly = true)
+                        Column(Modifier.weight(1f)) {
+                            NameText(row.title, color = if (active) colors.primary else colors.onSurface,
+                                previewOnHold = selection != null)
+                            when {
+                                row.unavailable -> Label("资源已失效")
+                                row.device != null -> Label(row.device.artist ?: "本地媒体",
+                                    if (selection != null) Modifier else Modifier.textAction("所在目录") { shell.locate(row) })
+                                else -> authorOf(row)?.let { author ->
+                                    Label(author.name, if (selection != null) Modifier else
+                                        Modifier.textAction("作者主页") { shell.locate(row, author) })
+                                }
+                            }
+                        }
+                        if (selection != null) selection.Mark(path, Modifier.padding(12.dp))
+                        else {
+                            if (active) Icon(Icons.Rounded.GraphicEq, "当前作品", tint = colors.primary)
+                            else if (path in offline) Icon(Icons.Rounded.DownloadDone, "已下载", tint = colors.primary)
+                            PlaylistTrackMenu(shell, id, row, rows, handles, drag)
                         }
                     }
                 }
-                if (active) Icon(Icons.Rounded.GraphicEq, "当前作品", tint = colors.primary)
-                else if (row.path in offline) Icon(Icons.Rounded.DownloadDone, "已下载", tint = colors.primary)
-                var open by remember { mutableStateOf(false) }
-                fun move(target: Int) = state.move(id, row.path, rows[target].path) {
-                    if (it.isNotEmpty()) shell.ui.message(it)
-                }
-                Box {
-                    Glyph(Icons.Rounded.MoreVert, "作品操作") { open = true }
-                    MoonMenu("作品操作", open, { open = false }) {
-                        ActionItem(Icons.Rounded.Info, "详情") { open = false; shell.details(row, rows) }
-                        if (row.unavailable && shell.device?.containsKey(row.path) == true) {
-                            ActionItem(Icons.Rounded.FindInPage, "重新定位") { open = false; shell.ui.relinkRequest = row }
-                        }
-                        if (query.isBlank()) {
-                            if (index > 0) ActionItem(Icons.Rounded.ArrowUpward, "上移") { open = false; move(index - 1) }
-                            if (index < rows.lastIndex) ActionItem(Icons.Rounded.ArrowDownward, "下移") { open = false; move(index + 1) }
-                            if (index > 1) ActionItem(Icons.Rounded.VerticalAlignTop, "置顶") { open = false; move(0) }
-                        }
-                        ActionItem(Icons.Rounded.RemoveCircleOutline, "从歌单移除", destructive = true) {
-                            open = false
-                            state.remove(id, row.path, shell.ui.message)
-                        }
-                    }
-                }
+            }
+        }
+    }
+}
+
+/** 单曲菜单只保留常用操作。上下移动也可通过更多按钮的读屏动作执行。 */
+@Composable
+private fun PlaylistTrackMenu(shell: Shell, id: String, row: MediaEntry, rows: List<MediaEntry>,
+    handles: List<String>, drag: ListReorder) {
+    var open by remember { mutableStateOf(false) }
+    var adding by remember { mutableStateOf(false) }
+    if (adding) AddToPlaylist(shell, listOf(row)) { adding = false }
+    Box {
+        PlaylistHandle(shell, drag, id, row.path, handles) { open = true }
+        MoonMenu("作品操作", open, { open = false }) {
+            ActionItem(Icons.Rounded.Info, "详情") { open = false; shell.details(row, rows) }
+            if (!row.unavailable) ActionItem(Icons.Rounded.LibraryAdd, "加入歌单") { open = false; adding = true }
+            if (row.unavailable && shell.device?.containsKey(row.path) == true) {
+                ActionItem(Icons.Rounded.FindInPage, "重新定位") { open = false; shell.ui.relinkRequest = row }
+            }
+            ActionItem(Icons.Rounded.RemoveCircleOutline, "从歌单移除", destructive = true) {
+                open = false
+                shell.vm.playlists.remove(id, row.path, shell.ui.message)
             }
         }
     }

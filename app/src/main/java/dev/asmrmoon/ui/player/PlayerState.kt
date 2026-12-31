@@ -75,7 +75,7 @@ internal class PlayerState(private val app: MoonApp, private val scope: Coroutin
     fun audioOnly(path: String) = app.memory.audioOnly(path)
     fun setAudioOnly(path: String, enabled: Boolean) = app.memory.setAudioOnly(path, enabled)
     fun append(entry: MediaEntry, localOnly: Boolean) = connection.add(listOf(entry), localOnly)
-    fun appendAll(items: List<MediaEntry>) = connection.add(items)
+    fun appendAll(items: List<MediaEntry>, localOnly: Boolean = false) = connection.add(items, localOnly)
     fun move(current: String?, path: String, anchor: String, down: Boolean) =
         connection.move(current, path, anchor, down)
     fun select(path: String) = connection.select(path)

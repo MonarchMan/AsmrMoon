@@ -114,14 +114,14 @@ class SiteState(private val scope: CoroutineScope, private val library: SiteFavo
         load(true, group)
     }
     /** 拖动、无障碍操作和详情移动在提交前统一核验用户看到的顺序。 */
-    fun move(item: MediaEntry, step: Int, visible: List<MediaEntry>) {
+    fun move(item: MediaEntry, step: Int, visible: List<MediaEntry>, reject: () -> Unit = {}) {
         val before = list.value
-        if (removals.isNotEmpty() || !before.canReorder(visible, author)) return
+        if (removals.isNotEmpty() || !before.canReorder(visible, author)) return reject()
         val i = before.entries.indexOfFirst { it.path == item.path }
-        if (i < 0 || step == 0 || i + step !in before.entries.indices) return
+        if (i < 0 || step == 0 || i + step !in before.entries.indices) return reject()
         if (before.cursor != null && i + step == before.entries.lastIndex) {
             notice.value = "先加载下一页再移到这里"
-            return
+            return reject()
         }
         list.value = before.copy(loading = true)
         listing = scope.launch {
@@ -135,6 +135,7 @@ class SiteState(private val scope: CoroutineScope, private val library: SiteFavo
                 if (before.cursor != null && i == before.entries.lastIndex) load(true)
             } catch (e: Exception) {
                 ensureActive()
+                reject()
                 list.value = list.value.copy(loading = false)
                 // 业务码和 HTTP 冲突均要求重新核对顺序，严禁自动重复发送旧移动。
                 if (e is SiteError && e.status == 409 || e is retrofit2.HttpException && e.code() == 409) {
@@ -220,6 +221,13 @@ class SiteState(private val scope: CoroutineScope, private val library: SiteFavo
         if (item.path in removals || action.value != null) return
         // 两处都收藏时才能同时取消。部分收藏只补齐缺失的一侧。
         if (liked && localSaved != false) remove(item, localSaved == true) else inspect(item, localSaved)
+    }
+
+    /** 批量取消沿用单项的回滚、游标刷新和账号切换保护。等本项落定再继续。 */
+    internal suspend fun removeAndAwait(item: MediaEntry): Boolean {
+        if (item.path !in removals) remove(item, false)
+        removals[item.path]?.join()
+        return membership.value[item.path] == false
     }
 
     /** 1、同路径只发一次请求。仅更改可见状态，失败时原列表及分组可直接恢复。 */

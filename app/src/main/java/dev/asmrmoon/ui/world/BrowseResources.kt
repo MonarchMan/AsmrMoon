@@ -1,5 +1,9 @@
 package dev.asmrmoon.ui.world
 
+import dev.asmrmoon.ui.components.BrowseChrome
+import dev.asmrmoon.ui.components.BatchFrame
+import dev.asmrmoon.ui.components.selectionList
+
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.material.icons.Icons
@@ -75,9 +79,7 @@ internal fun BrowseResources(
     val mediaHeader = filter != 0 || state.entries.any { it.kind != MediaType.FOLDER }
     val headers = (if (author) 1 else 0) + (if (mediaHeader || root && rows.isNotEmpty()) 1 else 0)
     // 页头原位收起，索引不变。多选从相同的行和像素偏移开始，退出时恢复浏览位置。
-    val list = if (!selecting) browseList else remember(browseList) {
-        LazyListState(browseList.firstVisibleItemIndex, browseList.firstVisibleItemScrollOffset)
-    }
+    val list = selectionList(browseList, selecting)
     LaunchedEffect(list) { shell.ui.scrollToTop.collect { list.animateScrollToItem(0) } }
     val nearEnd by remember(list) {
         derivedStateOf {

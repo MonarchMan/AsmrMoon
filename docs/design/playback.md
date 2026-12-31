@@ -149,7 +149,7 @@ sequenceDiagram
 4. [QueueManager](../../app/src/main/java/dev/asmrmoon/playback/QueueManager.kt) 在服务主线程串行修改时间线。向前切歌后裁去前缀，只替换有变化的尾部。自动项移除后本轮跳过。撤销恢复前一份排程，后续编辑和切歌不会被旧操作覆盖。
 5. 待播剩余不超过 10 条时尝试补足 30 条。[QueuePage](../../app/src/main/java/dev/asmrmoon/playback/QueuePage.kt) 为目录、搜索和站点收藏保留类型、范围及分页条件。只加载元数据，分页失败退避重试，换来源取消请求，账号不一致时禁止补页。尚有下一页时不提前回绕。歌单、本地收藏、下载和本机媒体使用点播时的列表顺序。
 6. [QueueSessionPlayer](../../app/src/main/java/dev/asmrmoon/playback/QueueSessionPlayer.kt) 将系统切歌请求交给同一个 QueueManager。前进把越过的作品保留在前序，后退将原位置和中间项放回待播开头。回退时超出窗口的尾项暂存，前进后按原序补回。顺序模式从目录中段开始时可立即回到相邻上一首。随机模式复用本轮已有顺序。
-7. 保存歌单只取当前和待播窗口。跨进程保存实际位置及每项的手动、离线和轮次标记。更换目录按新来源建立前序，从听听或历史页单独点播保留后续安排。
+7. [ListReorder](../../app/src/main/java/dev/asmrmoon/ui/components/ListReorder.kt) 只接收待播路径，松手按当前项、被拖项与目标路径提交一次。歌单和站点收藏复用预览及落位，不写入当前队列。保存歌单只取当前和待播窗口。跨进程保存实际位置及每项的手动、离线和轮次标记。更换目录按新来源建立前序，从听听或历史页单独点播保留后续安排。
 
 
 ### 6.2 手动切歌与自动连播

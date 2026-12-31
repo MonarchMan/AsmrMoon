@@ -1,5 +1,6 @@
 package dev.asmrmoon.ui.mine
 
+import androidx.compose.foundation.background
 import android.net.Uri
 import android.text.format.Formatter
 import androidx.compose.foundation.layout.*
@@ -69,7 +70,7 @@ private fun DownloadsContent(shell: Shell, folder: String, columns: Int, backSta
     var failed by remember { mutableStateOf(false) }
     var loading by remember { mutableStateOf(true) }
     var confirm by remember { mutableStateOf(false) }
-    val list = androidx.compose.foundation.lazy.rememberLazyListState()
+    val list = selectionList(androidx.compose.foundation.lazy.rememberLazyListState(), selecting)
     var query by rememberSaveable(folder) { mutableStateOf("") }
     val source = remember(files, folder, sort) {
         val rows = files.values.filter { folder.isEmpty() || it.folder.isNotEmpty() && it.path.startsWith("$folder/") }
@@ -96,7 +97,7 @@ private fun DownloadsContent(shell: Shell, folder: String, columns: Int, backSta
     // 1.b、保留完整分组和删除范围。损坏项独占一行，不能进入点播队列、附件预览或分享菜单。
     val (repairs, usable) = remember(rows, damaged) { rows.partition { it.path in damaged } }
     val playable = remember(usable) { usable.mapNotNull { it.entry } }
-    val count = if (selecting) 1 else columns
+    val count = columns
     val groups = remember(usable, count) {
         usable.filter { it.entry != null }.chunked(count) + usable.filter { it.entry == null }.map { listOf(it) }
     }
@@ -105,7 +106,10 @@ private fun DownloadsContent(shell: Shell, folder: String, columns: Int, backSta
         val headers = 1 + (if (folder.isEmpty()) 1 else 0) + (if (showFolders) folders.size else 0)
         RememberGridAnchor(list, count, headers + repairs.size, playable.size)
     }
-    val choices = if (filter == 0) all else if (filter == 3) folders.values.flatten() else rows
+    // 文件夹按屏幕上的顺序展开；附属文件仍可勾选删除，但不能进入播放队列。
+    val choices = remember(showFolders, folderPaths, folders, rows) {
+        if (showFolders) folderPaths.flatMap { folders.getValue(it) } + rows else rows
+    }
     val available = remember(choices, damaged) {
         choices.mapNotNull { if (it.path in damaged) null else it.entry }
     }
@@ -122,10 +126,19 @@ private fun DownloadsContent(shell: Shell, folder: String, columns: Int, backSta
         }
     }
     fun toggle(group: List<Offline>) {
+        if (vm.batches.busy.value) return
         val paths = group.map { it.path }
         selected = if (selected.containsAll(paths)) selected - paths.toSet() else selected + paths
     }
-    androidx.activity.compose.BackHandler(selecting) { reset() }
+    SelectionMode(shell, selecting, ::reset)
+    val busy by vm.batches.busy.collectAsStateWithLifecycle()
+    val choicePaths = remember(choices) { choices.mapTo(linkedSetOf()) { it.path } }
+    LaunchedEffect(choicePaths) { selected = selected.intersect(choicePaths) }
+    fun start(group: List<Offline>) {
+        if (selecting) return
+        selecting = true
+        selected = group.mapTo(linkedSetOf()) { it.path }
+    }
     if (deleting.isNotEmpty()) DeleteDownloads(deleting, shell) { deleting = emptyList(); reset() }
     if (confirm) AlertDialog(onDismissRequest = { confirm = false },
         title = { Text("取消全部下载任务？") }, text = { Text("未完成的传输会被清除，已下载的文件会保留。") },
@@ -152,168 +165,184 @@ private fun DownloadsContent(shell: Shell, folder: String, columns: Int, backSta
         key(id) { remember(id) { vm.transferFiles(id) }.collectAsStateWithLifecycle(emptyList()).value }
     }.orEmpty()
     val detailQueue = remember(details) { details.mapNotNull { dev.asmrmoon.util.media(it.path) } }
-    PageList(shell, folder.substringAfterLast('/').ifEmpty { "本地下载" }, back = true, list = list,
-        refreshing = loading, refresh = { refresh++ }, actions = {
-            if (folder.isEmpty() && !selecting) {
-                Glyph(Icons.Rounded.Subscriptions, "订阅下载") { shell.nav.navigate("subscriptions") }
-                Glyph(Icons.Rounded.Tune, "下载设置与空间") { shell.mine("downloadSettings") }
-            }
-            if (folder.isNotEmpty() && !selecting) {
-                val checking = tasks.any { it.path == folder && it.status in setOf("queued", "running") }
-                val wait by vm.downloadWaiting.collectAsStateWithLifecycle()
-                TextButton(onClick = { vm.download(MediaEntry(folder, MediaType.FOLDER), announce = false) },
-                    enabled = !checking,
-                    modifier = Modifier.heightIn(min = 48.dp)) {
-                    if (checking && wait == null) {
-                        CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-                        Spacer(Modifier.width(6.dp))
+    Column(Modifier.fillMaxSize()) {
+        if (selecting) Box(Modifier.padding(horizontal = 16.dp)) {
+            BatchHeader(selected.size, choices.isNotEmpty() && selected.containsAll(choicePaths),
+                !busy && choices.isNotEmpty(), ::reset) { toggle(choices) }
+        }
+        Box(Modifier.weight(1f)) {
+            PageList(shell, folder.substringAfterLast('/').ifEmpty { "本地下载" }, back = true, list = list, showHeader = !selecting,
+                refreshing = loading, refresh = if (selecting) null else ({ refresh++ }), actions = {
+                    if (folder.isEmpty()) {
+                        Glyph(Icons.Rounded.Subscriptions, "订阅下载") { shell.nav.navigate("subscriptions") }
+                        Glyph(Icons.Rounded.Tune, "下载设置与空间") { shell.mine("downloadSettings") }
                     }
-                    Text(if (checking) wait ?: "检查中" else "检查更新")
-                }
-            }
-            if (tab == 0 && all.isNotEmpty()) Glyph(if (selecting) Icons.Rounded.Close else Icons.Rounded.Checklist,
-                if (selecting) "结束选择" else "批量选择") { if (selecting) reset() else selecting = true }
-        }) {
-        if (folder.isEmpty()) item {
-            if (!compactSearch(shell.ui.searchFocused)) {
-                SegmentedPicker(listOf("已下载", "下载任务 · ${tasks.size}"), tab) { tab = it; reset() }
-            }
-        }
-        if (tab == 1) {
-            item {
-                Section(if (tasks.isEmpty()) "暂无任务" else "下载任务") {
-                    if (tasks.isNotEmpty()) TextButton(onClick = { confirm = true }) { Text("全部取消") }
-                }
-            }
-            for (task in tasks) {
-                val open = expanded == task.id
-                item(key = task.id) {
-                    TransferRow(task, summaries[task.id], shell, open) { expanded = if (open) null else task.id }
-                }
-                if (open) {
-                    items(details, key = { task.id + it.path }) { TransferChild(task, it, detailQueue, shell) }
-                }
-            }
-            return@PageList
-        }
-        item {
-            if (failed) Label("无法读取下载目录，请下拉重试")
-            if (!selecting) LocalSearch(shell, query, "搜索本地下载") { query = it }
-            if (all.isEmpty() && !loading && !failed) Label(if (searching) "没有匹配的下载" else "暂无下载，点作品旁的「更多」即可下载。", lines = 3)
-            if (all.isNotEmpty()) {
-                val total = "${all.size} 个文件 · " + Formatter.formatShortFileSize(context, all.sumOf { it.size })
-                val filters: @Composable () -> Unit = {
-                    SegmentedPicker(listOf("全部", "音频", "视频", "目录"), filter) { filter = it; reset() }
-                }
-                val actions: @Composable RowScope.() -> Unit = {
-                    if (selecting) {
-                        val allChosen = choices.isNotEmpty() && choices.all { it.path in selected }
-                        TextButton(onClick = { toggle(choices) }, enabled = choices.isNotEmpty()) {
-                            Text(if (allChosen) "取消全选" else "全选", maxLines = 1)
-                        }
-                        Label("已选 ${selected.size}", Modifier.weight(1f))
-                        DeleteSelectedDownloads(selected.isNotEmpty()) { deleting = selected.mapNotNull(files::get) }
-                    } else {
-                        MoonIconLabel(onClick = { shell.local(available.first(), available) }, enabled = available.isNotEmpty()) {
-                            Icon(Icons.Rounded.PlayArrow, null); Text("全部播放")
-                        }
-                        Spacer(Modifier.weight(1f))
-                        if (folder.isEmpty() && !searching) Glyph(Icons.Rounded.FolderCopy, "按组管理") {
-                            shell.mine("downloadGroups")
-                        }
-                        SortButton("下载排序", sort.symbol, sort.label, sort.next().label) {
-                            sort = sort.next()
-                            list.requestScrollToItem(0)
+                    if (folder.isNotEmpty()) {
+                        val checking = tasks.any { it.path == folder && it.status in setOf("queued", "running") }
+                        val wait by vm.downloadWaiting.collectAsStateWithLifecycle()
+                        TextButton(onClick = { vm.download(MediaEntry(folder, MediaType.FOLDER), announce = false) },
+                            enabled = !checking,
+                            modifier = Modifier.heightIn(min = 48.dp)) {
+                            if (checking && wait == null) {
+                                CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                                Spacer(Modifier.width(6.dp))
+                            }
+                            Text(if (checking) wait ?: "检查中" else "检查更新")
                         }
                     }
-                }
-                // 短横屏把筛选和操作放到同一行。大字或窄窗口放不下就回到分行。
-                BoxWithConstraints(Modifier.fillMaxWidth()) {
-                    val font = androidx.compose.ui.platform.LocalDensity.current.fontScale
-                    if (isShortLandscape() && maxWidth >= 520.dp * font.coerceAtLeast(1f)) Column {
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            filters()
-                            actions()
-                        }
-                        Label(total, Modifier.padding(vertical = 4.dp))
-                    } else Column {
-                        Label(total, Modifier.padding(vertical = 10.dp))
-                        filters()
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, content = actions)
+                    if (tab == 0 && all.isNotEmpty()) Glyph(Icons.Rounded.Checklist, "批量选择") {
+                        selecting = true
+                    }
+                }) {
+                if (folder.isEmpty()) item {
+                    if (!selecting && !compactSearch(shell.ui.searchFocused)) {
+                        SegmentedPicker(listOf("已下载", "下载任务 · ${tasks.size}"), tab) { tab = it; reset() }
                     }
                 }
-                if (choices.isEmpty()) Label("此分类暂无内容")
-            }
-        }
-        // 3、列表与网格使用相同的离线队列，分片、附属文档和压缩包不加入播放。
-        if (showFolders) items(folderPaths, key = { "folder:$it" }) { path ->
-            val children = folders.getValue(path)
-            val name = path.substringAfterLast('/')
-            Row(Modifier.fillMaxWidth().rowPress {
-                if (selecting) toggle(children) else shell.mine("downloads/" + Uri.encode(path))
-            }.heightIn(min = 64.dp), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                DownloadArt(shell, MediaEntry(path, MediaType.FOLDER))
-                Column(Modifier.weight(1f)) {
-                    NameText(name)
-                    if (names.getValue(name) > 1) Label(path.substringBeforeLast('/').ifEmpty { "/" })
-                    val broken = children.count { it.path in damaged }
-                    if (broken > 0) Label("${children.size} 个作品 · $broken 个损坏")
-                    else Label("${children.size} 个作品 · " + Formatter.formatShortFileSize(context, children.sumOf { it.size }))
-                }
-                if (selecting) DownloadCheckbox(children.all { it.path in selected })
-                else Icon(Icons.Rounded.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        }
-        items(repairs, key = { it.path }) { file ->
-            DamagedDownload(shell, file, tasks.firstOrNull { it.path == file.path },
-                (file.path in selected).takeIf { selecting }, { toggle(listOf(file)) }, { deleting = listOf(file) })
-        }
-        items(groups, key = { it.first().path }) { group ->
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                for (file in group) {
-                    val entry = file.entry
-                    val grid = count > 1 && entry != null
-                    val open = {
-                        when {
-                            selecting -> toggle(listOf(file))
-                            entry != null -> shell.local(entry, playable)
-                            dev.asmrmoon.domain.attachmentKind(file.path) != null -> preview = file.path
-                            else -> shareDownload(context, file)
+                if (tab == 1) {
+                    item {
+                        Section(if (tasks.isEmpty()) "暂无任务" else "下载任务") {
+                            if (tasks.isNotEmpty()) TextButton(onClick = { confirm = true }) { Text("全部取消") }
                         }
                     }
-                    val size = Formatter.formatShortFileSize(context, file.size)
-                    if (grid) {
-                        val press = rememberPress(file.path)
-                        Column(Modifier.weight(1f).pressClick(press) { open() }.padding(vertical = 6.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally) {
-                            Box(Modifier.fillMaxWidth().aspectRatio(1f), contentAlignment = Alignment.Center) {
-                                MoonArt(entry, Modifier.fillMaxSize().artworkPress(press), cachedOnly = true)
-                                Box(Modifier.align(Alignment.TopEnd)) {
-                                    ResourceMenu(shell, entry, playable, placement = MenuPlacement.CORNER, localOnly = true,
-                                        onDeleteDownload = { deleting = listOf(file) })
+                    for (task in tasks) {
+                        val open = expanded == task.id
+                        item(key = task.id) {
+                            TransferRow(task, summaries[task.id], shell, open) { expanded = if (open) null else task.id }
+                        }
+                        if (open) {
+                            items(details, key = { task.id + it.path }) { TransferChild(task, it, detailQueue, shell) }
+                        }
+                    }
+                    return@PageList
+                }
+                item {
+                    if (failed) Label("无法读取下载目录，请下拉重试")
+                    if (!selecting) LocalSearch(shell, query, "搜索本地下载") { query = it }
+                    if (all.isEmpty() && !loading && !failed) Label(if (searching) "没有匹配的下载" else "暂无下载，点作品旁的「更多」即可下载。", lines = 3)
+                    if (all.isNotEmpty() && !selecting) {
+                        val total = "${all.size} 个文件 · " + Formatter.formatShortFileSize(context, all.sumOf { it.size })
+                        val filters: @Composable () -> Unit = {
+                            SegmentedPicker(listOf("全部", "音频", "视频", "目录"), filter) { filter = it; reset() }
+                        }
+                        val actions: @Composable RowScope.() -> Unit = {
+                            MoonIconLabel(onClick = { shell.local(available.first(), available) }, enabled = available.isNotEmpty()) {
+                                Icon(Icons.Rounded.PlayArrow, null); Text("全部播放")
+                            }
+                            Spacer(Modifier.weight(1f))
+                            if (folder.isEmpty() && !searching) Glyph(Icons.Rounded.FolderCopy, "按组管理") {
+                                shell.mine("downloadGroups")
+                            }
+                            SortButton("下载排序", sort.symbol, sort.label, sort.next().label) {
+                                sort = sort.next()
+                                list.requestScrollToItem(0)
+                            }
+                        }
+                        // 短横屏把筛选和操作放到同一行。大字或窄窗口放不下就回到分行。
+                        BoxWithConstraints(Modifier.fillMaxWidth()) {
+                            val font = androidx.compose.ui.platform.LocalDensity.current.fontScale
+                            if (isShortLandscape() && maxWidth >= 520.dp * font.coerceAtLeast(1f)) Column {
+                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    filters()
+                                    actions()
+                                }
+                                Label(total, Modifier.padding(vertical = 4.dp))
+                            } else Column {
+                                Label(total, Modifier.padding(vertical = 10.dp))
+                                filters()
+                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, content = actions)
+                            }
+                        }
+                        if (choices.isEmpty()) Label("此分类暂无内容")
+                    }
+                }
+                // 3、列表与网格使用相同的离线队列，分片、附属文档和压缩包不加入播放。
+                if (showFolders) items(folderPaths, key = { "folder:$it" }) { path ->
+                    val children = folders.getValue(path)
+                    val name = path.substringAfterLast('/')
+                    Row(Modifier.fillMaxWidth().selectionClick(path, { start(children) }, {
+                        if (selecting) toggle(children) else shell.mine("downloads/" + Uri.encode(path))
+                    }).heightIn(min = 64.dp), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        DownloadArt(shell, MediaEntry(path, MediaType.FOLDER))
+                        Column(Modifier.weight(1f)) {
+                            NameText(name, previewOnHold = selecting)
+                            if (names.getValue(name) > 1) Label(path.substringBeforeLast('/').ifEmpty { "/" })
+                            val broken = children.count { it.path in damaged }
+                            if (broken > 0) Label("${children.size} 个作品 · $broken 个损坏")
+                            else Label("${children.size} 个作品 · " + Formatter.formatShortFileSize(context, children.sumOf { it.size }))
+                        }
+                        if (selecting) DownloadCheckbox(children.all { it.path in selected })
+                        else Icon(Icons.Rounded.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                items(repairs, key = { it.path }) { file ->
+                    DamagedDownload(shell, file, tasks.firstOrNull { it.path == file.path },
+                        (file.path in selected).takeIf { selecting }, { toggle(listOf(file)) }, { deleting = listOf(file) })
+                }
+                items(groups, key = { it.first().path }) { group ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        for (file in group) {
+                            val entry = file.entry
+                            val grid = count > 1 && entry != null
+                            val open = {
+                                when {
+                                    selecting -> toggle(listOf(file))
+                                    entry != null -> shell.local(entry, playable)
+                                    dev.asmrmoon.domain.attachmentKind(file.path) != null -> preview = file.path
+                                    else -> shareDownload(context, file)
                                 }
                             }
-                            NameText(file.name)
-                            Label(size)
-                        }
-                    } else {
-                        Row(Modifier.weight(1f).rowPress { open() }.heightIn(min = 66.dp),
-                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            if (entry == null) MenuIcon(Icons.Rounded.Description, skyTint) else MoonArt(entry, Modifier.size(46.dp), cachedOnly = true)
-                            Column(Modifier.weight(1f)) {
-                                NameText(file.name)
-                                Label(size)
+                            val size = Formatter.formatShortFileSize(context, file.size)
+                            if (grid) {
+                                val press = rememberPress(file.path)
+                                Column(Modifier.weight(1f).selectionClick(file.path, { start(listOf(file)) }, open, source = press).padding(vertical = 6.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Box(Modifier.fillMaxWidth().aspectRatio(1f), contentAlignment = Alignment.Center) {
+                                        MoonArt(entry, Modifier.fillMaxSize().artworkPress(press), cachedOnly = true)
+                                        if (selecting) Box(Modifier.align(Alignment.TopEnd).padding(3.dp)
+                                            .background(MaterialTheme.colorScheme.surface.copy(alpha = .94f),
+                                                androidx.compose.foundation.shape.RoundedCornerShape(7.dp)).padding(2.dp)) {
+                                            Checkbox(file.path in selected, null)
+                                        }
+                                        else Box(Modifier.align(Alignment.TopEnd)) {
+                                            ResourceMenu(shell, entry, playable, placement = MenuPlacement.CORNER, localOnly = true, onSelect = { start(listOf(file)) },
+                                                onDeleteDownload = { deleting = listOf(file) })
+                                        }
+                                    }
+                                    NameText(file.name, previewOnHold = selecting)
+                                    Label(size)
+                                }
+                            } else {
+                                Row(Modifier.weight(1f).selectionClick(file.path, { start(listOf(file)) }, open).heightIn(min = 66.dp),
+                                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    if (entry == null) MenuIcon(Icons.Rounded.Description, skyTint) else MoonArt(entry, Modifier.size(46.dp), cachedOnly = true)
+                                    Column(Modifier.weight(1f)) {
+                                        NameText(file.name, previewOnHold = selecting)
+                                        Label(size)
+                                    }
+                                    if (selecting) DownloadCheckbox(file.path in selected)
+                                    else if (entry != null) ResourceMenu(shell, entry, playable, localOnly = true,
+                                        onDeleteDownload = { deleting = listOf(file) })
+                                    else Glyph(Icons.Rounded.Share, "分享文件") { shareDownload(context, file) }
+                                }
                             }
-                            if (selecting) DownloadCheckbox(file.path in selected)
-                            else if (entry != null) ResourceMenu(shell, entry, playable, localOnly = true,
-                                onDeleteDownload = { deleting = listOf(file) })
-                            else Glyph(Icons.Rounded.Share, "分享文件") { shareDownload(context, file) }
                         }
+                        if (group.first().entry != null) repeat(count - group.size) { Spacer(Modifier.weight(1f)) }
                     }
                 }
-                if (group.first().entry != null) repeat(count - group.size) { Spacer(Modifier.weight(1f)) }
+            }
+        }
+        if (selecting) Box(Modifier.padding(horizontal = 16.dp)) {
+            val tracks = remember(available, selected) { available.filter { it.path in selected } }
+            BatchBar {
+                MediaBatchButtons(shell, tracks, busy, ::reset, { pending ->
+                    if (pending.isEmpty()) reset() else selected = pending
+                }, localOnly = true)
+                BatchButton(Icons.Rounded.DeleteOutline, "删除", selected.isNotEmpty() && !busy) {
+                    deleting = choices.filter { it.path in selected }
+                }
             }
         }
     }
