@@ -16,12 +16,16 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.asmrmoon.ui.theme.GlyphStyle
 import dev.asmrmoon.ui.theme.colors
 
 /** 纯图标入口共用按钮交互，保留各处的读屏标签与启用条件。 */
 @Composable
-internal fun Glyph(icon: ImageVector, label: String, enabled: Boolean = true, action: () -> Unit) {
-    MoonIconButton(action, enabled = enabled) { Icon(icon, label) }
+internal fun Glyph(icon: ImageVector, label: String, enabled: Boolean = true, style: GlyphStyle? = null,
+    action: () -> Unit) {
+    MoonIconButton(action, enabled = enabled) {
+        Icon(icon, label, if (style == null) Modifier else Modifier.size(style.size).offset(style.x, style.y))
+    }
 }
 
 @Composable

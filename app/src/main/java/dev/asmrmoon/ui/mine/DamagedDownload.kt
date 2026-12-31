@@ -14,11 +14,13 @@ import dev.asmrmoon.data.local.entity.Transfer
 import dev.asmrmoon.model.MediaEntry
 import dev.asmrmoon.model.MediaType
 import dev.asmrmoon.ui.components.FormDialog
-import dev.asmrmoon.ui.components.Glyph
-import dev.asmrmoon.ui.components.MenuIcon
-import dev.asmrmoon.ui.components.NameText
+import dev.asmrmoon.ui.components.ResourceGlyph
+import dev.asmrmoon.ui.components.ResourceLabel
+import dev.asmrmoon.ui.components.ResourcePlaceholder
+import dev.asmrmoon.ui.components.ResourceTitle
 import dev.asmrmoon.ui.components.rowPress
 import dev.asmrmoon.ui.navigation.Shell
+import dev.asmrmoon.ui.theme.ResourceListStyle
 import dev.asmrmoon.ui.theme.colors
 
 /** 损坏文件只提供修复和删除。批量选择时与正常文件共用选择集合，点整行只切换选中状态。 */
@@ -29,12 +31,12 @@ internal fun DamagedDownload(shell: Shell, file: Offline, task: Transfer?, check
     val parent = file.path.substringBeforeLast('/', "")
     var confirm by remember(file.uri) { mutableStateOf(false) }
     val selection = if (checked == null) Modifier else Modifier.rowPress(onClick = toggle)
-    Row(Modifier.fillMaxWidth().then(selection).heightIn(min = 66.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        MenuIcon(Icons.Rounded.ErrorOutline, colors.error)
-        Column(Modifier.weight(1f)) {
-            NameText(file.name)
-            Text("文件损坏", color = colors.error, style = MaterialTheme.typography.bodySmall)
+    Row(Modifier.fillMaxWidth().then(selection).heightIn(min = ResourceListStyle.rowHeight),
+        verticalAlignment = Alignment.CenterVertically) {
+        ResourcePlaceholder(Icons.Rounded.ErrorOutline, colors.error)
+        Column(Modifier.weight(1f).padding(horizontal = ResourceListStyle.gap, vertical = ResourceListStyle.textPadding)) {
+            ResourceTitle(file.name)
+            ResourceLabel("文件损坏", color = colors.error)
         }
         if (checked != null) DownloadCheckbox(checked)
         else {
@@ -58,7 +60,7 @@ internal fun DamagedDownload(shell: Shell, file: Offline, task: Transfer?, check
                     else -> "重新下载"
                 })
             }
-            Glyph(Icons.Rounded.DeleteOutline, "删除", action = delete)
+            ResourceGlyph(Icons.Rounded.DeleteOutline, "删除", action = delete)
         }
     }
     // 2、附件由目录任务下载。检查可能下载同目录其他文件，先说明范围并征得确认。

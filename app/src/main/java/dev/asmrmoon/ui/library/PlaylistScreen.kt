@@ -10,7 +10,6 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.asmrmoon.domain.authorOf
@@ -22,6 +21,7 @@ import dev.asmrmoon.model.isDeviceId
 import dev.asmrmoon.model.title
 import dev.asmrmoon.ui.components.*
 import dev.asmrmoon.ui.navigation.Shell
+import dev.asmrmoon.ui.theme.ResourceListStyle
 import dev.asmrmoon.ui.theme.colors
 import kotlinx.coroutines.*
 
@@ -49,7 +49,7 @@ private fun PlaylistHandle(shell: Shell, drag: ListReorder, id: String?, key: St
         }
     }
     MoonIconButton(open, handle) {
-        Icon(Icons.Rounded.MoreVert, if (id == null) "管理歌单" else "作品操作")
+        Icon(Icons.Rounded.MoreVert, if (id == null) "管理歌单" else "作品操作", Modifier.size(ResourceListStyle.action))
     }
 }
 
@@ -105,15 +105,15 @@ internal fun PlaylistsScreen(shell: Shell) {
                     val item = visible.getValue(key)
                     Row(Modifier.reorderMotion(this, drag, key).fillMaxWidth().resourceGroup(index, visible.size)
                         .resourceTarget(key, selection, { first = key }, { shell.mine("playlists/" + key) })
-                        .heightIn(min = 68.dp).padding(start = 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        .heightIn(min = ResourceListStyle.rowHeight).padding(start = ResourceListStyle.groupInset, end = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(ResourceListStyle.gap)) {
                         val cover = item.paths.firstNotNullOfOrNull { path -> shell.resolve(path)?.takeUnless { it.unavailable } }
-                        if (cover == null) Box(Modifier.size(46.dp), contentAlignment = Alignment.Center) {
-                            MenuIcon(Icons.AutoMirrored.Rounded.QueueMusic)
-                        } else MoonArt(cover, Modifier.size(46.dp), cachedOnly = true)
-                        Column(Modifier.weight(1f)) {
-                            NameText(item.name, fontWeight = FontWeight.Medium, previewOnHold = selection != null)
-                            Label("${item.paths.size} 个作品")
+                        if (cover == null) ResourcePlaceholder(Icons.AutoMirrored.Rounded.QueueMusic)
+                        else ResourceArt(cover, cachedOnly = true)
+                        Column(Modifier.weight(1f).padding(vertical = ResourceListStyle.textPadding)) {
+                            ResourceTitle(item.name, previewOnHold = selection != null)
+                            ResourceLabel("${item.paths.size} 个作品")
                         }
                         if (selection == null) PlaylistMenu(shell, item, drag, handles)
                         else selection.Mark(key, Modifier.padding(12.dp))
@@ -259,26 +259,27 @@ internal fun PlaylistScreen(shell: Shell, id: String) {
                     val active = shell.playback.path == path
                     Row(Modifier.reorderMotion(this, drag, path).fillMaxWidth().resourceGroup(index, rows.size)
                         .resourceTarget(path, selection, { opening?.cancel(); first = path }, { play(row) })
-                        .heightIn(min = 68.dp).padding(start = 12.dp, end = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        MoonArt(row, Modifier.size(46.dp), cachedOnly = true)
-                        Column(Modifier.weight(1f)) {
-                            NameText(row.title, color = if (active) colors.primary else colors.onSurface,
+                        .heightIn(min = ResourceListStyle.rowHeight).padding(start = ResourceListStyle.groupInset, end = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(ResourceListStyle.gap)) {
+                        ResourceArt(row, cachedOnly = true)
+                        Column(Modifier.weight(1f).padding(vertical = ResourceListStyle.textPadding)) {
+                            ResourceTitle(row.title, color = if (active) colors.primary else colors.onSurface,
                                 previewOnHold = selection != null)
                             when {
-                                row.unavailable -> Label("资源已失效")
-                                row.device != null -> Label(row.device.artist ?: "本地媒体",
+                                row.unavailable -> ResourceLabel("资源已失效")
+                                row.device != null -> ResourceLabel(row.device.artist ?: "本地媒体",
                                     if (selection != null) Modifier else Modifier.textAction("所在目录") { shell.locate(row) })
                                 else -> authorOf(row)?.let { author ->
-                                    Label(author.name, if (selection != null) Modifier else
+                                    ResourceLabel(author.name, if (selection != null) Modifier else
                                         Modifier.textAction("作者主页") { shell.locate(row, author) })
                                 }
                             }
                         }
                         if (selection != null) selection.Mark(path, Modifier.padding(12.dp))
                         else {
-                            if (active) Icon(Icons.Rounded.GraphicEq, "当前作品", tint = colors.primary)
-                            else if (path in offline) Icon(Icons.Rounded.DownloadDone, "已下载", tint = colors.primary)
+                            if (active) Icon(Icons.Rounded.GraphicEq, "当前作品", Modifier.size(ResourceListStyle.action), tint = colors.primary)
+                            else if (path in offline) Icon(Icons.Rounded.DownloadDone, "已下载", Modifier.size(ResourceListStyle.action), tint = colors.primary)
                             PlaylistTrackMenu(shell, id, row, rows, handles, drag)
                         }
                     }

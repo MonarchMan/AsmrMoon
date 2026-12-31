@@ -22,6 +22,7 @@ import dev.asmrmoon.model.MediaOrigin
 import dev.asmrmoon.model.MediaType
 import dev.asmrmoon.ui.components.*
 import dev.asmrmoon.ui.navigation.Shell
+import dev.asmrmoon.ui.theme.ResourceListStyle
 import kotlinx.coroutines.launch
 
 /** 单项、批量和队列共用。新歌单仅暂存名称，取消整个选择框时不留下空歌单。 */
@@ -128,12 +129,12 @@ private fun PlaylistTarget(icon: ImageVector, title: String, hint: String, count
     chosen: Boolean, enabled: Boolean, toggle: (Boolean) -> Unit) {
     val full = count == total
     Row(Modifier.fillMaxWidth().toggleable(full || chosen, enabled && !full, Role.Checkbox, onValueChange = toggle)
-        .heightIn(min = 58.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        .heightIn(min = ResourceListStyle.rowHeight).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(ResourceListStyle.gap)) {
         MenuIcon(icon)
-        Column(Modifier.weight(1f)) {
-            NameText(title)
-            Label(when {
+        Column(Modifier.weight(1f).padding(vertical = ResourceListStyle.textPadding)) {
+            ResourceTitle(title)
+            ResourceLabel(when {
                 full -> "$hint · 已收录"
                 count > 0 -> "$hint · 已收录 $count/$total"
                 else -> hint

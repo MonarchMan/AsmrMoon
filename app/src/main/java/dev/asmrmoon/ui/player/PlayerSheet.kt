@@ -40,14 +40,17 @@ import dev.asmrmoon.ui.components.reorderMotion
 import dev.asmrmoon.ui.components.FormDialog
 import dev.asmrmoon.ui.components.Glyph
 import dev.asmrmoon.ui.components.Label
-import dev.asmrmoon.ui.components.MoonArt
 import dev.asmrmoon.ui.components.MoonIconLabel
-import dev.asmrmoon.ui.components.NameText
+import dev.asmrmoon.ui.components.ResourceArt
+import dev.asmrmoon.ui.components.ResourceGlyph
+import dev.asmrmoon.ui.components.ResourceLabel
+import dev.asmrmoon.ui.components.ResourceTitle
 import dev.asmrmoon.ui.components.isShortLandscape
 import dev.asmrmoon.ui.components.rowContour
 import dev.asmrmoon.ui.navigation.Panel
 import dev.asmrmoon.ui.navigation.Shell
 import dev.asmrmoon.ui.settings.CachePanel
+import dev.asmrmoon.ui.theme.ResourceListStyle
 import dev.asmrmoon.ui.theme.colors
 
 /** 全屏快捷菜单和常规倍速面板共用同一组选项。 */
@@ -274,34 +277,40 @@ internal fun QueueContent(shell: Shell, compact: Boolean = false, save: (@Compos
         }
         if (merged) save?.invoke()
     }
-    // 3、同一窗口的路径唯一。切换前后沿用同一行键，保留滚动锚点。
+    // 3、全屏小窗只显示标题，普通面板保留小封面和作者。两个入口共用标题与操作图标尺寸。
+    val rowHeight = if (compact) 48.dp else ResourceListStyle.rowHeight
+    val gap = ResourceListStyle.gap
+    val cover = ResourceListStyle.compactCover
+    // 3.a、同一窗口的路径唯一。切换前后沿用同一行键，保留滚动锚点。
     LazyColumn(state = list, modifier = Modifier.heightIn(max = 460.dp)) {
         items(window.history, key = { it }) { path ->
             val entry = shell.resolve(path) ?: return@items
             Row(Modifier.animateItem().fillMaxWidth().clip(RoundedCornerShape(14.dp))
                 .clickable { shell.access(entry) { player.select(path); close() } }
-                .heightIn(min = if (compact) 48.dp else 64.dp).padding(horizontal = 10.dp),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (!compact) Box(Modifier.alpha(.7f)) { MoonArt(entry, Modifier.size(44.dp), cachedOnly = true) }
+                .heightIn(min = rowHeight).padding(horizontal = gap),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(gap)) {
+                if (!compact) ResourceArt(entry, Modifier.alpha(.7f), cachedOnly = true, size = cover)
                 Column(Modifier.weight(1f)) {
-                    NameText(entry.title, color = colors.onSurfaceVariant)
-                    if (!compact) (entry.device?.artist ?: authorOf(entry)?.name)?.let { Label(it) }
+                    ResourceTitle(entry.title, color = colors.onSurfaceVariant)
+                    if (!compact) (entry.device?.artist ?: authorOf(entry)?.name)?.let { ResourceLabel(it) }
                 }
             }
         }
         window.current?.let { path ->
             item(key = path) {
                 val entry = shell.resolve(path) ?: return@item
+                // 声波与待播行的移除图标对齐，点按声波仍由整行处理。
+                val endInset = (48.dp - ResourceListStyle.action) / 2
                 Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(selectedSurface(colors.surface))
-                    .clickable { player.select(path); close() }.heightIn(min = if (compact) 48.dp else 64.dp)
-                    .padding(start = 10.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    if (!compact) MoonArt(entry, Modifier.size(44.dp), cachedOnly = player.localOnly(path))
+                    .clickable { player.select(path); close() }.heightIn(min = rowHeight)
+                    .padding(start = gap, end = endInset), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(gap)) {
+                    if (!compact) ResourceArt(entry, cachedOnly = player.localOnly(path), size = cover)
                     Column(Modifier.weight(1f)) {
-                        NameText(entry.title, color = colors.primary)
-                        if (!compact) Label(listOfNotNull("当前作品", entry.device?.artist ?: authorOf(entry)?.name).joinToString(" · "))
+                        ResourceTitle(entry.title, color = colors.primary)
+                        if (!compact) ResourceLabel(listOfNotNull("当前作品", entry.device?.artist ?: authorOf(entry)?.name).joinToString(" · "))
                     }
-                    Icon(Icons.Rounded.GraphicEq, "当前作品", tint = colors.primary)
+                    Icon(Icons.Rounded.GraphicEq, "当前作品", Modifier.size(ResourceListStyle.action), tint = colors.primary)
                 }
             }
         }
@@ -314,15 +323,15 @@ internal fun QueueContent(shell: Shell, compact: Boolean = false, save: (@Compos
             Row(Modifier.reorderMotion(this, drag, path).then(handle).fillMaxWidth().clip(RoundedCornerShape(14.dp)),
                 verticalAlignment = Alignment.CenterVertically) {
                 Row(Modifier.weight(1f).clickable(enabled = drag.active == null) { player.select(path); close() }
-                    .heightIn(min = if (compact) 48.dp else 64.dp).padding(start = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    if (!compact) MoonArt(entry, Modifier.size(44.dp), cachedOnly = player.localOnly(path))
+                    .heightIn(min = rowHeight).padding(start = gap),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(gap)) {
+                    if (!compact) ResourceArt(entry, cachedOnly = player.localOnly(path), size = cover)
                     Column(Modifier.weight(1f)) {
-                        NameText(entry.title, previewOnHold = !moving)
-                        if (!compact) (entry.device?.artist ?: authorOf(entry)?.name)?.let { Label(it) }
+                        ResourceTitle(entry.title, previewOnHold = !moving)
+                        if (!compact) (entry.device?.artist ?: authorOf(entry)?.name)?.let { ResourceLabel(it) }
                     }
                 }
-                Glyph(Icons.Rounded.Close, "移出队列", enabled = drag.active == null) {
+                ResourceGlyph(Icons.Rounded.Close, "移出队列", enabled = drag.active == null) {
                     // 撤销由服务校验原窗口，界面仅需保留作品标识。
                     removed = path
                     player.remove(path)

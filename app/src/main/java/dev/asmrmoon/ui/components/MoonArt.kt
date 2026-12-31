@@ -16,6 +16,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.asmrmoon.domain.authorOf
 import dev.asmrmoon.model.MediaEntry
@@ -23,10 +24,11 @@ import dev.asmrmoon.model.MediaType
 import dev.asmrmoon.ui.theme.colors
 import kotlin.math.sin
 
+/** 列表可指定圆角和图标尺寸。网格和大封面根据实际画幅自行计算占位大小。 */
 @Composable
 internal fun MoonArt(entry: MediaEntry?, modifier: Modifier, round: Boolean = false, showCover: Boolean = true,
-                     cachedOnly: Boolean = false) {
-    Box(modifier.clip(if (round) CircleShape else RoundedCornerShape(12.dp))) {
+                     cachedOnly: Boolean = false, radius: Dp = 12.dp, iconSize: Dp? = null) {
+    Box(modifier.clip(if (round) CircleShape else RoundedCornerShape(radius))) {
         if (entry != null) {
             val icon = when (entry.kind) {
                 MediaType.AUDIO -> Icons.Rounded.MusicNote
@@ -36,7 +38,7 @@ internal fun MoonArt(entry: MediaEntry?, modifier: Modifier, round: Boolean = fa
             BoxWithConstraints(Modifier.matchParentSize().background(colors.surfaceVariant), contentAlignment = Alignment.Center) {
                 val large = maxHeight >= 145.dp
                 val banner = large && maxWidth > maxHeight * 1.35f
-                val size = (minOf(maxWidth, maxHeight) * if (banner) .27f else .62f).coerceAtMost(102.dp)
+                val size = iconSize ?: (minOf(maxWidth, maxHeight) * if (banner) .27f else .62f).coerceAtMost(102.dp)
                 Icon(icon, null, Modifier.size(size).then(if (banner)
                     Modifier.offset(x = maxWidth * .36f, y = -maxHeight * .32f) else Modifier), tint = colors.primary)
             }

@@ -21,6 +21,7 @@ import dev.asmrmoon.model.MediaEntry
 import dev.asmrmoon.model.MediaOrigin
 import dev.asmrmoon.model.MediaType
 import dev.asmrmoon.ui.navigation.Shell
+import dev.asmrmoon.ui.theme.GlyphStyle
 import dev.asmrmoon.ui.theme.colors
 
 /** 资料库作者头像只提供长按锚点，作品角标与常规列表按钮共用菜单。 */
@@ -38,7 +39,7 @@ internal val LocalLibrarySection = staticCompositionLocalOf<LibrarySection?> { n
 internal fun ResourceMenu(shell: Shell, item: MediaEntry, rows: List<MediaEntry>, cloud: Boolean = false,
     player: Boolean = false, placement: MenuPlacement = MenuPlacement.BUTTON, anchor: Any = remember(item.path) { Any() },
     localOnly: Boolean = false, onSelect: (() -> Unit)? = null, onDeleteDownload: (() -> Unit)? = null,
-    beforeOpen: () -> Unit = {}) {
+    buttonIcon: GlyphStyle? = null, beforeOpen: () -> Unit = {}) {
     val page = LocalQueuePage.current
     val ui = shell.ui
     val files by shell.vm.offline.collectAsStateWithLifecycle()
@@ -59,7 +60,7 @@ internal fun ResourceMenu(shell: Shell, item: MediaEntry, rows: List<MediaEntry>
         val open = { beforeOpen(); ui.actions = anchor }
         when (placement) {
             MenuPlacement.BUTTON -> Glyph(Icons.Rounded.MoreVert,
-                "更多操作", action = open)
+                "更多操作", style = buttonIcon, action = open)
             // 48 dp 触控区会覆盖小格的部分封面，按住这里也应选中，短按仍开菜单。
             MenuPlacement.CORNER -> {
                 val press = rememberPress(item.path)

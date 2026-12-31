@@ -32,6 +32,7 @@ import androidx.compose.ui.semantics.stateDescription
 import coil.compose.AsyncImage
 import dev.asmrmoon.domain.authorOf
 import dev.asmrmoon.model.MediaEntry
+import dev.asmrmoon.ui.theme.ResourceListStyle
 import dev.asmrmoon.ui.theme.colors
 import dev.asmrmoon.ui.theme.skyTint
 import dev.asmrmoon.util.media
@@ -39,18 +40,17 @@ import dev.asmrmoon.util.media
 /** 作者只用自己的持久头像，子目录不继承头像。未发布的视频仅查已有帧，避免抢占下载带宽。 */
 @Composable
 internal fun DownloadArt(shell: Shell, entry: MediaEntry?) {
-    val size = Modifier.size(46.dp)
     if (entry == null) {
-        MenuIcon(Icons.Rounded.Description, skyTint)
+        ResourcePlaceholder(Icons.Rounded.Description, skyTint)
     } else if (entry.kind != MediaType.FOLDER) {
-        MoonArt(entry, size, cachedOnly = true)
+        ResourceArt(entry, cachedOnly = true)
     } else if (authorOf(entry)?.path == entry.path) {
         val avatars by shell.vm.downloadAvatars.collectAsStateWithLifecycle()
-        Box(size.clip(CircleShape)) {
-            MoonArt(entry, Modifier.matchParentSize(), round = true, showCover = false)
+        Box(Modifier.clip(CircleShape)) {
+            ResourceArt(entry, round = true, showCover = false)
             avatars[entry.path]?.let { AsyncImage(it, null, Modifier.matchParentSize(), contentScale = ContentScale.Crop) }
         }
-    } else MoonArt(entry, size, showCover = false)
+    } else ResourceArt(entry, showCover = false)
 }
 
 /** 1、目录按已就绪的作品数计量，单项与展开明细共用文件行。 */
@@ -151,20 +151,22 @@ private fun TransferLine(shell: Shell, entry: MediaEntry?, title: String, status
     }
     val click = if (action == null) Modifier else Modifier.rowPress(
         onClickLabel = when (open) { true -> "收起明细"; false -> "展开明细"; null -> "播放" }, onClick = action)
-    Column(Modifier.fillMaxWidth().then(click).padding(vertical = 9.dp)) {
+    // 进度条和传输详情计入整行高度，错误原因按需展开，不受常规行高限制。
+    Column(Modifier.fillMaxWidth().then(click).heightIn(min = ResourceListStyle.rowHeight).padding(vertical = 4.dp)) {
         Row(Modifier.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
             DownloadArt(shell, entry)
-            Spacer(Modifier.width(10.dp))
+            Spacer(Modifier.width(ResourceListStyle.gap))
             // 完成和复用只表示文件已就绪，勾紧贴相对路径，不占用右侧操作列。
             if (complete) {
                 Icon(Icons.Rounded.Check, null, Modifier.size(16.dp), tint = colors.primary)
                 Spacer(Modifier.width(4.dp))
             }
-            NameText(title, Modifier.weight(1f))
-            if (open != null) Icon(if (open) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null)
+            ResourceTitle(title, Modifier.weight(1f))
+            if (open != null) Icon(if (open) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null,
+                Modifier.size(ResourceListStyle.action))
             controls()
         }
-        val bar = Modifier.padding(top = 6.dp).fillMaxWidth().height(4.dp).clip(CircleShape)
+        val bar = Modifier.padding(top = 4.dp).fillMaxWidth().height(4.dp).clip(CircleShape)
             .semantics { stateDescription = description }
         if (running && fraction == null && !paused && !failed && !complete) {
             LinearProgressIndicator(bar, color = tint, trackColor = track)
@@ -175,9 +177,9 @@ private fun TransferLine(shell: Shell, entry: MediaEntry?, title: String, status
                 Box(Modifier.fillMaxHeight().fillMaxWidth(amount).clip(CircleShape).background(tint))
             }
         }
-        if (details.isNotEmpty()) Label(details, Modifier.padding(top = 5.dp), lines = 2)
+        if (details.isNotEmpty()) ResourceLabel(details, Modifier.padding(top = 4.dp))
         if (warning != null) Text(warning, Modifier.padding(top = 4.dp),
-            color = if (failed) colors.error else colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+            color = if (failed) colors.error else colors.onSurfaceVariant, style = ResourceListStyle.caption)
     }
 }
 
@@ -185,14 +187,14 @@ private fun TransferLine(shell: Shell, entry: MediaEntry?, title: String, status
 @Composable
 private fun Controls(shell: Shell, id: String, status: String, path: String?, queued: Boolean, top: Boolean) {
     val running = status == "running" || status == "queued"
-    if (running && queued) Glyph(if (top) Icons.Rounded.PushPin else Icons.Rounded.VerticalAlignTop, "置顶") {
+    if (running && queued) ResourceGlyph(if (top) Icons.Rounded.PushPin else Icons.Rounded.VerticalAlignTop, "置顶") {
         shell.vm.changeDownload(id, "top", path)
     }
-    Glyph(when { running -> Icons.Rounded.Pause; status == "failed" -> Icons.Rounded.Refresh; else -> Icons.Rounded.PlayArrow },
+    ResourceGlyph(when { running -> Icons.Rounded.Pause; status == "failed" -> Icons.Rounded.Refresh; else -> Icons.Rounded.PlayArrow },
         when { running -> "暂停"; status == "failed" -> "重试"; else -> "继续" }) {
         shell.vm.changeDownload(id, if (running) "paused" else "queued", path)
     }
-    Glyph(Icons.Rounded.Close, "取消任务") { shell.vm.changeDownload(id, "cancel", path) }
+    ResourceGlyph(Icons.Rounded.Close, "取消任务") { shell.vm.changeDownload(id, "cancel", path) }
 }
 
 /** 未知总长不猜测百分比，分片传输仅展示已写入量与速度。 */

@@ -21,6 +21,7 @@ import dev.asmrmoon.model.MediaType
 import dev.asmrmoon.ui.components.*
 import dev.asmrmoon.ui.navigation.Shell
 import dev.asmrmoon.ui.theme.PageLight
+import dev.asmrmoon.ui.theme.ResourceListStyle
 import dev.asmrmoon.ui.theme.colors
 import dev.asmrmoon.ui.theme.pageLight
 import java.time.LocalDate
@@ -148,11 +149,12 @@ private fun UpdateHeading(date: LocalDate?, filter: Int, select: (Int) -> Unit) 
 @Composable
 private fun UpdateAuthor(author: MediaEntry, overflowCount: Int?, enabled: Boolean, open: () -> Unit) {
     val press = rememberPress(author.path)
-    Row(Modifier.fillMaxWidth().pressClick(press, enabled, onClick = open).heightIn(min = 60.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-        MoonArt(author, Modifier.size(36.dp).artworkPress(press, CircleShape), true)
-        NameText(author.name, Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
-        if (enabled && overflowCount != null) Label(overflowCount.toString())
-        if (enabled) Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = colors.onSurfaceVariant)
+    Row(Modifier.fillMaxWidth().pressClick(press, enabled, onClick = open).heightIn(min = ResourceListStyle.rowHeight),
+        horizontalArrangement = Arrangement.spacedBy(ResourceListStyle.gap), verticalAlignment = Alignment.CenterVertically) {
+        ResourceArt(author, Modifier.artworkPress(press, CircleShape), round = true, size = ResourceListStyle.compactCover)
+        ResourceTitle(author.name, Modifier.weight(1f))
+        if (enabled && overflowCount != null) ResourceLabel(overflowCount.toString())
+        if (enabled) Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null,
+            Modifier.size(ResourceListStyle.action), tint = colors.onSurfaceVariant)
     }
 }

@@ -35,6 +35,8 @@ import dev.asmrmoon.ui.components.LocalLibrarySection
 import dev.asmrmoon.domain.DirectoryOrder
 import dev.asmrmoon.domain.ResourceHierarchy
 import dev.asmrmoon.ui.components.ResourceGroups
+import dev.asmrmoon.ui.components.ResourceLabel
+import dev.asmrmoon.ui.components.ResourceTitle
 import dev.asmrmoon.ui.components.resourceOpen
 import dev.asmrmoon.domain.orderDirectory
 import dev.asmrmoon.domain.authorOf
@@ -53,6 +55,7 @@ import dev.asmrmoon.ui.components.describe
 import dev.asmrmoon.ui.components.rememberPress
 import dev.asmrmoon.ui.components.pressClick
 import dev.asmrmoon.ui.components.textPress
+import dev.asmrmoon.ui.theme.ResourceListStyle
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
@@ -347,9 +350,9 @@ private fun libraryPane(shell: Shell, type: String, favorites: List<MediaEntry>,
                     TextButton({
                         author = person.author
                         view = FavoriteView.AUTHOR_WORKS
-                    }, Modifier.fillMaxWidth().heightIn(min = 56.dp)) {
-                        Text(person.author.orEmpty().ifBlank { "未知作者" }, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Label("${person.count} 个作品")
+                    }, Modifier.fillMaxWidth().heightIn(min = ResourceListStyle.rowHeight)) {
+                        ResourceTitle(person.author.orEmpty().ifBlank { "未知作者" }, Modifier.weight(1f))
+                        ResourceLabel("${person.count} 个作品")
                     }
                 }
                 item {

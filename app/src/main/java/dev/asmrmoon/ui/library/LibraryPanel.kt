@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
@@ -12,10 +13,12 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.asmrmoon.data.remote.dto.SiteLabel
 import dev.asmrmoon.data.repository.CatalogRepository
+import dev.asmrmoon.domain.authorOf
 import dev.asmrmoon.model.MediaEntry
 import dev.asmrmoon.model.MediaType
 import dev.asmrmoon.ui.components.*
 import dev.asmrmoon.ui.navigation.Shell
+import dev.asmrmoon.ui.theme.ResourceListStyle
 import kotlinx.coroutines.CancellationException
 
 /** 无名标签仍可通过编号定位，路由的最后一段也不能留空。 */
@@ -97,16 +100,20 @@ internal fun LibraryPanel(shell: Shell, label: SiteLabel? = null) {
                         val open = {
                             if (row.kind == MediaType.FOLDER) shell.folder(row) else shell.start(row, page.rows)
                         }
-                        Column(Modifier.fillMaxWidth().resourceTarget(row.path, selection, {
+                        Row(Modifier.fillMaxWidth().resourceTarget(row.path, selection, {
                             shell.access(row) { first = row.path }
-                        }, open).heightIn(min = 48.dp).padding(vertical = 12.dp)) {
-                            Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                                NameText(row.name, Modifier.weight(1f), previewOnHold = selection != null)
-                                selection?.Mark(row.path)
+                        }, open).heightIn(min = ResourceListStyle.rowHeight), verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(ResourceListStyle.gap)) {
+                            // 标签结果沿用完整文件名与原路径，视频只复用现有封面，避免额外请求播放地址。
+                            ResourceArt(row, round = row.kind == MediaType.FOLDER && authorOf(row)?.path == row.path,
+                                cachedOnly = true)
+                            Column(Modifier.weight(1f).padding(vertical = ResourceListStyle.textPadding)) {
+                                ResourceTitle(row.name, previewOnHold = selection != null)
+                                val sec = shell.vm.library.resumeAt(row.path) / 1000
+                                ResourceLabel(if (sec > 0) "续播 · ${sec / 60}分${sec % 60}秒" else row.path.substringBeforeLast('/'),
+                                    color = MaterialTheme.colorScheme.secondary)
                             }
-                            val sec = shell.vm.library.resumeAt(row.path) / 1000
-                            Text(if (sec > 0) "续播 · ${sec / 60}分${sec % 60}秒" else row.path.substringBeforeLast('/'),
-                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
+                            selection?.Mark(row.path, Modifier.padding(12.dp))
                         }
                     }
                 }

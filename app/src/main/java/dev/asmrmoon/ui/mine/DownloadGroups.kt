@@ -18,6 +18,7 @@ import dev.asmrmoon.domain.authorOf
 import dev.asmrmoon.model.MediaType
 import dev.asmrmoon.ui.components.*
 import dev.asmrmoon.ui.navigation.Shell
+import dev.asmrmoon.ui.theme.ResourceListStyle
 
 /** 设置只读展示占用，下载页可批量选择。两处使用同样的分组和统计口径。 */
 internal val downloadGroupLabels = listOf("作者", "目录", "类型")
@@ -64,17 +65,24 @@ internal fun DownloadGroupsScreen(shell: Shell) {
     }
 }
 
-/** 不提供选择回调时没有点击效果和复选框，供设置页只读展示。 */
+/** 可选分组与下载列表共用字级。只读分组沿用设置页字号，不提供点击效果和复选框。 */
 @Composable
 internal fun DownloadGroupRow(group: DownloadGroup, checked: Boolean = false, toggle: (() -> Unit)? = null) {
     val size = Formatter.formatShortFileSize(LocalContext.current, group.bytes)
+    val summary = "${group.files.size} 个文件 · $size"
     val action = if (toggle == null) Modifier else Modifier.rowPress(onClick = toggle)
-    Row(Modifier.fillMaxWidth().then(action).heightIn(min = 64.dp), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
+    Row(Modifier.fillMaxWidth().then(action).heightIn(min = ResourceListStyle.rowHeight),
+        verticalAlignment = Alignment.CenterVertically) {
+        if (toggle == null) Column(Modifier.weight(1f)) {
             NameText(group.title)
-            Label("${group.files.size} 个文件 · $size")
+            Label(summary)
+        } else {
+            Column(Modifier.weight(1f).padding(vertical = ResourceListStyle.textPadding)) {
+                ResourceTitle(group.title)
+                ResourceLabel(summary)
+            }
+            DownloadCheckbox(checked)
         }
-        if (toggle != null) DownloadCheckbox(checked)
     }
 }
 
@@ -90,7 +98,7 @@ internal fun DownloadCheckbox(checked: Boolean) = DownloadSelectionSlot { Checkb
 
 @Composable
 internal fun DeleteSelectedDownloads(enabled: Boolean, action: () -> Unit) = DownloadSelectionSlot {
-    Glyph(Icons.Rounded.DeleteOutline, "删除所选", enabled, action)
+    Glyph(Icons.Rounded.DeleteOutline, "删除所选", enabled, action = action)
 }
 
 /** 用户确认后只删除下载文件，收藏、历史、播放进度保持不变。 */

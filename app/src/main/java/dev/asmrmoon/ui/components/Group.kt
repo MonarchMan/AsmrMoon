@@ -10,7 +10,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import dev.asmrmoon.ui.theme.ResourceListStyle
 import dev.asmrmoon.ui.theme.colors
 
 @Composable
@@ -27,15 +29,16 @@ internal fun GroupDivider() {
 
 /** 虚拟列表仍逐条组合。只有分组首尾带圆角，分隔线与封面后的标题对齐。 */
 @Composable
-internal fun Modifier.resourceGroup(index: Int, count: Int): Modifier {
+internal fun Modifier.resourceGroup(index: Int, count: Int, coverSize: Dp = ResourceListStyle.cover): Modifier {
     val top = if (index == 0) 19.dp else 0.dp
     val bottom = if (index == count - 1) 19.dp else 0.dp
     val rule = colors.onSurface.copy(alpha = .10f)
     return clip(RoundedCornerShape(top, top, bottom, bottom)).background(colors.surface).drawBehind {
         if (index > 0) {
             val rtl = layoutDirection == LayoutDirection.Rtl
-            val start = (if (rtl) 14.dp else 70.dp).toPx()
-            val end = (if (rtl) 70.dp else 14.dp).toPx()
+            val titleInset = ResourceListStyle.groupInset + coverSize + ResourceListStyle.gap
+            val start = (if (rtl) 14.dp else titleInset).toPx()
+            val end = (if (rtl) titleInset else 14.dp).toPx()
             drawLine(rule, Offset(start, 0f), Offset(size.width - end, 0f), .8.dp.toPx())
         }
     }

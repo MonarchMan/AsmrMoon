@@ -169,10 +169,16 @@ internal fun DeviceMediaScreen(shell: Shell, entry: androidx.navigation.NavBackS
                                         focus.clearFocus()
                                         first = entry.path
                                     }
+                                }, subtitleContent = if (columns != 1) null else { entry ->
+                                    val info = entry.device
+                                    val duration = info?.durationMs?.let(::clock)
+                                    val credit = info?.artist ?: entry.name.substringAfterLast('.', "")
+                                        .takeIf { it.isNotBlank() && duration == null && entry.kind != MediaType.FOLDER }?.uppercase()
+                                    ResourceByline(credit, time = duration,
+                                        size = resourceSize(entry.bytes), previewOnHold = selection != null)
                                 }) { entry ->
-                                val info = entry.device
-                                listOfNotNull(info?.artist?.takeIf { columns == 1 }, info?.durationMs?.let(::clock))
-                                    .joinToString(" · ").ifEmpty { null }
+                                // 网格只传原有的时长，大小仍由网格元数据组件显示。
+                                entry.device?.durationMs?.let(::clock)
                             }
                         }
                     }

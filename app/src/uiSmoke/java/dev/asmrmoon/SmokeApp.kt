@@ -339,8 +339,8 @@ class SmokeApp : MoonApp() {
                             """{"content":[{"name":"跨页.wav"},{"name":"视频.mp4"},{"name":"跨页.wav"}],"total":43}"""
                         }
                         "/回归目录" -> if (navigationFixture)
-                            """{"content":[{"name":"夜风.mp3"},{"name":"细雨.mp3"},{"name":"moonlight.wav"}],"total":3}"""
-                        else """{"content":[{"name":"夜风.mp3"},{"name":"细雨.mp3"},{"name":"说明.txt"},{"name":"样图.png"}],"total":4}"""
+                            """{"content":[{"name":"夜风.mp3","modified":"2025-06-01"},{"name":"细雨.mp3","size":4194304},{"name":"moonlight.wav"}],"total":3}"""
+                        else """{"content":[{"name":"夜风.mp3","modified":"2025-06-01"},{"name":"细雨.mp3","size":4194304},{"name":"说明.txt"},{"name":"样图.png"}],"total":4}"""
                         else -> """{"content":[],"total":0}"""
                     }
                 }

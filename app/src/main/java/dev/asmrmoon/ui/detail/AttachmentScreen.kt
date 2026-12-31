@@ -32,6 +32,7 @@ import dev.asmrmoon.domain.AttachmentKind
 import dev.asmrmoon.domain.attachmentKind
 import dev.asmrmoon.ui.components.*
 import dev.asmrmoon.ui.navigation.Shell
+import dev.asmrmoon.ui.theme.ResourceListStyle
 import kotlinx.coroutines.CancellationException
 
 /** 只映射可公开的错误。取消请求时不显示失败文案。 */
@@ -122,15 +123,16 @@ private fun AttachmentBrowser(shell: Shell, parent: String, owner: String?, vide
                     Row(Modifier.fillMaxWidth().rowPress(enabled = !working) {
                         error = null
                         if (video == null) open(path) else choosing = path
-                    }.heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        MenuIcon(when (attachmentKind(path)) {
+                    }.heightIn(min = ResourceListStyle.rowHeight), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(ResourceListStyle.gap)) {
+                        ResourcePlaceholder(when (attachmentKind(path)) {
                             AttachmentKind.IMAGE -> Icons.Rounded.Image
                             AttachmentKind.SUBTITLE -> Icons.Rounded.Subtitles
                             else -> Icons.Rounded.Description
                         })
-                        NameText(path.substringAfterLast('/'), Modifier.weight(1f))
-                        if (video != null && selected?.path == path) Icon(Icons.Rounded.Check, "已选字幕")
+                        ResourceTitle(path.substringAfterLast('/'), Modifier.weight(1f))
+                        if (video != null && selected?.path == path)
+                            Icon(Icons.Rounded.Check, "已选字幕", Modifier.size(ResourceListStyle.action))
                     }
                 }
                 next?.let { index -> item {

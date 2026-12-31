@@ -18,8 +18,10 @@ import android.view.accessibility.AccessibilityNodeInfo
 import androidx.core.net.toUri
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
+import dev.asmrmoon.data.local.entity.DeviceMedia
 import dev.asmrmoon.data.repository.HistoryRepository
 import dev.asmrmoon.model.Appearance
+import dev.asmrmoon.model.MediaType
 import dev.asmrmoon.playback.PlaybackService
 import dev.asmrmoon.playback.queueItem
 import java.io.File
@@ -48,7 +50,7 @@ class NavigationSmoke : Instrumentation() {
         if (activity !is MoonActivity) return
         moon = java.lang.ref.WeakReference(activity)
         when (stage) {
-            "comments-large", "history-large" -> activity.largeCommentText()
+            "comments-large", "history-large", "resource-list-large" -> activity.largeCommentText()
             "login-passwords" -> passwords.install(activity)
         }
     }
@@ -101,6 +103,7 @@ class NavigationSmoke : Instrumentation() {
                 "favorite-origin" -> favoriteOrigin(app)
                 "navigation", "navigation-list" -> directoryNavigation(app, stage == "navigation-list")
                 "history-press", "history-large" -> historyPress(app, stage == "history-large")
+                "resource-list", "resource-list-large" -> resourceList(app)
                 "download-actions" -> downloadActions(app)
                 "download-mark" -> downloadMark(app)
                 "download-recovery" -> {
@@ -323,21 +326,135 @@ class NavigationSmoke : Instrumentation() {
         }
     }
 
+    /** 紧凑列表的日期、收藏、更多相邻，必须用真实坐标检查，不能直接调语义点击绕过命中判定。 */
+    private fun resourceList(app: SmokeApp) {
+        app.navigationMedia()
+        app.favoriteGrid(false)
+        kotlinx.coroutines.runBlocking {
+            app.preferences.changeAppearance(if (stage == "resource-list") Appearance.DAY else Appearance.NIGHT)
+        }
+        launchFixture()
+        tap("世界")
+        expect("回归目录")
+        fun bounds(node: AccessibilityNodeInfo) = Rect().also(node::getBoundsInScreen)
+        tap("回归目录")
+        expect("夜风")
+        val density = targetContext.resources.displayMetrics.density
+        val row = bounds(awaitNode("夜风") { it.isClickable })
+        fun control(label: String, clickable: Boolean = false) = bounds(awaitNode(label) {
+            (!clickable || it.isClickable) && row.contains(bounds(it)) && bounds(it) != row
+        })
+        fun touch(x: Int, y: Int) {
+            check(automation.rootInActiveWindow?.packageName?.toString() == targetContext.packageName)
+            val command = automation.executeShellCommand("input tap $x $y")
+            android.os.ParcelFileDescriptor.AutoCloseInputStream(command).use { it.readBytes() }
+            idle()
+        }
+        step = "1、双行作品随字号调整高度（${row.height() / density} dp）"
+        val scale = if (stage == "resource-list-large") 1.6f else targetContext.resources.configuration.fontScale
+        if (scale > 1.3f) check(row.height() > 56 * density)
+        else if (scale == 1f) check(kotlin.math.abs(row.height() - 56 * density) <= 2)
+        val date = control("2025-06-01")
+        val favorite = control("收藏", true)
+        val more = control("更多操作", true)
+        step = "1.a、两个按钮各自保留 48 dp 热区（${favorite.height() / density}、${more.height() / density} dp）"
+        check(listOf(favorite, more).all { minOf(it.width(), it.height()) >= 48 * density - 1 })
+        check(!Rect.intersects(favorite, more))
+        val heart = control("收藏")
+        val dots = control("更多操作")
+        checkResourceLines("细雨", "MP3", 4_194_304L, scale)
+        inspectFixture()
+        step = "日期在图标上方居中"
+        val dateCenter = (heart.centerX() + dots.centerX()) / 2
+        check(kotlin.math.abs(date.centerX() - dateCenter) <= 2)
+        step = "1.b、图标中心距与日期下方留白（${(dots.centerX() - heart.centerX()) / density}、${(dots.top - date.bottom) / density} dp）"
+        check(kotlin.math.abs(kotlin.math.abs(heart.centerX() - dots.centerX()) - 36 * density) <= 2)
+        val gap = if (scale > 1.3f) 10 else 6
+        check(kotlin.math.abs(minOf(heart.top, dots.top) - date.bottom - gap * density) <= 2)
+        if (scale > 1.3f) check(date.bottom <= minOf(favorite.top, more.top))
+
+        step = "2、点日期两端不能穿透到下方按钮"
+        val original = app.localFavoritePaths()
+        val streams = app.streams.get()
+        for (icon in listOf(heart, dots)) {
+            touch(icon.centerX(), date.bottom - 2)
+            expect("夜风")
+            check(app.localFavoritePaths() == original && app.streams.get() == streams)
+        }
+        step = "3、点按图形中心可独立打开菜单、收藏和撤销"
+        touch(dots.centerX(), dots.centerY())
+        expect("加入队列")
+        back("夜风")
+        touch(heart.centerX(), heart.centerY())
+        control("取消收藏", true)
+        touch(heart.centerX(), heart.centerY())
+        control("收藏", true)
+        check(app.localFavoritePaths() == original)
+
+        // 4、只建立隔离索引，短署名与长署名都要给文件大小留宽，不访问系统文档。
+        val samples = listOf(
+            DeviceMedia("local:00000000-0000-0000-0000-000000000103", "fixture", "short-caption",
+                "雨夜的小木屋.mp3", MediaType.AUDIO, size = 47_600_000L, metadataRead = true, artist = "晚风"),
+            DeviceMedia("local:00000000-0000-0000-0000-000000000104", "fixture", "long-caption",
+                "森林深处的雨声".repeat(6) + ".mp3", MediaType.AUDIO, size = 12_300_000L,
+                metadataRead = true, artist = "跨越山海的晚风".repeat(6)),
+            DeviceMedia("local:00000000-0000-0000-0000-000000000105", "fixture", "duration-caption",
+                "山间溪流.mp3", MediaType.AUDIO, size = 8_500_000L, metadataRead = true,
+                artist = "清泉", durationMs = 755_000L),
+        )
+        val dao = app.library.deviceMedia()
+        kotlinx.coroutines.runBlocking { dao.saveFiles(samples) }
+        try {
+            tap("我的")
+            tap("本地媒体")
+            expect("雨夜的小木屋")
+            for (item in samples) checkResourceLines(item.fileName.substringBeforeLast('.'),
+                checkNotNull(item.artist), checkNotNull(item.size), scale, item.durationMs?.let { "12:35" })
+            inspectFixture()
+        } finally {
+            kotlinx.coroutines.runBlocking { dao.removeFiles(samples) }
+        }
+    }
+
+    /** 同一页面可能有多个相同格式。只取标题所在行的文字矩形，直接核对排版，不依赖区域设置的单位拼写。 */
+    private fun checkResourceLines(title: String, subtitle: String, bytes: Long?, scale: Float, time: String? = null) {
+        step = "标题独占首行，副标题、时长和大小同排（署名或格式长度 ${subtitle.length}）"
+        fun bounds(node: AccessibilityNodeInfo) = Rect().also(node::getBoundsInScreen)
+        val row = bounds(awaitNode(title) { it.isClickable })
+        fun text(label: String) = bounds(awaitNode(label) { row.contains(bounds(it)) && bounds(it) != row })
+        val name = text(title)
+        val caption = text(subtitle)
+        val duration = time?.let(::text)
+        val size = bytes?.let { android.text.format.Formatter.formatShortFileSize(targetContext, it) }
+        // 大字号窄屏允许在时长之后省去大小。仅有大小时必须完整保留。
+        val amount = when {
+            size == null -> null
+            duration == null || scale == 1f -> text(size)
+            else -> find(checkNotNull(automation.rootInActiveWindow), size) { row.contains(bounds(it)) }?.let(::bounds)
+        }
+        val fields = listOfNotNull(caption, duration, amount)
+        check(fields.all { it.top >= name.bottom - 1 && kotlin.math.abs(it.centerY() - caption.centerY()) <= 2 })
+        check(fields.zipWithNext().none { (a, b) -> Rect.intersects(a, b) })
+        if (scale == 1f) check(kotlin.math.abs(row.height() - 56 * targetContext.resources.displayMetrics.density) <= 2)
+    }
+
     /** 分段点击的上下边界保持原色，按住时文字仍有反馈。只在内存里比较本应用控件的局部像素。 */
     private fun historyPress(app: SmokeApp, large: Boolean) {
         app.navigationMedia()
         app.favoriteGrid(false)
+        // 这里只检查两种外观下的历史列表。外观菜单的选择与冷启动恢复由 checkAppearance 单独验证。
+        kotlinx.coroutines.runBlocking {
+            app.preferences.changeAppearance(if (large) Appearance.NIGHT else Appearance.DAY)
+        }
         val path = "/测试/作者 #1%/合辑/按压验收.wav"
         app.memory.mark(path, 755_000L)
         app.history.record(path)
         launchFixture()
         tap("我的")
-        tap("设置")
-        tap("外观")
-        tap(if (large) Appearance.NIGHT.title else Appearance.DAY.title)
-        back("播放历史")
         tap("播放历史")
         expect("已听 12:35")
+        checkResourceLines("按压验收", "作者 #1%", null,
+            if (large) 1.6f else targetContext.resources.configuration.fontScale, "已听 12:35")
         val tab = Rect().also { rect -> awaitNode("视频") { it.isClickable }.getBoundsInScreen(rect) }
         val strip = (2 * targetContext.resources.displayMetrics.density).toInt()
         fun sample(): Pair<List<Int>, List<Int>> {

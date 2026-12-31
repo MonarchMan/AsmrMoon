@@ -14,6 +14,8 @@ import androidx.compose.ui.unit.dp
 import dev.asmrmoon.domain.authorOf
 import dev.asmrmoon.model.MediaEntry
 import dev.asmrmoon.ui.components.NameText
+import dev.asmrmoon.ui.components.ResourceByline
+import dev.asmrmoon.ui.components.resourceSize
 import dev.asmrmoon.ui.components.textAction
 import dev.asmrmoon.ui.theme.colors
 import dev.asmrmoon.util.clock
@@ -33,23 +35,28 @@ internal fun historyByline(entry: MediaEntry, positionMs: Long): HistoryByline {
 @Composable
 internal fun HistorySubtitle(entry: MediaEntry, positionMs: Long, grid: Boolean, selecting: Boolean = false, open: (MediaEntry) -> Unit) {
     val line = historyByline(entry, positionMs)
-    val style = MaterialTheme.typography.bodySmall.copy(color = colors.onSurfaceVariant)
-    val align = if (grid) TextAlign.Center else TextAlign.Start
     val progress = line.progress
     val name = line.name
+    val target = line.author
+    val link = if (target == null || selecting) Modifier else Modifier.textAction("查看作者主页") { open(target) }
+    // 1、列表只用一行，先保留已听位置。本机文件即使带有大小也不再增加第三行。
+    if (!grid) {
+        ResourceByline(name, link, time = progress, size = resourceSize(entry.bytes), previewOnHold = selecting)
+        return
+    }
+    // 2、网格仍按原字号预留进度宽度，署名不够 48 dp 时只显示进度。
+    val style = MaterialTheme.typography.bodySmall.copy(color = colors.onSurfaceVariant)
+    val align = TextAlign.Center
     if (name == null) {
         if (progress != null) Text(progress, style = style, textAlign = align)
         return
     }
     @Composable fun Creator(modifier: Modifier = Modifier) {
-        val target = line.author
-        val link = if (target == null || selecting) modifier else modifier.textAction("查看作者主页") { open(target) }
-        NameText(name, link, textAlign = align, previewOnHold = selecting)
+        NameText(name, modifier.then(link), textAlign = align, previewOnHold = selecting)
     }
     ProvideTextStyle(style) {
         if (progress == null) Creator()
         else BoxWithConstraints {
-            // 1、先为完整的时间和分隔点留宽。长署名只用剩余空间，短署名后不补空白。
             val measure = rememberTextMeasurer()
             val tail = measure.measure(" · $progress", style).size.width
             val minimum = with(LocalDensity.current) { 48.dp.roundToPx() }
@@ -59,13 +66,7 @@ internal fun HistorySubtitle(entry: MediaEntry, positionMs: Long, grid: Boolean,
                     Text(" · ")
                     Text(progress)
                 }
-            } else if (grid) {
-                // 2、窄网格优先给进度。窄列表和大字号允许另起一行，不截断时长。
-                Text(progress, textAlign = align)
-            } else Column {
-                Creator()
-                Text(progress)
-            }
+            } else Text(progress, textAlign = align)
         }
     }
 }

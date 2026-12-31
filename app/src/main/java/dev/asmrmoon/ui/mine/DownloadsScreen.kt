@@ -23,7 +23,7 @@ import dev.asmrmoon.model.MediaEntry
 import dev.asmrmoon.model.MediaType
 import dev.asmrmoon.ui.components.*
 import dev.asmrmoon.ui.navigation.Shell
-import dev.asmrmoon.ui.theme.skyTint
+import dev.asmrmoon.ui.theme.ResourceListStyle
 import kotlinx.coroutines.CancellationException
 
 private const val TAB_REQUEST = "downloadTabRequest"
@@ -263,18 +263,23 @@ private fun DownloadsContent(shell: Shell, folder: String, columns: Int, backSta
                     val name = path.substringAfterLast('/')
                     Row(Modifier.fillMaxWidth().selectionClick(path, { start(children) }, {
                         if (selecting) toggle(children) else shell.mine("downloads/" + Uri.encode(path))
-                    }).heightIn(min = 64.dp), verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    }).heightIn(min = ResourceListStyle.rowHeight), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(ResourceListStyle.gap)) {
                         DownloadArt(shell, MediaEntry(path, MediaType.FOLDER))
-                        Column(Modifier.weight(1f)) {
-                            NameText(name, previewOnHold = selecting)
-                            if (names.getValue(name) > 1) Label(path.substringBeforeLast('/').ifEmpty { "/" })
+                        Column(Modifier.weight(1f).padding(vertical = ResourceListStyle.textPadding)) {
+                            ResourceTitle(name, previewOnHold = selecting)
+                            val parent = if (names.getValue(name) > 1) path.substringBeforeLast('/').ifEmpty { "/" } else null
                             val broken = children.count { it.path in damaged }
-                            if (broken > 0) Label("${children.size} 个作品 · $broken 个损坏")
-                            else Label("${children.size} 个作品 · " + Formatter.formatShortFileSize(context, children.sumOf { it.size }))
+                            // 同名目录的上级路径和统计共用第二行，损坏数量优先于占用空间。
+                            val summary = if (broken > 0) "${children.size} 个作品 · $broken 个损坏"
+                                else "${children.size} 个作品 · " + Formatter.formatShortFileSize(context, children.sumOf { it.size })
+                            ResourceByline(parent, size = summary, previewOnHold = selecting)
                         }
                         if (selecting) DownloadCheckbox(children.all { it.path in selected })
-                        else Icon(Icons.Rounded.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        else Box(Modifier.size(48.dp), Alignment.Center) {
+                            Icon(Icons.Rounded.ChevronRight, null, Modifier.size(ResourceListStyle.action),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                     }
                 }
                 items(repairs, key = { it.path }) { file ->
@@ -315,17 +320,19 @@ private fun DownloadsContent(shell: Shell, folder: String, columns: Int, backSta
                                     Label(size)
                                 }
                             } else {
-                                Row(Modifier.weight(1f).selectionClick(file.path, { start(listOf(file)) }, open).heightIn(min = 66.dp),
-                                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    if (entry == null) MenuIcon(Icons.Rounded.Description, skyTint) else MoonArt(entry, Modifier.size(46.dp), cachedOnly = true)
-                                    Column(Modifier.weight(1f)) {
-                                        NameText(file.name, previewOnHold = selecting)
-                                        Label(size)
+                                Row(Modifier.weight(1f).selectionClick(file.path, { start(listOf(file)) }, open)
+                                    .heightIn(min = ResourceListStyle.rowHeight), verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(ResourceListStyle.gap)) {
+                                    DownloadArt(shell, entry)
+                                    Column(Modifier.weight(1f).padding(vertical = ResourceListStyle.textPadding)) {
+                                        ResourceTitle(file.name, previewOnHold = selecting)
+                                        ResourceLabel(size)
                                     }
                                     if (selecting) DownloadCheckbox(file.path in selected)
                                     else if (entry != null) ResourceMenu(shell, entry, playable, localOnly = true,
+                                        buttonIcon = ResourceListStyle.button,
                                         onDeleteDownload = { deleting = listOf(file) })
-                                    else Glyph(Icons.Rounded.Share, "分享文件") { shareDownload(context, file) }
+                                    else ResourceGlyph(Icons.Rounded.Share, "分享文件") { shareDownload(context, file) }
                                 }
                             }
                         }

@@ -11,6 +11,7 @@ import androidx.compose.foundation.text.input.TextObfuscationMode
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -28,6 +29,7 @@ import dev.asmrmoon.model.MediaType
 import dev.asmrmoon.playback.PREVIEW_ID
 import dev.asmrmoon.ui.components.*
 import dev.asmrmoon.ui.navigation.Shell
+import dev.asmrmoon.ui.theme.ResourceListStyle
 import dev.asmrmoon.ui.theme.colors
 
 /** 分享页面沿用全屏转场。外部 Intent 只会打开询问页，绝不直接加载媒体。 */
@@ -124,7 +126,15 @@ private fun ShareRows(state: ShareState, dir: ShareDirectory) {
                 MediaType.VIDEO, MediaType.HLS -> Icons.Rounded.Movie
                 null -> Icons.Rounded.Description
             }
-            Box(Modifier.resourceGroup(index, rows.size)) { MenuRow(icon, row.name) { state.select(row) } }
+            Row(Modifier.fillMaxWidth().resourceGroup(index, rows.size).rowPress { state.select(row) }
+                .heightIn(min = ResourceListStyle.rowHeight).padding(horizontal = ResourceListStyle.groupInset),
+                horizontalArrangement = Arrangement.spacedBy(ResourceListStyle.gap),
+                verticalAlignment = Alignment.CenterVertically) {
+                ResourcePlaceholder(icon)
+                ResourceTitle(row.name, Modifier.weight(1f))
+                Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null,
+                    Modifier.size(ResourceListStyle.action), tint = colors.onSurfaceVariant)
+            }
         }
         if (dir.page.next != null) item {
             TextButton(state::more, Modifier.fillMaxWidth().heightIn(min = 48.dp), enabled = !state.busy) { Text("加载更多") }
