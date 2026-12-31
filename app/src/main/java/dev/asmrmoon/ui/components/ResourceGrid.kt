@@ -197,15 +197,15 @@ internal fun LazyListScope.resources(
                             (groups?.label(entry) ?: subtitle(entry))?.takeIf { it.isNotBlank() } else null
                         val downloaded = entry.path in offline
                         Spacer(Modifier.height(5.dp))
-                        DownloadLabel(downloaded && caption == null) {
-                            NameText(entry.title, fontSize = 13.sp, lineHeight = 18.sp,
-                                previewOnHold = selection != null || select == null,
-                                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                                color = if (active) colors.primary else colors.onSurface)
+                        NameText(entry.title, fontSize = 13.sp, lineHeight = 18.sp,
+                            previewOnHold = selection != null || select == null,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                            color = if (active) colors.primary else colors.onSurface)
+                        DownloadLabel(downloaded, grid = true) {
+                            if (subtitleContent != null) subtitleContent(entry)
+                            else if (caption != null) Label(caption)
+                            ResourceMeta(entry, shell, previewOnHold = selection != null || select == null)
                         }
-                        if (subtitleContent != null) subtitleContent(entry)
-                        else if (caption != null) DownloadLabel(downloaded) { Label(caption) }
-                        ResourceMeta(entry, shell, previewOnHold = selection != null || select == null)
                     }
                 }
             }

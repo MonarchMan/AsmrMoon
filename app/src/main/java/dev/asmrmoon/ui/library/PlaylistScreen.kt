@@ -266,20 +266,21 @@ internal fun PlaylistScreen(shell: Shell, id: String) {
                         Column(Modifier.weight(1f).padding(vertical = ResourceListStyle.textPadding)) {
                             ResourceTitle(row.title, color = if (active) colors.primary else colors.onSurface,
                                 previewOnHold = selection != null)
-                            when {
-                                row.unavailable -> ResourceLabel("资源已失效")
-                                row.device != null -> ResourceLabel(row.device.artist ?: "本地媒体",
-                                    if (selection != null) Modifier else Modifier.textAction("所在目录") { shell.locate(row) })
-                                else -> authorOf(row)?.let { author ->
-                                    ResourceLabel(author.name, if (selection != null) Modifier else
-                                        Modifier.textAction("作者主页") { shell.locate(row, author) })
+                            DownloadLabel(path in offline) {
+                                when {
+                                    row.unavailable -> ResourceLabel("资源已失效")
+                                    row.device != null -> ResourceLabel(row.device.artist ?: "本地媒体",
+                                        if (selection != null) Modifier else Modifier.textAction("所在目录") { shell.locate(row) })
+                                    else -> authorOf(row)?.let { author ->
+                                        ResourceLabel(author.name, if (selection != null) Modifier else
+                                            Modifier.textAction("作者主页") { shell.locate(row, author) })
+                                    }
                                 }
                             }
                         }
                         if (selection != null) selection.Mark(path, Modifier.padding(12.dp))
                         else {
                             if (active) Icon(Icons.Rounded.GraphicEq, "当前作品", Modifier.size(ResourceListStyle.action), tint = colors.primary)
-                            else if (path in offline) Icon(Icons.Rounded.DownloadDone, "已下载", Modifier.size(ResourceListStyle.action), tint = colors.primary)
                             PlaylistTrackMenu(shell, id, row, rows, handles, drag)
                         }
                     }

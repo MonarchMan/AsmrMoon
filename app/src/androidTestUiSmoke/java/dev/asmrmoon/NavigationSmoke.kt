@@ -1534,6 +1534,15 @@ class NavigationSmoke : Instrumentation() {
             launchFixture()
             tap("我的")
             tap("播放历史")
+            // 没有作者与断点时也不能把下载勾挤回名称行。
+            for (grid in listOf(false, true)) {
+                app.favoriteGrid(grid)
+                expect("testSample")
+                step = "历史下载标记位于名称下方（网格 $grid）"
+                val title = Rect().also { awaitNode("testSample") { true }.getBoundsInScreen(it) }
+                val mark = Rect().also { awaitNode("已下载") { true }.getBoundsInScreen(it) }
+                check(mark.top >= title.bottom - 1)
+            }
             tap("testSample", longPress = true)
             expect("加入歌单")
             back("播放历史")

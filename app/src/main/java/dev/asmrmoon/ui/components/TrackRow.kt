@@ -68,13 +68,18 @@ internal fun resourceOpen(entry: MediaEntry, shell: Shell, rows: List<MediaEntry
     }
 }
 
-/** 下载标识靠近路径，不另起一行。先分配图标宽度，过长文字仍由原控件处理。 */
+/** 下载勾固定在名称下方，列表紧贴第二行信息，网格沿用居中排版。没有副标题时单独显示。 */
 @Composable
-internal fun DownloadLabel(downloaded: Boolean, content: @Composable () -> Unit) {
+internal fun ColumnScope.DownloadLabel(downloaded: Boolean, grid: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
     if (!downloaded) content()
-    else Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        Icon(Icons.Rounded.DownloadDone, "已下载", Modifier.size(16.dp), tint = colors.primary)
-        Box(Modifier.weight(1f, fill = false)) { content() }
+    else Row {
+        val style = if (grid) MaterialTheme.typography.bodySmall else ResourceListStyle.caption
+        val firstLine = with(LocalDensity.current) { style.lineHeight.toDp() }
+        Box(Modifier.heightIn(min = firstLine), contentAlignment = Alignment.Center) {
+            Icon(Icons.Rounded.DownloadDone, "已下载", Modifier.size(16.dp), tint = colors.primary)
+        }
+        Column(Modifier.weight(1f, fill = false).padding(start = 4.dp),
+            horizontalAlignment = if (grid) Alignment.CenterHorizontally else Alignment.Start, content = content)
     }
 }
 

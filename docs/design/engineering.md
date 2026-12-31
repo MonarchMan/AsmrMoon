@@ -117,7 +117,7 @@ adb -s "$ANDROID_SERIAL" shell am instrument -w dev.asmrmoon.uitest.test/dev.asm
 
 指定 `-e stage download-recovery` 验证默认网络仍连通时的域名解析故障、待发布文件首次读长、断点追加和暂停保护。指定 `-e stage navigation` 或 `-e stage navigation-list` 分别验证网格和列表中的历史菜单、目录跳转、搜索返回与单条删除。指定 `-e stage history-press` 或 `-e stage history-large` 验证晨光常规字号和月夜 1.6 倍字号下的历史副标题、标签内外按压反馈与作者跳转。
 
-指定 `-e stage download-actions` 检查历史删除保留文件、图标排序与三种下载删除确认。`-e stage 5` 验证社区消息与评论标签的点击与横滑切换、分页失败重试、设置回写和一次返回。`-e stage comments-focus` 验证铃铛进入讨论后的定位、已读和返回。 `-e stage 6` 验证订阅首次检查、权限、分批入队和 Wi-Fi 续传。`-e stage subscription-row` 核对订阅列表的长路径、类型与编辑入口。
+指定 `-e stage download-actions` 检查列表与网格的下载勾位于名称下方、历史删除保留文件、图标排序与三种下载删除确认。`-e stage 5` 验证社区消息与评论标签的点击与横滑切换、分页失败重试、设置回写和一次返回。`-e stage comments-focus` 验证铃铛进入讨论后的定位、已读和返回。 `-e stage 6` 验证订阅首次检查、权限、分批入队和 Wi-Fi 续传。`-e stage subscription-row` 核对订阅列表的长路径、类型与编辑入口。
 
 指定 `-e stage queue-window` 核对同曲去重、500 条历史上限及独立的前序位置。依次运行 `queue-dynamic` 和 `queue-resume` 验证千项来源、30 条待播、插队与冷恢复。依次运行 `queue-rewind` 和 `queue-restore` 验证暂停时通过系统控制器跨轮往返、清空历史与重启保持位置。`mini-swipe` 双向拖过整个内容区，按住 1.2 秒比对当前媒体、封面与控制键位置，再分别检验拉回取消和松手仅切一首。
 
