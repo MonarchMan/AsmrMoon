@@ -133,7 +133,7 @@ internal fun TrackRow(entry: MediaEntry, shell: Shell, source: List<MediaEntry>,
         .then(if (active) Modifier.background(selectedSurface(if (grouped) colors.surface else colors.background)) else Modifier)
         .resourceTarget(entry.path, selection, select, open)
         .then(if (grouped) Modifier.padding(start = ResourceListStyle.groupInset, end = 3.dp) else Modifier)
-        .heightIn(min = ResourceListStyle.rowHeight), verticalAlignment = Alignment.CenterVertically) {
+        .heightIn(min = ResourceListStyle.rowHeightFor(coverSize)), verticalAlignment = Alignment.CenterVertically) {
         if (folder && author == null) {
             ResourcePlaceholder(if (grouped) Icons.Rounded.FolderOpen else Icons.Rounded.Folder, size = coverSize)
         } else ResourceArt(entry, round = author?.path == entry.path, size = coverSize)

@@ -12,10 +12,14 @@ internal data class GlyphStyle(val size: Dp, val x: Dp = 0.dp, val y: Dp = 0.dp)
 
 /** 只约束纵向资源列表。网格、播放器主界面、设置菜单和正文沿用各自的排版。 */
 internal object ResourceListStyle {
-    val rowHeight = 56.dp
     val textPadding = 4.dp
     val cover = 44.dp
     val compactCover = 40.dp
+    val rowHeight = rowHeightFor(cover)
+
+    /** 预览封面缩小时同步收紧行高，保证相邻封面之间仍留 12 dp。 */
+    fun rowHeightFor(coverSize: Dp) = coverSize + 12.dp
+
     val radius = 10.dp
     val placeholder = 27.dp
     val gap = 10.dp

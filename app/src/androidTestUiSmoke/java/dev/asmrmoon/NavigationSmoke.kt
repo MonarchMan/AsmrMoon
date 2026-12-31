@@ -544,6 +544,17 @@ class NavigationSmoke : Instrumentation() {
         expect("收藏10")
         absent("收藏11")
         absent("收藏12")
+        // 3、以末尾两行的实际位置检查间距，避免行外又叠加留白。
+        if (targetContext.resources.configuration.fontScale == 1f) {
+            step = "本地收藏预览相邻行中心距为 52 dp"
+            val density = targetContext.resources.displayMetrics.density
+            fun row(label: String) = Rect().also { bounds ->
+                awaitNode(label) { it.isClickable }.getBoundsInScreen(bounds)
+            }
+            val last = row("收藏10")
+            val distance = last.centerY() - row("收藏9").centerY()
+            check(kotlin.math.abs(distance - 52 * density) <= 2) { "实际行距 ${distance / density} dp" }
+        }
         inspectFixture()
     }
 
